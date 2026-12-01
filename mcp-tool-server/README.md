@@ -14,6 +14,7 @@ This package is part of the [drawio-mcp](https://github.com/jgraph/drawio-mcp) r
 - **Import CSV data**: Convert tabular data to diagrams (org charts, flowcharts, etc.)
 - **Render Mermaid.js**: Transform Mermaid syntax into editable draw.io diagrams
 - **Customizable display**: Lightbox mode, dark mode, and more
+- **Live editor selection** (experimental, opt-in): the agent reads what you have selected in a draw.io editor, unsaved edits included
 
 ## Installation
 
@@ -273,6 +274,39 @@ These tools work on local files only. The server can't read your cloud storage, 
 3. Open **Edit Diagram** again, replace the XML with the agent's, and click **Apply**. draw.io saves the change to the same file, under the same link, like any other edit.
 
 This works one page at a time. Downloading the file, changing it with `set_page` and uploading it again also works, but a draw.io tab that has the file open can save over your upload.
+
+### `get_editor_selection` (experimental, opt-in)
+
+Lets you point at something in a diagram and ask the agent about it ("look at this", "which shape have I selected?"). The server serves a small page on `127.0.0.1` that embeds the draw.io editor; the tool reads the selection in that editor: the editor session, the page, and every selected cell with its id, type and current label, including edits you haven't saved to a file, the container it sits in, and for connectors their source and target. It is read-only and never falls back to a saved file: with nothing selected it returns an empty selection, and without an open editor page it says "editor session unavailable" and gives the link to open one.
+
+It is off unless you switch it on, and only then is the tool listed:
+
+```json
+{
+  "mcpServers": {
+    "drawio": {
+      "command": "npx",
+      "args": ["-y", "@drawio/mcp"],
+      "env": {
+        "DRAWIO_LIVE_EDITOR": "on"
+      }
+    }
+  }
+}
+```
+
+To try it:
+
+1. Ask the agent "which shape have I selected in draw.io?". With no editor open yet, it answers with the editor link, `http://127.0.0.1:<port>/#token=…` (the server also writes it to its log on start).
+2. Open the link, then **Open file…** to load a `.drawio` file, or draw in the empty diagram.
+3. Select one or more shapes or connectors and ask again. Change a label, click outside it to finish, keep the shape selected and ask once more: the answer has the new label although nothing was saved.
+4. **Download .drawio** (or Ctrl+S) saves the diagram as a file; the page doesn't write to the file you opened.
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `session` | string | No | Editor session id from an earlier result; default: the editor tab you used last |
+
+The page listens on `127.0.0.1` only, on a free port (`DRAWIO_LIVE_EDITOR_PORT` fixes it), and its API needs the token in the link, which changes each time the server starts: after a restart, download the diagram from the old tab and open it in the new link. The editor itself comes from `embed.diagrams.net` (or from `DRAWIO_BASE_URL`, for a self-hosted draw.io) and runs in your browser; the diagram goes only to the local server, and only when the agent asks for the selection. A label you are still typing isn't in the selection until you finish editing it.
 
 ## Example Prompts
 
