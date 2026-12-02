@@ -1,0 +1,285 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { MxCell, MxGraphModel } from "../../shared/mx-model.js";
+import { describeSelection, fitSelection } from "../../shared/selection.js";
+import { buildHtml } from "../src/shared.js";
+
+// The user selects cells in the inline diagram and the model gets them, with
+// the next message (ui/update-model-context) and from the app's own tool
+// get_selection. The selection has the shape of the tool server's
+// get_editor_selection (#130, draft PR #131), plus each cell's style and XML.
+
+// Three connected boxes, a lane with a task in it and a connector with a
+// loose end, on one layer
+function diagram()
+{
+  const root = new MxCell("0");
+  const layer = new MxCell("1");
+  const model = new MxGraphModel(root);
+
+  model.add(root, layer);
+
+  function vertex(id, label, style, parent)
+  {
+    const cell = new MxCell(id, label, style);
+
+    cell.vertex = true;
+    model.add(parent || layer, cell);
+
+    return cell;
+  }
+
+  function edge(id, label, source, target)
+  {
+    const cell = new MxCell(id, label, "edgeStyle=orthogonalEdgeStyle;");
+
+    cell.edge = true;
+    cell.source = source;
+    cell.target = target;
+    model.add(layer, cell);
+
+    return cell;
+  }
+
+  const a = vertex("a", "Cart", "rounded=1;");
+  const b = vertex("b", "Payment", "rounded=1;fillColor=#dae8fc;");
+  const c = vertex("c", "Receipt", "rounded=1;");
+  const e1 = edge("e1", "", a, b);
+  const e2 = edge("e2", "ok", b, c);
+  const lane = vertex("lane", "Support", "swimlane;startSize=30;");
+  const t = vertex("t", "Triage", "rounded=1;", lane);
+  const x = vertex("x", "Outside", "");
+  const loose = edge("loose", "", null, x);
+
+  return { model, a, b, c, e1, e2, lane, t, x, loose };
+}
+
+function xmlOf(cell)
+{
+  return '<mxCell id="' + cell.id + '"/>';
+}
+
+// The entries without the two keys this selection adds, to compare with
+// get_editor_selection's
+function withoutStyleAndXml(selection)
+{
+  return selection.map(function(entry)
+  {
+    const copy = Object.assign({}, entry);
+
+    delete copy.style;
+    delete copy.xml;
+
+    return copy;
+  });
+}
+
+test("a selected box has its id, type, label, style and XML", function()
+{
+  const d = diagram();
+  const result = describeSelection(d.model, [d.b], { xml: xmlOf });
+
+  assert.deepEqual(result, { selection: [{ id: "b", type: "node", label: "Payment", selected: true,
+    style: "rounded=1;fillColor=#dae8fc;", xml: '<mxCell id="b"/>' }] });
+});
+
+test("connectors and boxes have the keys of get_editor_selection, in its order", function()
+{
+  const d = diagram();
+  const selection = describeSelection(d.model, [d.a, d.e1, d.e2]).selection;
+
+  // as get_editor_selection answers for the same selection (PR #131's test)
+  assert.deepEqual(withoutStyleAndXml(selection), [
+    { id: "a", type: "node", label: "Cart", selected: true },
+    { id: "e1", type: "edge", label: "", selected: true, source: { id: "a", label: "Cart" },
+      target: { id: "b", label: "Payment" } },
+    { id: "e2", type: "edge", label: "ok", selected: true, source: { id: "b", label: "Payment" },
+      target: { id: "c", label: "Receipt" } },
+  ]);
+  assert.deepEqual(Object.keys(selection[1]), ["id", "type", "label", "selected", "source", "target", "style"]);
+});
+
+test("a selected container brings the cells inside it, marked as not selected", function()
+{
+  const d = diagram();
+
+  assert.deepEqual(withoutStyleAndXml(describeSelection(d.model, [d.lane, d.loose]).selection), [
+    { id: "lane", type: "node", label: "Support", selected: true },
+    { id: "t", type: "node", label: "Triage", selected: false, parent: { id: "lane", label: "Support" } },
+    { id: "loose", type: "edge", label: "", selected: true, source: null, target: { id: "x", label: "Outside" } },
+  ]);
+});
+
+test("a cell the user selected inside a selected container counts as selected, once", function()
+{
+  const d = diagram();
+  const selection = describeSelection(d.model, [d.t, d.lane]).selection;
+
+  assert.deepEqual(selection.map(function(e) { return [e.id, e.selected]; }), [["t", true], ["lane", true]]);
+});
+
+test("the attributes of a UserObject are its metadata, and its label attribute the label", function()
+{
+  const d = diagram();
+  const attrs = { id: "b", label: "Payment", placeholders: "1", owner: "Ops" };
+
+  d.b.value =
+  {
+    attributes: Object.keys(attrs).map(function(name) { return { name, value: attrs[name] }; }),
+    getAttribute: function(name) { return attrs[name]; },
+  };
+
+  const entry = describeSelection(d.model, [d.b]).selection[0];
+
+  assert.equal(entry.label, "Payment");
+  assert.deepEqual(entry.metadata, { owner: "Ops" });
+});
+
+test("nothing selected is an explicit empty selection; layers and the root are never described", function()
+{
+  const d = diagram();
+
+  assert.deepEqual(describeSelection(d.model, []), { selection: [] });
+  assert.deepEqual(describeSelection(d.model, [d.model.root, d.model.root.children[0]]), { selection: [] });
+});
+
+test("a label function gives the label shown", function()
+{
+  const d = diagram();
+  const entry = describeSelection(d.model, [d.a], { label: function(cell) { return cell.value.toUpperCase(); } }).selection[0];
+
+  assert.equal(entry.label, "CART");
+});
+
+test("at most 200 cells, the selected ones first, the rest counted", function()
+{
+  const d = diagram();
+
+  for (let i = 0; i < 250; i++)
+  {
+    const cell = new MxCell("in" + i, "Inside " + i, "");
+
+    cell.vertex = true;
+    d.model.add(d.lane, cell);
+  }
+
+  const result = describeSelection(d.model, [d.lane, d.a]);
+
+  assert.equal(result.selection.length, 200);
+  // the lane, its task and 250 more, and the box
+  assert.equal(result.omittedCells, 53);
+  assert.deepEqual(result.selection.slice(0, 2).map(function(e) { return e.id; }), ["lane", "a"]);
+});
+
+test("a selection too long for the model drops the XML inside containers first, then all XML, then cells", function()
+{
+  const d = diagram();
+  const big = function(cell) { return '<mxCell id="' + cell.id + '" value="' + "x".repeat(400) + '"/>'; };
+  const full = describeSelection(d.model, [d.lane, d.a], { xml: big });
+  const size = JSON.stringify(full).length;
+
+  // room for all but the XML of the task inside the lane
+  const inner = fitSelection(describeSelection(d.model, [d.lane, d.a], { xml: big }), size - 100);
+
+  assert.equal(inner.xmlOmitted, true);
+  assert.deepEqual(inner.selection.map(function(e) { return [e.id, e.xml != null]; }),
+    [["lane", true], ["t", false], ["a", true]]);
+
+  const noXml = fitSelection(describeSelection(d.model, [d.lane, d.a], { xml: big }), size - 1000);
+
+  assert.ok(noXml.selection.every(function(e) { return e.xml == null; }));
+  assert.equal(noXml.selection.length, 3);
+
+  const fewer = fitSelection(describeSelection(d.model, [d.lane, d.a], { xml: big }), 250);
+
+  assert.deepEqual(fewer.selection.map(function(e) { return e.id; }), ["lane", "a"]);
+  assert.equal(fewer.omittedCells, 1);
+  assert.ok(JSON.stringify(fewer).length <= 250);
+});
+
+// --- The viewer ---
+//
+// Its code runs in the app's HTML, so the functions are taken from the HTML
+// the server builds.
+
+const html = buildHtml("", "", null, {});
+
+function viewerFunction(name, deps)
+{
+  const fn = html.match(new RegExp("\\nfunction " + name + "\\([^)]*\\)\\n\\{\\n[\\s\\S]*?\\n\\}\\n"));
+
+  assert.ok(fn, name + " not found in the viewer's HTML");
+
+  return new Function((deps || "") + "\n" + fn[0] + "\nreturn " + name + ";")();
+}
+
+test("the viewer runs the shared description of the selection", function()
+{
+  assert.ok(html.includes(describeSelection.toString()), "describeSelection is not inlined");
+  assert.ok(html.includes(fitSelection.toString()), "fitSelection is not inlined");
+});
+
+test("a click selects the cell under the pointer, Shift, Ctrl or Cmd adds or removes it, the background clears", function()
+{
+  const selectionAfterClick = viewerFunction("selectionAfterClick");
+
+  assert.deepEqual(selectionAfterClick([], "a", false), ["a"]);
+  assert.deepEqual(selectionAfterClick(["a", "b"], "c", false), ["c"]);
+  assert.deepEqual(selectionAfterClick(["a"], "a", false), ["a"]);
+  assert.deepEqual(selectionAfterClick(["a"], "b", true), ["a", "b"]);
+  assert.deepEqual(selectionAfterClick(["a", "b"], "a", true), ["b"]);
+  assert.deepEqual(selectionAfterClick(["a", "b"], null, false), []);
+  assert.deepEqual(selectionAfterClick(["a", "b"], null, true), ["a", "b"]);
+});
+
+test("the model is told what the selection means, with the selection as get_selection returns it", function()
+{
+  const selectionContextText = viewerFunction("selectionContextText");
+  const d = diagram();
+  const result = Object.assign({ status: "ok", page: { index: 0 } }, describeSelection(d.model, [d.lane, d.a]));
+  const text = selectionContextText(result);
+
+  assert.match(text, /^The user has selected 2 cells in the draw\.io diagram shown in the chat\./);
+  assert.match(text, /"this", "these"/);
+  assert.match(text, /get_selection/);
+  assert.deepEqual(JSON.parse(text.substring(text.indexOf("\n\n") + 2)), result);
+
+  const one = selectionContextText(Object.assign({ status: "ok", page: { index: 0 } }, describeSelection(d.model, [d.a])));
+
+  assert.match(one, /^The user has selected one cell /);
+
+  const none = selectionContextText({ status: "ok", page: { index: 0 }, selection: [] });
+
+  assert.match(none, /^The user has nothing selected in the draw\.io diagram shown in the chat any more/);
+  assert.deepEqual(JSON.parse(none.substring(none.indexOf("\n\n") + 2)).selection, []);
+});
+
+test("the selection is added to the diagram's own context, which the host would otherwise replace", function()
+{
+  const modelContextWithSelection = viewerFunction("modelContextWithSelection");
+  const base = [{ type: "text", text: "picture" }, { type: "image", data: "AAAA", mimeType: "image/png" },
+    { type: "text", text: "the XML" }];
+  const content = modelContextWithSelection(base, "the selection");
+
+  assert.deepEqual(content, base.concat([{ type: "text", text: "the selection" }]));
+  assert.equal(base.length, 3, "the base is not changed");
+  assert.deepEqual(modelContextWithSelection(null, "the selection"), [{ type: "text", text: "the selection" }]);
+  assert.deepEqual(modelContextWithSelection(base, null), base);
+});
+
+test("get_selection is a read-only tool of the app, declared before it connects", function()
+{
+  const registered = html.indexOf("app.registerTool('get_selection'");
+  const connect = html.indexOf("app.connect()");
+
+  assert.ok(registered > 0, "get_selection is not registered");
+  assert.ok(registered < connect, "registered after connect, when the SDK no longer declares the tools");
+  assert.match(html.substring(registered, registered + 1200), /readOnlyHint: true/);
+
+  const selectionToolResult = viewerFunction("selectionToolResult");
+  const result = { status: "ok", page: { index: 0 }, selection: [] };
+  const answer = selectionToolResult(result);
+
+  assert.deepEqual(answer.structuredContent, result);
+  assert.deepEqual(JSON.parse(answer.content[0].text), result);
+});

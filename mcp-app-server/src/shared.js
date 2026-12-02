@@ -22,6 +22,7 @@ import { semanticToXml, SUPPORTED_TYPES as SEMANTIC_SUPPORTED_TYPES } from "../.
 import { describeTool as describeSemanticTool, describeSchema as describeSemanticSchema, DESCRIBED_BY as SEMANTIC_DESCRIBED_BY } from "../../shared/semantic/description.js";
 import { readList as readSemanticList, typeName as semanticTypeName, fieldText as semanticFieldText } from "../../shared/semantic/spec.js";
 import { convertSource, serverConverts, typeName, FORMATS as CONVERT_FORMATS } from "../../shared/convert/index.js";
+import { describeSelection, fitSelection } from "../../shared/selection.js";
 import pkg from "../package.json" with { type: "json" };
 
 /**
@@ -316,6 +317,21 @@ export function buildHtml(appWithDepsJs, pakoDeflateJs, mermaidJs, options)
         touch-action: none;
       }
       #diagram-container.custom-viewer.dragging { cursor: grabbing; }
+      /* How many cells the user has selected (the model gets them with
+         the next message). Not a control: clicks go through it. */
+      #diagram-container .selection-badge {
+        display: block;
+        position: absolute;
+        top: 8px;
+        left: 8px;
+        z-index: 2;
+        padding: 2px 8px;
+        border-radius: 10px;
+        font: 12px/18px system-ui, -apple-system, "Segoe UI", sans-serif;
+        color: #ffffff;
+        background: #0086cc;
+        pointer-events: none;
+      }
       /* When the user pans or zooms past the original SVG bbox, the
          CSS transform paints content outside the SVG's intrinsic box
          and outside the .mxgraph wrappers — the default overflow:hidden
@@ -695,6 +711,11 @@ ${normalizeOptionValue.toString()}
 ${absolutizeImageUrls.toString()}
 ${trimCsv.toString()}
 ${sourceArgument.toString()}
+
+// The cells the user selected, described as the tool server's
+// get_editor_selection describes them (shared/selection.js)
+${describeSelection.toString()}
+${fitSelection.toString()}
 
 // Table rows (rows="PK id|…") and role styles (role=step, …) expanded into
 // draw.io cells and styles, as the server does (shared/diagram-shorthand.js),
@@ -1350,6 +1371,57 @@ var dblclickZoomedIn = false;
 var currentDisplayMode = 'inline';
 
 var app = new App({ name: "draw.io Diagram Viewer", version: "1.0.0" });
+
+// --- The user's selection, for the model ---
+//
+// A click selects the cell under the pointer in the finished diagram, Shift,
+// Ctrl or Cmd adds or removes one, a click on the background or Escape clears
+// the selection. The model gets the selection two ways, in the shape of the
+// tool server's get_editor_selection (shared/selection.js): with the next
+// message, added to the diagram's own update (ui/update-model-context keeps
+// only the last one), and from get_selection, a tool of this app that the host
+// can offer the model. Nothing changes until the user clicks a cell.
+var SELECTION_CONTEXT_DELAY_MS = 400;
+// The selection's JSON, at most: XML first, then cells are left out
+var SELECTION_MAX_CHARS = 20000;
+var SELECTION_COLOR = '#00a8ff';
+var selectedCellIds = [];
+var selectionHighlights = [];
+var selectionContextTimer = null;
+// The last update carried a selection, so clearing it is sent too
+var selectionContextSent = false;
+// What the last update for the diagram had, which the selection is added to
+var modelContextBase = null;
+var selectionBadge = null;
+var selectionPageXml = null;
+var selectionPageValue = null;
+
+// Declared before connect: the SDK lists the app's tools in its
+// capabilities from the handshake on
+if (typeof app.registerTool === 'function')
+{
+  try
+  {
+    app.registerTool('get_selection', {
+      title: 'Selected shapes',
+      description: 'The cells the user has selected in the draw.io diagram shown in the chat, for when they say "this", "these" or "the selected shapes": ' +
+        'per cell its id, type (node or edge), label, whether the user selected it (false for a cell inside a selected container), its container, ' +
+        'the ends of a connector, metadata, style and XML. An empty selection means nothing is selected.',
+      annotations: { readOnlyHint: true }
+    }, function()
+    {
+      var result = currentSelectionResult();
+
+      console.log('[selection] get_selection', result.status, result.selection.length);
+
+      return selectionToolResult(result);
+    });
+  }
+  catch (e)
+  {
+    console.log('[selection] registerTool failed', e && e.message);
+  }
+}
 
 /**
  * Apply layout adjustments for the current display mode. In fullscreen
@@ -2382,6 +2454,9 @@ function commitDiagramXml(xml)
   currentXml = out;
   drawioEditUrl = generateDrawioEditUrl(out);
   setOpenInAppUrl(drawioEditUrl);
+  // The selection follows the diagram: cells it no longer has are dropped,
+  // and the update below carries what is left
+  refreshSelectionHighlights();
   scheduleModelContext(xml);
 }
 
@@ -3766,21 +3841,29 @@ function sendModelContext(xml, mermaidText, layoutState, routed, described, layo
     modelContextSent, MODEL_CONTEXT_MAX_CHARS, described, layoutKey, sourceFormat);
   var report = safeLayoutCheck(streamGraph);
   var text = modelContextTextWithCheck(report, xmlText);
+  // The user's selection goes with every update, which replaces the last one
+  var selectionText = selectionContextBlockText();
 
-  if (text == null)
+  modelContextBase = (text != null) ? [{ type: 'text', text: text }] : null;
+
+  if (text == null && selectionText == null)
   {
     updateFixLayoutChip(report);
     console.log('[model-context] not sent', xml != null ? xml.length : 0);
     return;
   }
 
+  var content = modelContextWithSelection(modelContextBase, selectionText);
+  var length = modelContextPlainText(content).length;
+
   if (caps != null && caps.updateModelContext != null)
   {
     modelContextSent = modelContextSent || xmlText != null;
+    selectionContextSent = selectedCellIds.length > 0;
     // Set before the chip shows, so a click waits for this update
-    modelContextInFlight = app.updateModelContext({ content: [{ type: 'text', text: text }] }).then(function()
+    modelContextInFlight = app.updateModelContext({ content: content }).then(function()
     {
-      console.log('[model-context] updated', text.length);
+      console.log('[model-context] updated', length);
     }, function(e)
     {
       console.log('[model-context] update failed', e && e.message);
@@ -3790,8 +3873,9 @@ function sendModelContext(xml, mermaidText, layoutState, routed, described, layo
   else if (window.openai != null && typeof window.openai.setWidgetState === 'function')
   {
     modelContextSent = modelContextSent || xmlText != null;
-    window.openai.setWidgetState({ modelContent: text });
-    console.log('[model-context] widget state', text.length);
+    selectionContextSent = selectedCellIds.length > 0;
+    window.openai.setWidgetState({ modelContent: modelContextPlainText(content) });
+    console.log('[model-context] widget state', length);
   }
   else
   {
@@ -3863,15 +3947,21 @@ function sendModelContextWithImage(xml, mermaidText, layoutState, routed, descri
 
     var report = safeLayoutCheck(streamGraph);
     var content = modelContextContent(img, report, text, described);
+    // The user's selection goes with every update, which replaces the last one
+    var selectionText = selectionContextBlockText();
 
-    if (content.length == 0)
+    modelContextBase = content;
+
+    if (content.length == 0 && selectionText == null)
     {
       updateFixLayoutChip(report);
       console.log('[model-context] not sent', xml != null ? xml.length : 0);
       return;
     }
 
+    content = modelContextWithSelection(content, selectionText);
     modelContextSent = modelContextSent || text != null;
+    selectionContextSent = selectedCellIds.length > 0;
 
     // Set before the chip shows, so a click waits for this update
     modelContextInFlight = app.updateModelContext({ content: content }).then(function()
@@ -3886,6 +3976,547 @@ function sendModelContextWithImage(xml, mermaidText, layoutState, routed, descri
     updateFixLayoutChip(report);
   });
 }
+
+// --- The user's selection (see get_selection above) ---
+
+// The ids selected after a click on hitId (null: the background). additive:
+// Shift, Ctrl or Cmd was down, which adds or removes the cell and keeps the
+// selection on a click on the background.
+function selectionAfterClick(ids, hitId, additive)
+{
+  if (hitId == null)
+  {
+    return additive ? ids.slice() : [];
+  }
+
+  if (!additive)
+  {
+    return [hitId];
+  }
+
+  var index = ids.indexOf(hitId);
+
+  if (index >= 0)
+  {
+    return ids.slice(0, index).concat(ids.slice(index + 1));
+  }
+
+  return ids.concat([hitId]);
+}
+
+// The label as the user reads it, in full: HTML labels as their text
+function selectionLabel(graph, cell)
+{
+  var label = null;
+
+  try
+  {
+    label = graph.getLabel(cell);
+  }
+  catch (e)
+  {
+    label = null;
+  }
+
+  var text = (label == null) ? '' : String(label);
+
+  if (graph.isHtmlLabel(cell) && text.indexOf('<') >= 0)
+  {
+    var breaks = ['<br>', '<br/>', '<br />', '<BR>'];
+
+    for (var i = 0; i < breaks.length; i++)
+    {
+      text = text.split(breaks[i]).join(String.fromCharCode(10));
+    }
+
+    try
+    {
+      // DOMParser runs no scripts and loads no images
+      text = new DOMParser().parseFromString(text, 'text/html').body.textContent || '';
+    }
+    catch (e)
+    {
+      // keeps the markup
+    }
+  }
+
+  return text.trim();
+}
+
+// The cell's own XML as draw.io writes it, without its children
+function selectionCellXml(cell)
+{
+  try
+  {
+    var enc = new mxCodec(mxUtils.createXmlDocument());
+
+    return mxUtils.getXml(enc.encode(cell));
+  }
+  catch (e)
+  {
+    return null;
+  }
+}
+
+// The page shown: the first diagram of the file, the only one the viewer shows
+function selectionPage(xml)
+{
+  if (xml !== selectionPageXml)
+  {
+    selectionPageXml = xml;
+    selectionPageValue = { index: 0 };
+
+    try
+    {
+      var doc = new DOMParser().parseFromString(xml, 'text/xml');
+      var diagram = doc.getElementsByTagName('diagram')[0];
+
+      if (diagram != null)
+      {
+        var page = {};
+
+        if (diagram.getAttribute('id'))
+        {
+          page.id = diagram.getAttribute('id');
+        }
+
+        if (diagram.getAttribute('name'))
+        {
+          page.name = diagram.getAttribute('name');
+        }
+
+        page.index = 0;
+        selectionPageValue = page;
+      }
+    }
+    catch (e)
+    {
+      // no page name
+    }
+  }
+
+  return Object.assign({}, selectionPageValue);
+}
+
+// The selection as get_selection returns it and the model context carries it
+function currentSelectionResult()
+{
+  if (streamGraph == null || currentXml == null)
+  {
+    return { status: 'unavailable', reason: 'no diagram is shown yet', selection: [] };
+  }
+
+  var graph = streamGraph;
+  var model = graph.getModel();
+  var cells = [];
+
+  for (var i = 0; i < selectedCellIds.length; i++)
+  {
+    var cell = model.getCell(selectedCellIds[i]);
+
+    if (cell != null)
+    {
+      cells.push(cell);
+    }
+  }
+
+  var described = describeSelection(model, cells, {
+    label: function(c)
+    {
+      return selectionLabel(graph, c);
+    },
+    xml: selectionCellXml
+  });
+  var result = { status: 'ok', page: selectionPage(currentXml), selection: described.selection };
+
+  if (described.omittedCells != null)
+  {
+    result.omittedCells = described.omittedCells;
+  }
+
+  return fitSelection(result, SELECTION_MAX_CHARS);
+}
+
+// What the model reads with the next message: what the selection means,
+// then the selection as get_selection returns it
+function selectionContextText(result)
+{
+  var count = 0;
+
+  for (var i = 0; i < result.selection.length; i++)
+  {
+    if (result.selection[i].selected)
+    {
+      count++;
+    }
+  }
+
+  var text;
+
+  if (count == 0)
+  {
+    text = 'The user has nothing selected in the draw.io diagram shown in the chat any more: ' +
+      'the cells they had selected before are no longer selected.';
+  }
+  else
+  {
+    text = 'The user has selected ' + ((count == 1) ? 'one cell' : count + ' cells') +
+      ' in the draw.io diagram shown in the chat. When they say "this", "these" or "the selected" shapes, they mean ' +
+      ((count == 1) ? 'it' : 'these cells') + '. Below is the selection as the tool get_selection of the diagram returns it ' +
+      '(selected: false for a cell that is only there because its container is selected); call that tool for the current selection. ' +
+      'To change these cells, keep their ids.';
+  }
+
+  return text + '\\n\\n' + JSON.stringify(result);
+}
+
+// The diagram's own context with the selection added: the host keeps only
+// the last update, so the selection can't go out on its own
+function modelContextWithSelection(base, selectionText)
+{
+  var content = (base != null) ? base.slice() : [];
+
+  if (selectionText != null)
+  {
+    content.push({ type: 'text', text: selectionText });
+  }
+
+  return content;
+}
+
+// The selection's block for the next update, or null without a selection
+// and without one sent before
+function selectionContextBlockText()
+{
+  if (selectedCellIds.length == 0 && !selectionContextSent)
+  {
+    return null;
+  }
+
+  return selectionContextText(currentSelectionResult());
+}
+
+// The texts of an update as one, for ChatGPT's widget state
+function modelContextPlainText(content)
+{
+  var texts = [];
+
+  for (var i = 0; i < content.length; i++)
+  {
+    if (content[i].type === 'text')
+    {
+      texts.push(content[i].text);
+    }
+  }
+
+  return texts.join('\\n\\n');
+}
+
+function selectionToolResult(result)
+{
+  return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result };
+}
+
+// Sends the diagram's last update again with the selection as it is now
+function sendSelectionContext()
+{
+  var selectionText = selectionContextBlockText();
+
+  if (selectionText == null)
+  {
+    return;
+  }
+
+  var caps = app.getHostCapabilities();
+  var content = modelContextWithSelection(modelContextBase, selectionText);
+  var count = selectedCellIds.length;
+
+  if (caps != null && caps.updateModelContext != null)
+  {
+    selectionContextSent = count > 0;
+    modelContextInFlight = app.updateModelContext({ content: content }).then(function()
+    {
+      console.log('[selection] context updated', count, selectionText.length);
+    }, function(e)
+    {
+      console.log('[selection] context update failed', e && e.message);
+    });
+  }
+  else if (window.openai != null && typeof window.openai.setWidgetState === 'function')
+  {
+    selectionContextSent = count > 0;
+    window.openai.setWidgetState({ modelContent: modelContextPlainText(content) });
+    console.log('[selection] widget state', count, selectionText.length);
+  }
+  else
+  {
+    console.log('[selection] no channel', count);
+  }
+}
+
+function scheduleSelectionContext()
+{
+  if (selectionContextTimer != null)
+  {
+    clearTimeout(selectionContextTimer);
+  }
+
+  selectionContextTimer = setTimeout(function()
+  {
+    selectionContextTimer = null;
+
+    // An update of the diagram is on its way, with the selection
+    if (modelContextTimer == null)
+    {
+      sendSelectionContext();
+    }
+  }, SELECTION_CONTEXT_DELAY_MS);
+}
+
+function setSelection(ids)
+{
+  if (ids.length == selectedCellIds.length && ids.every(function(id, i) { return id === selectedCellIds[i]; }))
+  {
+    return;
+  }
+
+  selectedCellIds = ids;
+  refreshSelectionHighlights();
+  console.log('[selection]', selectedCellIds.length, JSON.stringify(selectedCellIds.slice(0, 10)));
+  scheduleSelectionContext();
+}
+
+// Draws the selection again on the graph shown, dropping the cells it no
+// longer has (after a change of the diagram)
+function refreshSelectionHighlights()
+{
+  for (var i = 0; i < selectionHighlights.length; i++)
+  {
+    try
+    {
+      selectionHighlights[i].destroy();
+    }
+    catch (e)
+    {
+      // the graph is gone
+    }
+  }
+
+  selectionHighlights = [];
+
+  if (streamGraph == null)
+  {
+    selectedCellIds = [];
+  }
+  else
+  {
+    var graph = streamGraph;
+    var model = graph.getModel();
+
+    selectedCellIds = selectedCellIds.filter(function(id)
+    {
+      return model.getCell(id) != null;
+    });
+
+    if (typeof mxCellHighlight !== 'undefined')
+    {
+      selectedCellIds.forEach(function(id)
+      {
+        var state = graph.view.getState(model.getCell(id));
+
+        if (state != null)
+        {
+          var highlight = new mxCellHighlight(graph, SELECTION_COLOR, 3, false);
+
+          highlight.highlight(state);
+
+          // Clicks go to the shape under it
+          if (highlight.shape != null && highlight.shape.node != null)
+          {
+            highlight.shape.node.style.pointerEvents = 'none';
+          }
+
+          selectionHighlights.push(highlight);
+        }
+      });
+    }
+  }
+
+  updateSelectionBadge();
+}
+
+function updateSelectionBadge()
+{
+  var count = selectedCellIds.length;
+
+  if (count == 0)
+  {
+    if (selectionBadge != null)
+    {
+      selectionBadge.style.display = 'none';
+    }
+
+    return;
+  }
+
+  if (selectionBadge == null)
+  {
+    // A span: the container's divs are stretched to its size
+    selectionBadge = document.createElement('span');
+    selectionBadge.className = 'selection-badge';
+  }
+
+  if (selectionBadge.parentNode !== containerEl)
+  {
+    containerEl.appendChild(selectionBadge);
+  }
+
+  selectionBadge.textContent = count + ' selected';
+  selectionBadge.style.display = '';
+}
+
+// A cell the user can select: not the root, not a layer
+function isSelectableCell(graph, cell)
+{
+  var model = graph.getModel();
+  var parent = (cell != null) ? model.getParent(cell) : null;
+
+  return parent != null && model.getParent(parent) != null;
+}
+
+// The cell under the pointer: the shape or label the click landed on, else
+// the cell draw.io finds at that point (a line hit beside its stroke)
+function selectableCellAt(graph, target, clientX, clientY)
+{
+  var owners = new Map();
+
+  graph.view.states.visit(function(id, state)
+  {
+    if (state.shape != null && state.shape.node != null)
+    {
+      owners.set(state.shape.node, state.cell);
+    }
+
+    if (state.text != null && state.text.node != null)
+    {
+      owners.set(state.text.node, state.cell);
+    }
+  });
+
+  for (var node = target; node != null && node !== containerEl; node = node.parentNode)
+  {
+    var owner = owners.get(node);
+
+    if (owner != null)
+    {
+      return isSelectableCell(graph, owner) ? owner : null;
+    }
+  }
+
+  var svg = graph.container.querySelector('svg');
+
+  if (svg == null)
+  {
+    return null;
+  }
+
+  var rect = svg.getBoundingClientRect();
+  var vis = readVisibleTransform(svg);
+  var s = (vis != null) ? vis.scale : 1;
+  var tolerance = graph.tolerance;
+  var cell = null;
+
+  try
+  {
+    graph.tolerance = Math.max(tolerance, 6 / s);
+    cell = graph.getCellAt((clientX - rect.left) / s, (clientY - rect.top) / s);
+  }
+  catch (e)
+  {
+    cell = null;
+  }
+  finally
+  {
+    graph.tolerance = tolerance;
+  }
+
+  return isSelectableCell(graph, cell) ? cell : null;
+}
+
+function clearSelectionState()
+{
+  if (selectionContextTimer != null)
+  {
+    clearTimeout(selectionContextTimer);
+    selectionContextTimer = null;
+  }
+
+  selectedCellIds = [];
+  refreshSelectionHighlights();
+  selectionContextSent = false;
+  modelContextBase = null;
+}
+
+// Mouse clicks on the finished diagram (customViewerInteractive): a press
+// that moves less than the pan threshold (4 px) and isn't the second click
+// of a double-click, which zooms
+(function()
+{
+  var down = null;
+  var lastClick = null;
+
+  containerEl.addEventListener('pointerdown', function(e)
+  {
+    if (!customViewerInteractive || streamGraph == null ||
+        e.pointerType !== 'mouse' || e.button !== 0)
+    {
+      down = null;
+      return;
+    }
+
+    down = { x: e.clientX, y: e.clientY, target: e.target,
+      additive: e.shiftKey || e.ctrlKey || e.metaKey, t: Date.now() };
+  });
+
+  containerEl.addEventListener('pointerup', function(e)
+  {
+    var press = down;
+
+    down = null;
+
+    if (press == null || streamGraph == null || !customViewerInteractive ||
+        Math.abs(e.clientX - press.x) >= 4 || Math.abs(e.clientY - press.y) >= 4)
+    {
+      return;
+    }
+
+    if (lastClick != null && press.t - lastClick.t < 350 &&
+        Math.abs(press.x - lastClick.x) < 6 && Math.abs(press.y - lastClick.y) < 6)
+    {
+      lastClick = null;
+      return;
+    }
+
+    lastClick = press;
+
+    var cell = selectableCellAt(streamGraph, press.target, press.x, press.y);
+
+    setSelection(selectionAfterClick(selectedCellIds, (cell != null) ? String(cell.id) : null, press.additive));
+  });
+
+  containerEl.addEventListener('pointercancel', function()
+  {
+    down = null;
+  });
+
+  document.addEventListener('keydown', function(e)
+  {
+    if (e.key === 'Escape' && selectedCellIds.length > 0 && openMenuBtn == null)
+    {
+      setSelection([]);
+    }
+  });
+})();
 
 /**
  * Serialize the current graph model to draw.io XML. Used after a post-
@@ -7441,6 +8072,9 @@ function endStreaming()
     clearTimeout(deferredAnimTimer);
     deferredAnimTimer = null;
   }
+
+  // Before the graph goes: the highlights are drawn on it
+  clearSelectionState();
 
   if (streamGraph != null)
   {
