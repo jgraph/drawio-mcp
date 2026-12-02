@@ -238,6 +238,14 @@
       return;
     }
 
+    // Changes exist only in this tab, and beforeunload doesn't guard a load
+    // into the editor: replacing them asks first, and Cancel keeps them.
+    if (unsaved && !window.confirm("The diagram in the editor has changes that weren't downloaded. " +
+      "Replace it with " + file.name + " anyway?\n\nCancel keeps it; Download .drawio saves it."))
+    {
+      return;
+    }
+
     var reader = new FileReader();
     var isPng = /\.png$/i.test(file.name) || file.type === "image/png";
 

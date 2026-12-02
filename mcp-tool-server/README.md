@@ -300,7 +300,7 @@ To try it:
 1. Ask the agent "which shape have I selected in draw.io?". With no editor open yet, it answers with the editor link, `http://127.0.0.1:<port>/#token=…` (the server also writes it to its log on start).
 2. Open the link, then **Open file…** to load a `.drawio` file, or draw in the empty diagram.
 3. Select one or more shapes or connectors and ask again. Change a label, click outside it to finish, keep the shape selected and ask once more: the answer has the new label although nothing was saved.
-4. **Download .drawio** (or Ctrl+S) saves the diagram as a file; the page doesn't write to the file you opened.
+4. **Download .drawio** (or Ctrl+S) saves the diagram as a file; the page doesn't write to the file you opened, and **Open file…** asks before another file replaces changes that weren't downloaded.
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|

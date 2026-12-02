@@ -1,6 +1,8 @@
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { request } from "node:http";
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -559,6 +561,169 @@ describe("settings", function()
     assert.match(embedUrlFor(), /^https:\/\/embed\.diagrams\.net\/\?embed=1&proto=json&/);
     assert.match(embedUrlFor("https://drawio.example.com/draw/?lang=de#x"),
       /^https:\/\/drawio\.example\.com\/draw\/\?embed=1&proto=json&/);
+  });
+});
+
+// The page itself (src/live-editor/page.js) in a stub of the browser: the
+// editor frame is a window that records what the page posts to it, and the
+// file picker hands over a file whose text the stub FileReader returns.
+function loadEditorPage(options = {})
+{
+  const source = readFileSync(fileURLToPath(new URL("../src/live-editor/page.js", import.meta.url)), "utf8");
+  const listeners = {};
+  const posted = [];
+  const confirms = [];
+  const editorWindow =
+  {
+    postMessage: function(data)
+    {
+      posted.push(JSON.parse(data));
+    },
+  };
+
+  function element(extra)
+  {
+    const handlers = {};
+
+    return Object.assign(
+    {
+      textContent: "",
+      className: "",
+      disabled: true,
+      value: "",
+      addEventListener: function(type, handler)
+      {
+        handlers[type] = handler;
+      },
+      fire: function(type)
+      {
+        handlers[type]();
+      },
+      click: function() {},
+    }, extra);
+  }
+
+  const elements =
+  {
+    config: element({ textContent: JSON.stringify({ embedUrl: "https://embed.diagrams.net/?embed=1", embedOrigin: "https://embed.diagrams.net" }) }),
+    editor: element({ contentWindow: editorWindow, src: "" }),
+    status: element(),
+    open: element(),
+    download: element(),
+    file: element({ files: [] }),
+  };
+  const storage = {};
+  const page =
+  {
+    console,
+    JSON,
+    Promise,
+    URLSearchParams,
+    setTimeout,
+    clearTimeout,
+    location: { hash: "#token=" + "ab".repeat(24), pathname: "/" },
+    history: { replaceState: function() {} },
+    sessionStorage:
+    {
+      getItem: function(key) { return storage[key] ?? null; },
+      setItem: function(key, value) { storage[key] = String(value); },
+      removeItem: function(key) { delete storage[key]; },
+    },
+    document:
+    {
+      activeElement: null,
+      getElementById: function(id) { return elements[id]; },
+    },
+    addEventListener: function(type, handler)
+    {
+      listeners[type] = handler;
+    },
+    confirm: function(text)
+    {
+      confirms.push(text);
+
+      return options.confirm === true;
+    },
+    fetch: function()
+    {
+      return Promise.resolve({ status: 200 });
+    },
+    EventSource: function()
+    {
+      this.addEventListener = function() {};
+      this.close = function() {};
+    },
+    FileReader: function()
+    {
+      const reader = this;
+
+      reader.readAsText = function(file)
+      {
+        reader.result = file.text;
+        reader.onload();
+      };
+    },
+  };
+  page.window = page;
+  vm.runInNewContext(source, page);
+
+  return {
+    posted,
+    confirms,
+    fromEditor: function(message)
+    {
+      listeners.message({ source: editorWindow, origin: "https://embed.diagrams.net", data: JSON.stringify(message) });
+    },
+    chooseFile: function(name, text)
+    {
+      elements.file.files = [{ name, type: "", text }];
+      elements.file.fire("change");
+    },
+  };
+}
+
+describe("the live editor page", function()
+{
+  const other = '<mxfile><diagram id="p" name="Other"><mxGraphModel><root><mxCell id="0"/></root></mxGraphModel></diagram></mxfile>';
+
+  function loadedPage(options)
+  {
+    const page = loadEditorPage(options);
+    page.fromEditor({ event: "init" });
+    page.fromEditor({ event: "load" });
+
+    return page;
+  }
+
+  test("opens a file without asking while nothing is changed", function()
+  {
+    const page = loadedPage();
+    page.chooseFile("other.drawio", other);
+
+    assert.equal(page.confirms.length, 0);
+    assert.deepEqual(page.posted.at(-1), { xml: other, action: "load", autosave: 1, title: "other.drawio" });
+  });
+
+  test("asks before another file replaces unsaved changes, and Cancel keeps them", function()
+  {
+    const page = loadedPage({ confirm: false });
+    page.fromEditor({ event: "autosave", xml: "<mxfile/>" });
+    const before = page.posted.length;
+    page.chooseFile("other.drawio", other);
+
+    assert.equal(page.confirms.length, 1);
+    assert.match(page.confirms[0], /other\.drawio/);
+    assert.equal(page.posted.length, before, "nothing is loaded into the editor");
+  });
+
+  test("replaces unsaved changes once the user confirms", function()
+  {
+    const page = loadedPage({ confirm: true });
+    page.fromEditor({ event: "autosave", xml: "<mxfile/>" });
+    page.chooseFile("other.drawio", other);
+
+    assert.equal(page.confirms.length, 1);
+    assert.deepEqual(page.posted.at(-1), { xml: other, action: "load", autosave: 1, title: "other.drawio" });
   });
 });
 
