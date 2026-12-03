@@ -42,7 +42,10 @@
     "node": ">=18.0.0"
   },
   "dependencies": {
+    "@hono/node-server": "^1.19.18 || ^2.1.6",
     "@modelcontextprotocol/sdk": "^1.27.1",
+    "cross-spawn": "^7.1.2",
+    "hono": "^4.13.23",
     "pako": "^2.1.0"
   },
   "files": [
