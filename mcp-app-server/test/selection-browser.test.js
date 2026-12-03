@@ -670,8 +670,8 @@ test("the badge says the chat sees the selection, shorter when the diagram is na
 {
   const payment = results.steps.payment;
 
-  assert.equal(payment.badgeTitle, "The chat sees the marked shape with your next message: ask about it, or ask to change it.");
-  assert.equal(results.steps.band.badgeTitle, "The chat sees the 4 marked shapes with your next message: ask about them, or ask to change them.");
+  assert.equal(payment.badgeTitle, "The chat can see the marked shape: ask about it, or ask to change it.");
+  assert.equal(results.steps.band.badgeTitle, "The chat can see the 4 marked shapes: ask about them, or ask to change them.");
   assert.deepEqual(results.steps["badge-click"].ids, ["b"], "a click on the badge changed the selection");
   assert.equal(results.steps["badge-click"].updates, payment.updates);
 

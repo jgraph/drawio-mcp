@@ -4592,7 +4592,7 @@ function refreshSelectionHighlights()
 }
 
 // The badge says how many cells are marked and what they are for: the chat
-// sees them with the next message. It takes the longest text that needs at
+// can see them (in its context, or with get_selection). It takes the longest text that needs at
 // most half the diagram's width (SELECTION_BADGE_ENDINGS), measured, and
 // says the rest in its tooltip.
 var SELECTION_BADGE_ENDINGS = [
@@ -4604,8 +4604,8 @@ function selectionBadgeTitle(count)
 {
   var them = (count == 1) ? 'it' : 'them';
 
-  return 'The chat sees the ' + ((count == 1) ? 'marked shape' : count + ' marked shapes') +
-    ' with your next message: ask about ' + them + ', or ask to change ' + them + '.';
+  return 'The chat can see the ' + ((count == 1) ? 'marked shape' : count + ' marked shapes') +
+    ': ask about ' + them + ', or ask to change ' + them + '.';
 }
 
 function updateSelectionBadge()
