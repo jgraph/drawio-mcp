@@ -4083,6 +4083,21 @@ function rectsOverlap(a, b)
     a.y <= b.y + b.height && b.y <= a.y + a.height;
 }
 
+// The rectangle a lies wholly inside b, its edges included
+function rectInside(a, b)
+{
+  return b.x <= a.x && b.y <= a.y && a.x + a.width <= b.x + b.width &&
+    a.y + a.height <= b.y + b.height;
+}
+
+// A cell the rubberband takes only whole: a lane or swimlane (also an empty
+// one), a container, or any cell with cells inside (a group, a table), from
+// its computed style and its number of children
+function isContainerCell(style, childCount)
+{
+  return childCount > 0 || (style != null && (style.shape == 'swimlane' || style.container == '1'));
+}
+
 // The line from p to q crosses or touches the rectangle (Liang-Barsky)
 function segmentHitsRect(p, q, r)
 {
@@ -4127,11 +4142,14 @@ function segmentHitsRect(p, q, r)
   return true;
 }
 
-// The ids of the cells a rubberband touches, in the order given. A cell is
-// { id, x, y, width, height } for a shape and { id, points } for a line; the
-// box of its label ({ x, y, width, height } in label) counts as the cell, and
-// container: true marks a cell with cells inside, which isn't taken when it
-// is around the whole band: the user drew inside it.
+// The ids of the cells a rubberband takes, in the order given. A cell is
+// { id, x, y, width, height } for a shape and { id, points } for a line.
+// Shapes and lines are taken when the band touches them, also only partly,
+// and the box of their label ({ x, y, width, height } in label) counts as the
+// cell. container: true marks a lane, a group or another cell with cells
+// inside (isContainerCell): it is taken only when the band holds it whole, so
+// a band drawn inside it or across it takes the cells in it, not the
+// container.
 function cellsInRubberband(cells, band)
 {
   var ids = [];
@@ -4139,19 +4157,26 @@ function cellsInRubberband(cells, band)
   for (var i = 0; i < cells.length; i++)
   {
     var cell = cells[i];
-    var hit = cell.label != null && rectsOverlap(cell.label, band);
+    var hit = false;
 
-    if (cell.points != null)
+    if (cell.container)
+    {
+      hit = rectInside(cell, band);
+    }
+    else if (cell.label != null && rectsOverlap(cell.label, band))
+    {
+      hit = true;
+    }
+    else if (cell.points != null)
     {
       for (var j = 1; j < cell.points.length && !hit; j++)
       {
         hit = segmentHitsRect(cell.points[j - 1], cell.points[j], band);
       }
     }
-    else if (!hit)
+    else
     {
-      hit = rectsOverlap(cell, band) && !(cell.container && cell.x <= band.x && cell.y <= band.y &&
-        band.x + band.width <= cell.x + cell.width && band.y + band.height <= cell.y + cell.height);
+      hit = rectsOverlap(cell, band);
     }
 
     if (hit)
@@ -4664,7 +4689,7 @@ function cellsUnderRubberband(graph, left, top, right, bottom)
       else
       {
         cells.push({ id: String(cell.id), label: label, x: state.x, y: state.y, width: state.width,
-          height: state.height, container: count > 0 });
+          height: state.height, container: isContainerCell(state.style, count) });
       }
     }
 
@@ -4748,10 +4773,15 @@ function setViewerTool(tool)
 }
 
 // The cursor tool on the finished diagram (customViewerInteractive): a press
-// that moves less than 4 px is a click, which marks or unmarks the cell under
-// it or, on the background, clears the selection; a longer drag with the
-// mouse or a pen draws a rubberband that adds every cell it touches. A finger
-// only taps: its drag scrolls the chat or pans, as with the hand tool.
+// with the mouse, a finger or a pen that moves less than its tap slop is a
+// click, which marks or unmarks the cell under it or, on the background,
+// clears the selection; a longer drag with the mouse or a pen draws a
+// rubberband that adds every cell it touches. A finger only taps: its drag
+// scrolls the chat or pans, as with the hand tool, which leaves touch and pen
+// alone. A finger or a pen moves a little while it taps, more than a mouse
+// does while it clicks, so their slop is wider.
+var TAP_SLOP_PX = { mouse: 4, pen: 10, touch: 10 };
+
 (function()
 {
   var down = null;
@@ -4814,7 +4844,7 @@ function setViewerTool(tool)
     }
 
     down = { x: e.clientX, y: e.clientY, target: e.target, type: e.pointerType,
-      base: selectedCellIds.slice(), moved: false };
+      slop: TAP_SLOP_PX[e.pointerType] || TAP_SLOP_PX.touch, base: selectedCellIds.slice(), moved: false };
 
     if (e.pointerType !== 'touch')
     {
@@ -4829,7 +4859,7 @@ function setViewerTool(tool)
       return;
     }
 
-    if (!down.moved && Math.abs(e.clientX - down.x) < 4 && Math.abs(e.clientY - down.y) < 4)
+    if (!down.moved && Math.abs(e.clientX - down.x) < down.slop && Math.abs(e.clientY - down.y) < down.slop)
     {
       return;
     }

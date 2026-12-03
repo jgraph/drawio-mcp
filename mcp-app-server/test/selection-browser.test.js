@@ -14,7 +14,7 @@ import { buildHtml } from "../src/shared.js";
 // (ui/update-model-context, after the diagram's own update) and from the
 // app's tool get_selection. Runs the app's HTML in a headless Chrome, Edge or
 // Chromium with a stand-in for the MCP Apps host, and clicks and drags with
-// the browser's own mouse events.
+// the browser's own mouse, touch and pen events.
 //
 // Needs a browser and the network (the viewer comes from viewer.diagrams.net):
 // without a browser (CHROME_PATH, or the usual install paths) or with
@@ -37,7 +37,8 @@ const APP_STUB = "var App = function() { this.tools = {}; };" +
   "App.prototype.updateModelContext = function(params) { (window.__ctx = window.__ctx || []).push(params);" +
   " return Promise.resolve(); };";
 
-// Cart -> Payment -> Receipt in a row, and a lane with a task under them
+// Cart -> Payment -> Receipt in a row, a lane with a task under them and an
+// empty lane under that
 const XML = '<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>' +
   '<mxCell id="a" value="Cart" style="rounded=1;whiteSpace=wrap;html=1;" vertex="1" parent="1">' +
   '<mxGeometry x="40" y="40" width="120" height="60" as="geometry"/></mxCell>' +
@@ -53,6 +54,8 @@ const XML = '<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>' +
   '<mxGeometry x="40" y="160" width="560" height="140" as="geometry"/></mxCell>' +
   '<mxCell id="t" value="Triage" style="rounded=1;whiteSpace=wrap;html=1;" vertex="1" parent="lane">' +
   '<mxGeometry x="220" y="55" width="120" height="60" as="geometry"/></mxCell>' +
+  '<mxCell id="q" value="Later" style="swimlane;startSize=30;html=1;" vertex="1" parent="1">' +
+  '<mxGeometry x="40" y="340" width="560" height="80" as="geometry"/></mxCell>' +
   '</root></mxGraphModel>';
 
 async function openPage(cdp, url)
@@ -109,6 +112,67 @@ async function openPage(cdp, url)
     await new Promise(function(resolve) { setTimeout(resolve, 600); });
   }
 
+  // A tap with a finger ("touch") or a pen ("pen"), which moves drift px to
+  // the right before it lifts, as a hand does
+  async function tap(type, x, y, drift)
+  {
+    var x2 = x + (drift || 0);
+
+    if (type === "touch")
+    {
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: x, y: y }] }, session);
+
+      if (x2 !== x)
+      {
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x2, y: y }] }, session);
+      }
+
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }, session);
+    }
+    else
+    {
+      var base = { button: "left", modifiers: 0, pointerType: type };
+
+      await cdp.send("Input.dispatchMouseEvent", Object.assign({ type: "mouseMoved", x: x, y: y }, base, { button: "none" }), session);
+      await cdp.send("Input.dispatchMouseEvent", Object.assign({ type: "mousePressed", x: x, y: y, clickCount: 1, buttons: 1 }, base), session);
+
+      if (x2 !== x)
+      {
+        await cdp.send("Input.dispatchMouseEvent", Object.assign({ type: "mouseMoved", x: x2, y: y, buttons: 1 }, base), session);
+      }
+
+      await cdp.send("Input.dispatchMouseEvent", Object.assign({ type: "mouseReleased", x: x2, y: y, clickCount: 1, buttons: 0 }, base), session);
+    }
+
+    await new Promise(function(resolve) { setTimeout(resolve, 600); });
+  }
+
+  // A drag with one finger, or two side by side 40 px apart, in steps
+  async function swipe(fingers, x1, y1, x2, y2)
+  {
+    function points(x, y)
+    {
+      return (fingers === 2) ? [{ x: x, y: y, id: 0 }, { x: x + 40, y: y, id: 1 }] : [{ x: x, y: y, id: 0 }];
+    }
+
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: points(x1, y1) }, session);
+
+    for (var i = 1; i <= 10; i++)
+    {
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchMove",
+        touchPoints: points(x1 + (x2 - x1) * i / 10, y1 + (y2 - y1) * i / 10) }, session);
+    }
+
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }, session);
+    await new Promise(function(resolve) { setTimeout(resolve, 600); });
+  }
+
+  // From now on the page gets touch events, as on a phone or a tablet
+  async function enableTouch()
+  {
+    await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 }, session);
+  }
+
   async function key(name)
   {
     await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: name, code: name, windowsVirtualKeyCode: 27 }, session);
@@ -148,7 +212,8 @@ async function openPage(cdp, url)
     await new Promise(function(resolve) { setTimeout(resolve, 100); });
   }
 
-  return { evaluate: evaluate, click: click, drag: drag, key: key, screenshot: screenshot };
+  return { evaluate: evaluate, click: click, drag: drag, tap: tap, swipe: swipe, enableTouch: enableTouch, key: key,
+    screenshot: screenshot };
 }
 
 // Runs in the page: draws the diagram as a tool call does and waits until it
@@ -227,6 +292,7 @@ function targets()
   }
 
   var lane = rectOf("lane");
+  var q = rectOf("q");
   var e1 = rectOf("e1");
   var a = rectOf("a");
   var b = rectOf("b");
@@ -236,6 +302,7 @@ function targets()
     a: center("a"),
     b: center("b"),
     c: center("c"),
+    t: center("t"),
     // on the line between Cart and Payment
     e1: { x: (a.right + b.left) / 2, y: e1.top + e1.height / 2 },
     // the lane's title band
@@ -247,6 +314,14 @@ function targets()
     band: { x1: a.left + a.width / 2, y1: (a.bottom + lane.top) / 2, x2: b.left + b.width / 2, y2: a.top + a.height * 0.4 },
     // a band inside the lane, over the left half of Triage
     laneBand: { x1: lane.left + 20, y1: t.top + t.height / 2, x2: t.left + t.width / 2, y2: (t.bottom + lane.bottom) / 2 },
+    // a band from the page above the lane across its top into Triage: the
+    // lane is only partly inside it
+    laneEdgeBand: { x1: lane.left + 20, y1: (b.bottom + lane.top) / 2, x2: t.left + t.width / 2, y2: t.top + t.height / 2 },
+    // a band inside the empty lane, and one across its bottom edge
+    emptyLaneBand: { x1: q.left + 20, y1: q.top + 40, x2: q.left + 140, y2: q.bottom - 10 },
+    emptyLaneEdgeBand: { x1: q.left + 160, y1: q.top + 40, x2: q.left + 260, y2: q.bottom + 10 },
+    // a band around the whole lane, from the gap above it to the gap under it
+    wholeLaneBand: { x1: lane.left - 10, y1: (b.bottom + lane.top) / 2, x2: lane.right + 10, y2: (lane.bottom + q.top) / 2 },
     hand: button("hand-tool-btn"),
     cursor: button("select-tool-btn")
   };
@@ -353,6 +428,8 @@ async function run()
     // The hand tool: a click selects nothing
     await page.click(at.b.x, at.b.y);
     await step("hand-click");
+    await page.tap("pen", at.b.x, at.b.y);
+    await step("hand-pen-tap");
     await press(at.cursor);
     await step("cursor");
     await page.click(at.b.x, at.b.y);
@@ -375,12 +452,46 @@ async function run()
     await step("escape");
     await page.drag(at.laneBand.x1, at.laneBand.y1, at.laneBand.x2, at.laneBand.y2);
     await step("lane-band");
+    // Containers only when the band holds them whole
+    await page.drag(at.laneEdgeBand.x1, at.laneEdgeBand.y1, at.laneEdgeBand.x2, at.laneEdgeBand.y2);
+    await step("lane-edge-band");
+    await page.drag(at.emptyLaneBand.x1, at.emptyLaneBand.y1, at.emptyLaneBand.x2, at.emptyLaneBand.y2);
+    await step("empty-lane-band");
+    await page.drag(at.emptyLaneEdgeBand.x1, at.emptyLaneEdgeBand.y1, at.emptyLaneEdgeBand.x2, at.emptyLaneEdgeBand.y2);
+    await step("empty-lane-edge-band");
+    await page.drag(at.wholeLaneBand.x1, at.wholeLaneBand.y1, at.wholeLaneBand.x2, at.wholeLaneBand.y2);
+    await step("whole-lane-band");
+    await page.key("Escape");
+    await page.click(at.t.x, at.t.y);
+    await step("before-hand");
     await press(at.hand);
     await step("hand-again");
     await page.click(at.a.x, at.a.y);
     await step("hand-again-click");
     await page.drag(at.background.x, at.background.y, at.background.x + 60, at.background.y + 30);
     await step("hand-pan");
+
+    // A finger and a pen, as on a phone or a tablet
+    await page.enableTouch();
+    at = await page.evaluate(targets);
+    await page.tap("touch", at.a.x, at.a.y);
+    await step("hand-touch-tap");
+    await page.swipe(2, at.background.x, at.background.y, at.background.x + 40, at.background.y + 20);
+    await step("hand-touch-pan");
+    at = await page.evaluate(targets);
+    await press(at.cursor);
+    await step("cursor-touch");
+    // A finger moves a little while it taps
+    await page.tap("touch", at.a.x, at.a.y, 6);
+    await step("touch-tap");
+    await page.tap("touch", at.a.x, at.a.y);
+    await step("touch-tap-again");
+    await page.tap("pen", at.c.x, at.c.y, 3);
+    await step("pen-tap");
+    await page.swipe(1, at.background.x, at.background.y, at.b.x, at.b.y);
+    await step("touch-drag");
+    await page.tap("touch", at.background.x, at.background.y);
+    await step("touch-background");
 
     return { steps: steps };
   }
@@ -511,6 +622,22 @@ test("a rubberband inside a lane takes the cells it touches, not the lane around
   assert.deepEqual(results.steps["lane-band"].ids, ["t"]);
 });
 
+test("a rubberband takes a lane, an empty one too, only when it holds the lane whole", { skip: skip }, function()
+{
+  assert.deepEqual(results.steps["lane-edge-band"].ids, ["t"], "the lane is only partly inside the band");
+  assert.deepEqual(results.steps["empty-lane-band"].ids, ["t"], "a band inside an empty lane took the lane");
+  assert.deepEqual(results.steps["empty-lane-edge-band"].ids, ["t"], "a band across an empty lane's edge took the lane");
+
+  const whole = results.steps["whole-lane-band"];
+
+  assert.deepEqual(whole.ids, ["t", "lane"]);
+  assert.equal(whole.badge, "2 selected");
+  assert.deepEqual(selectionOf(whole.lastText[whole.lastText.length - 1]).selection.map(function(e)
+  {
+    return [e.id, e.selected];
+  }), [["t", true], ["lane", true]]);
+});
+
 test("back to the hand tool: clicks select nothing, a drag pans, the selection stays", { skip: skip }, function()
 {
   const hand = results.steps["hand-again"];
@@ -523,6 +650,43 @@ test("back to the hand tool: clicks select nothing, a drag pans, the selection s
   assert.deepEqual(click.ids, ["t"]);
   assert.deepEqual(pan.ids, ["t"]);
   assert.notDeepEqual(pan.view, click.view, "the drag did not pan the diagram");
+});
+
+test("with the hand tool a finger or a pen selects nothing, and two fingers still pan", { skip: skip }, function()
+{
+  const shown = results.steps.shown;
+  const penTap = results.steps["hand-pen-tap"];
+  const tap = results.steps["hand-touch-tap"];
+  const pan = results.steps["hand-touch-pan"];
+
+  assert.deepEqual(penTap.ids, [], "a pen's tap with the hand tool selected a cell");
+  assert.equal(penTap.updates, shown.updates);
+  assert.deepEqual(tap.ids, ["t"], "a finger's tap with the hand tool changed the selection");
+  assert.deepEqual(pan.ids, ["t"]);
+  assert.notDeepEqual(pan.view, tap.view, "two fingers did not pan the diagram");
+});
+
+test("with the cursor tool a tap with a finger or a pen marks and unmarks, and a finger's drag selects nothing", { skip: skip }, function()
+{
+  const cursor = results.steps["cursor-touch"];
+  const tap = results.steps["touch-tap"];
+
+  assert.equal(cursor.mode, "select");
+  assert.deepEqual(cursor.ids, ["t"]);
+  assert.deepEqual(tap.ids, ["t", "a"], "a finger's tap that moved 6 px did not mark Cart");
+  assert.equal(tap.highlights, 2);
+  assert.equal(tap.badge, "2 selected");
+  assert.ok(tap.updates > cursor.updates, "no update for the model after the tap");
+  assert.deepEqual(selectionOf(tap.lastText[tap.lastText.length - 1]).selection.filter(function(e) { return e.selected; })
+    .map(function(e) { return e.id; }), ["t", "a"]);
+  assert.deepEqual(results.steps["touch-tap-again"].ids, ["t"], "a second tap did not unmark Cart");
+  assert.deepEqual(results.steps["pen-tap"].ids, ["t", "c"], "a pen's tap did not mark Receipt");
+
+  const drag = results.steps["touch-drag"];
+
+  assert.deepEqual(drag.ids, ["t", "c"], "a finger's drag changed the selection");
+  assert.equal(drag.band, false);
+  assert.deepEqual(results.steps["touch-background"].ids, [], "a tap on the background did not clear the selection");
 });
 
 test("get_selection answers with what the model context has", { skip: skip }, function()

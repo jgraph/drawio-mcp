@@ -237,9 +237,10 @@ test("in the cursor tool a click toggles the cell under the pointer and a click 
   assert.deepEqual(selectionAfterClick([], null), []);
 });
 
-test("the rubberband takes every cell it touches, not only those inside it, and adds them", function()
+test("the rubberband takes every shape and line it touches, containers only when it holds them whole, and adds them", function()
 {
-  const deps = viewerFunction.source("segmentHitsRect") + "\n" + viewerFunction.source("rectsOverlap");
+  const deps = viewerFunction.source("segmentHitsRect") + "\n" + viewerFunction.source("rectsOverlap") + "\n" +
+    viewerFunction.source("rectInside");
   const cellsInRubberband = viewerFunction("cellsInRubberband", deps);
   const selectionAfterRubberband = viewerFunction("selectionAfterRubberband");
   // Two boxes side by side, a line between them, one far away, a lane
@@ -263,11 +264,32 @@ test("the rubberband takes every cell it touches, not only those inside it, and 
   assert.deepEqual(cellsInRubberband(cells, { x: 330, y: 5, width: 10, height: 30 }), ["diagonal", "labelled"]);
   // Inside the lane: the task, not the lane around the band
   assert.deepEqual(cellsInRubberband(cells, { x: 100, y: 200, width: 80, height: 50 }), ["t"]);
-  // Across the lane's edge: the lane too
-  assert.deepEqual(cellsInRubberband(cells, { x: 100, y: 80, width: 80, height: 120 }), ["lane", "t"]);
+  // Across the lane's edge: the task, and still not the lane, which isn't whole in the band
+  assert.deepEqual(cellsInRubberband(cells, { x: 100, y: 80, width: 80, height: 120 }), ["t"]);
+  // Across the lane from side to side: the lane's top and bottom are outside
+  assert.deepEqual(cellsInRubberband(cells, { x: -10, y: 150, width: 420, height: 100 }), ["t"]);
+  // Around the whole lane, its edges included: the lane and what is in it
+  assert.deepEqual(cellsInRubberband(cells, { x: 0, y: 100, width: 400, height: 200 }), ["lane", "t"]);
+  assert.deepEqual(cellsInRubberband(cells, { x: -10, y: 95, width: 415, height: 210 }), ["lane", "t"]);
+  // A container's label doesn't count by touch either
+  assert.deepEqual(cellsInRubberband([{ id: "group", x: 0, y: 0, width: 200, height: 100, container: true,
+    label: { x: 50, y: 110, width: 100, height: 20 } }], { x: 60, y: 105, width: 20, height: 20 }), []);
 
   assert.deepEqual(selectionAfterRubberband(["far"], ["a", "far", "b"]), ["far", "a", "b"]);
   assert.deepEqual(selectionAfterRubberband([], []), []);
+});
+
+test("lanes, swimlanes, groups and cells with children are containers for the rubberband", function()
+{
+  const isContainerCell = viewerFunction("isContainerCell");
+
+  assert.equal(isContainerCell({ shape: "swimlane" }, 0), true, "an empty lane");
+  assert.equal(isContainerCell({ shape: "rect", container: "1" }, 0), true);
+  assert.equal(isContainerCell({ shape: "rect", container: 1 }, 0), true);
+  assert.equal(isContainerCell({ shape: "rect" }, 2), true, "a group, or any cell with cells inside");
+  assert.equal(isContainerCell({ shape: "rect" }, 0), false);
+  assert.equal(isContainerCell({ shape: "rect", container: "0" }, 0), false);
+  assert.equal(isContainerCell(null, 0), false);
 });
 
 test("the model is told what the selection means, with the selection as get_selection returns it", function()
