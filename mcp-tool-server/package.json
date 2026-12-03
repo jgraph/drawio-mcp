@@ -39,10 +39,10 @@
     "url": "https://github.com/jgraph/drawio-mcp/issues"
   },
   "engines": {
-    "node": ">=18.0.0"
+    "node": ">=18.14.1"
   },
   "dependencies": {
-    "@hono/node-server": "^1.19.18 || ^2.1.6",
+    "@hono/node-server": "^1.19.19 || ^2.1.6",
     "@modelcontextprotocol/sdk": "^1.27.1",
     "cross-spawn": "^7.1.2",
     "hono": "^4.13.23",
