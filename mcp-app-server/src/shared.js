@@ -11392,6 +11392,40 @@ function lenient(name, schema)
   }, schema);
 }
 
+// z.enum with the message zod 3 gave, which quotes the value the model wrote
+// ("Invalid enum value. Expected 'libavoid', received 'Orthogonal'"): zod 4's
+// own names only the values allowed. A missing value keeps zod's message.
+function optionEnum(values)
+{
+  return z.enum(values,
+  {
+    error: function(issue)
+    {
+      if (issue.input === undefined)
+      {
+        return undefined;
+      }
+
+      var received = (typeof issue.input === "string") ? "'" + issue.input + "'" : typeof issue.input;
+
+      return "Invalid enum value. Expected " + values.map(function(value)
+      {
+        return "'" + value + "'";
+      }).join(" | ") + ", received " + received;
+    }
+  });
+}
+
+// An input schema listed in tools/list as zod 3 listed it, the listing the
+// directories (OpenAI, Claude) reviewed: zod 4's toJSONSchema leaves
+// additionalProperties out where other keys are dropped (false before) and
+// writes {} where they are passed on (true before). It writes the metadata
+// over the schema's own; what a call may send doesn't change.
+function listedObject(object, otherKeys)
+{
+  return object.meta({ additionalProperties: otherKeys });
+}
+
 // The first words of the Mermaid diagram types draw.io converts, as
 // mermaidDiagramType returns them (lowercased). A Mermaid diagram passed as
 // create_diagram's xml is recognized by them; the list in the tool
@@ -11820,16 +11854,28 @@ function fieldList(value)
   return Array.isArray(rows) ? rows.map(semanticFieldText) : rows;
 }
 
+// A whole number, listed as `"type": "integer"` alone, as in the schema the
+// benchmark ran with: zod 4's .int() also lists the safe-integer range as
+// minimum and maximum. So the check is a refinement, with zod 3's message,
+// and the type comes from the metadata, which toJSONSchema writes over the
+// schema's own.
+function semanticInteger()
+{
+  return z.number().refine(Number.isInteger, { error: "Expected integer, received float" })
+    .meta({ type: "integer" });
+}
+
 // One key of a node, an edge or a group from its JSON Schema
-// (describeSchema): the same type and description, read leniently.
+// (describeSchema): the same type and description, read leniently. An empty
+// description isn't listed (zod 4 would list it as "").
 function semanticProperty(prop, required)
 {
-  var schema = (prop.type === "integer") ? z.number().int() :
+  var schema = (prop.type === "integer") ? semanticInteger() :
     (prop.type === "array") ? z.array(z.string()) : z.string();
   var read = (prop.type === "integer") ? looseInteger : (prop.type === "array") ? fieldList : looseText;
   var loose = z.preprocess(read, required ? schema : schema.optional());
 
-  return (prop.description != null) ? loose.describe(prop.description) : loose;
+  return prop.description ? loose.describe(prop.description) : loose;
 }
 
 // The entries of nodes, edges or groups: the keys of the schema, any other
@@ -11845,7 +11891,7 @@ function semanticItems(list, alias)
     shape[key] = semanticProperty(list.items.properties[key], required.indexOf(key) >= 0);
   });
 
-  return z.array(z.preprocess(alias, z.object(shape).passthrough()));
+  return z.array(z.preprocess(alias, listedObject(z.object(shape).passthrough(), true)));
 }
 
 // A node or a group may be its id alone, and its label stands for a missing id.
@@ -11906,7 +11952,7 @@ function semanticInputSchema(offered)
   // a list is described where the measured schema describes it, and not otherwise
   var describe = function(zodSchema, prop)
   {
-    return (prop.description != null) ? zodSchema.describe(prop.description) : zodSchema;
+    return prop.description ? zodSchema.describe(prop.description) : zodSchema;
   };
   var shape =
   {
@@ -11921,7 +11967,7 @@ function semanticInputSchema(offered)
     // with the limit in this text Sonnet left steps out to stay under it, so
     // the model describes the whole diagram and the server sends one that is
     // too large to create_diagram (SEMANTIC_TOO_LARGE_NEXT).
-    }, z.enum(offered)).describe("The diagram type."),
+    }, optionEnum(offered)).describe("The diagram type."),
     title: z.preprocess(looseText, z.string().optional()).describe("A title shown above the diagram."),
   };
 
@@ -11940,7 +11986,7 @@ function semanticInputSchema(offered)
     shape.groups = describe(z.preprocess(jsonList, semanticItems(props.groups, namedItem).optional()), props.groups);
   }
 
-  return z.object(shape).passthrough();
+  return listedObject(z.object(shape).passthrough(), true);
 }
 
 /**
@@ -12072,7 +12118,7 @@ export function createServer(html, options = {})
         "Edges: edge=\"1\" with source and target and a child <mxGeometry relative=\"1\" as=\"geometry\"/>. " +
         "Put html=1 in every style and XML-escape HTML in values (&lt; &gt; &amp; &quot;). No XML comments. " +
         "Don't add waypoints. Place the shapes yourself (no postLayout) and set `routing: \"libavoid\"` only when an edge would otherwise cross a shape.",
-      inputSchema:
+      inputSchema: listedObject(z.object(
       {
         xml: z
           .string()
@@ -12110,22 +12156,22 @@ export function createServer(html, options = {})
               "Layouts: auto, verticaltree, horizontaltree, verticalflow, horizontalflow, organic, circle, none (not orgchart).") +
             " Mutually exclusive with the other formats; postLayout, direction and routing don't apply."
           ),
-        postLayout: lenient("postLayout", z.enum(XML_OPTION_VALUES.postLayout).optional())
+        postLayout: lenient("postLayout", optionEnum(XML_OPTION_VALUES.postLayout).optional())
           .describe(
             "Optional client-side ELK (Eclipse Layout Kernel) layered-flow pass applied after the diagram renders. The only value is `\"elk\"`. Vertices animate (morph) from the positions you supplied to the layered layout — they are **replaced**, so only your edge topology survives. Set it for large Mermaid flowcharts (see below) and for directional XML flows of more than about 30 shapes that you don't lay out yourself; XML you place on the grid (see the XML reference) omits it. Flow direction (top-down vs left-to-right): for **Mermaid** it is taken from the flowchart code (`flowchart TD/TB` → top-down, `LR/RL` → left-to-right) — do not try to set it here; for **XML** set the optional `direction` field (defaults to top-down).\n" +
             "**Omit** for diagrams whose layout carries meaning you hand-crafted: swimlanes/pools, containers, architecture / deployment / network topology with grouped regions, P&ID or circuit schematics, floor plans, UML diagrams with deliberate placement.\n\n" +
             "**For Mermaid flowcharts**, the native parser does its own layout, but it produces cramped or unbalanced output once the diagram has any structural complexity. Request `postLayout: \"elk\"` whenever ANY of the following holds: ≥ ~20 nodes, OR ≥ 3 decision diamonds (`{...}` shapes), OR any feedback/back-edges (an edge that points to an earlier node, e.g. an error path looping back to a retry), OR ≥ 3 distinct endpoints — the flow direction follows the flowchart code, so you never pass `direction` for Mermaid. Skip for simple flowcharts (linear chains, < 20 nodes, no branching/back-edges) and for non-flowchart Mermaid types (sequence, class, ER, sankey, etc. — postLayout doesn't apply)."
           ),
-        direction: lenient("direction", z.enum(XML_OPTION_VALUES.direction).optional())
+        direction: lenient("direction", optionEnum(XML_OPTION_VALUES.direction).optional())
           .describe(
             "**XML only** — the flow direction for `postLayout: \"elk\"` on XML diagrams: `vertical` (top-down) or `horizontal` (left-to-right). Defaults to `vertical`. **Ignored for Mermaid**, where direction is read from the flowchart code (`flowchart TD/TB` vs `LR/RL`). Only meaningful together with `postLayout: \"elk\"`."
           ),
-        routing: lenient("routing", z.enum(XML_OPTION_VALUES.routing).optional())
+        routing: lenient("routing", optionEnum(XML_OPTION_VALUES.routing).optional())
           .describe(
             "**XML only** — optional obstacle-avoiding orthogonal **edge-routing** pass (libavoid). The only value is `\"libavoid\"`. Unlike `postLayout`, this does **not** move any vertices — it keeps your hand-placed coordinates and only recomputes the path of each right-angle edge (`edgeStyle=orthogonalEdgeStyle` or `entityRelationEdgeStyle`) so wires run in clean right-angle segments that route *around* the boxes instead of cutting through them; straight and curved lines stay as drawn. Set it for XML diagrams where you have placed nodes deliberately (architecture, deployment, swimlanes, UML class, floor plans) and want tidy connectors without overlaps — exactly the diagrams where you'd OMIT `postLayout`.\n" +
             "draw.io's default router is basic (straight or simple right-angle lines with **no obstacle avoidance** — wires cut straight through any box between the endpoints), so reach for `\"libavoid\"` whenever edges would otherwise cross shapes or you want uniformly clean orthogonal wiring on a layout you placed yourself. Think of `routing` and `postLayout` as **alternatives**: use `routing: \"libavoid\"` to keep your positions and only fix the wires, or `postLayout: \"elk\"` to re-lay-out the vertices — and note ELK already routes its edges decently, so when you use `postLayout` you normally should **not** also set `routing` (the combination is redundant in almost all cases). Do not add `<Array as=\"points\">` waypoints yourself when routing is set; libavoid computes them. **Ignored for Mermaid** (its native/ELK layout already routes)."
           ),
-      },
+      }), false),
       annotations:
       {
         readOnlyHint: true,
@@ -12485,7 +12531,7 @@ export function createServer(html, options = {})
           "that are already covered in the XML reference. Also skip if the user asks to " +
           "use basic/simple shapes or says not to search. The style string from the " +
           "results can be used directly in mxCell style attributes.",
-        inputSchema:
+        inputSchema: listedObject(z.object(
         {
           query: z
             .string()
@@ -12498,7 +12544,7 @@ export function createServer(html, options = {})
             .describe(
               "Maximum number of results to return (default: 10, max: 50)"
             ),
-        },
+        }), false),
         // Declaring this obliges the handler to return structuredContent that
         // validates against it — the SDK checks every result. The text block
         // carrying the same JSON stays for clients that ignore it.
@@ -12578,13 +12624,13 @@ export function createServer(html, options = {})
         "every Mermaid type draw.io supports, flowchart styling and the ELK layout. Call it once per format and " +
         "conversation, before the first diagram in that format; the reference stays valid for the rest of the " +
         "conversation.",
-      inputSchema:
+      inputSchema: listedObject(z.object(
       {
-        format: lenient("format", z.enum(["xml", "mermaid"]))
+        format: lenient("format", optionEnum(["xml", "mermaid"]))
           .describe(
             "Which reference to return: \"xml\" or \"mermaid\", matching the create_diagram parameter you will use."
           ),
-      },
+      }), false),
       // No outputSchema: structuredContent would repeat the whole reference
       // beside the text block.
       annotations:

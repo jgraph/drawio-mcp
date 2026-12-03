@@ -97,3 +97,30 @@ test("get_drawio_reference rejects an unknown format", async function()
     assert.equal(result.isError, true, JSON.stringify(args));
   }
 });
+
+// The input schemas say about other keys what they said with zod 3, the
+// listing the directories (OpenAI, Claude) reviewed: a tool takes its own keys
+// (additionalProperties false), a semantic description also the keys the
+// engine reads (true). zod 4 leaves the first out and writes {} for the
+// second, which would change tools/list and need a rescan of the ChatGPT app.
+test("the input schemas list other keys as before", async function()
+{
+  const { tools } = await client.listTools();
+  const schemas = {};
+
+  tools.forEach(function(tool)
+  {
+    schemas[tool.name] = tool.inputSchema;
+  });
+
+  assert.equal(schemas.create_diagram.additionalProperties, false);
+  assert.equal(schemas.search_shapes.additionalProperties, false);
+  assert.equal(schemas.get_drawio_reference.additionalProperties, false);
+
+  const semantic = schemas.create_semantic_diagram;
+
+  assert.equal(semantic.additionalProperties, true);
+  assert.equal(semantic.properties.nodes.items.additionalProperties, true);
+  assert.equal(semantic.properties.edges.items.additionalProperties, true);
+  assert.equal(semantic.properties.groups.items.additionalProperties, true);
+});
