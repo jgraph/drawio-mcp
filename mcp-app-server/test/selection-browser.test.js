@@ -212,8 +212,15 @@ async function openPage(cdp, url)
     await new Promise(function(resolve) { setTimeout(resolve, 100); });
   }
 
+  // The page as wide as a narrow chat or a phone
+  async function resize(width, height)
+  {
+    await cdp.send("Emulation.setDeviceMetricsOverride", { width: width, height: height, deviceScaleFactor: 1, mobile: false }, session);
+    await new Promise(function(resolve) { setTimeout(resolve, 600); });
+  }
+
   return { evaluate: evaluate, click: click, drag: drag, tap: tap, swipe: swipe, enableTouch: enableTouch, key: key,
-    screenshot: screenshot };
+    screenshot: screenshot, resize: resize };
 }
 
 // Runs in the page: draws the diagram as a tool call does and waits until it
@@ -340,11 +347,46 @@ function snapshot()
     ids: typeof selectedCellIds !== "undefined" ? selectedCellIds.slice() : null,
     highlights: typeof selectionHighlights !== "undefined" ? selectionHighlights.length : null,
     badge: (badge != null && badge.style.display !== "none") ? badge.textContent : null,
+    badgeTitle: (badge != null && badge.style.display !== "none") ? badge.title : null,
+    // The badge's width and half the diagram's, the most it takes
+    badgeFit: (badge != null && badge.style.display !== "none") ? [badge.offsetWidth,
+      (document.getElementById("diagram-container").clientWidth - 16) / 2] : null,
+    // The toolbar's groups as shown: their buttons, whether a line sets
+    // them apart and on which row they are
+    toolbar: (function()
+    {
+      var bar = document.getElementById("toolbar");
+      var groups = Array.prototype.filter.call(bar.querySelectorAll(".group"), function(g)
+      {
+        return getComputedStyle(g).display !== "none";
+      });
+
+      return {
+        compact: bar.classList.contains("compact"),
+        overflow: bar.scrollWidth > bar.clientWidth,
+        labels: Array.prototype.filter.call(bar.querySelectorAll("button span"), function(el)
+        {
+          return el.offsetWidth > 0;
+        }).map(function(el) { return el.textContent; }),
+        groups: groups.map(function(g)
+        {
+          return {
+            id: g.id,
+            top: g.offsetTop,
+            line: getComputedStyle(g, "::before").content !== "none",
+            buttons: Array.prototype.filter.call(g.querySelectorAll("button"), function(el)
+            {
+              return el.offsetParent != null;
+            }).map(function(el) { return el.id; })
+          };
+        })
+      };
+    })(),
     updates: ctx.length,
     lastText: last != null ? last.map(function(c) { return c.text; }) : null,
     tool: tool != null ? { config: tool.config, result: tool.cb({}) } : null,
     mode: typeof viewerTool !== "undefined" ? viewerTool : null,
-    pressed: Array.prototype.map.call(document.querySelectorAll("#mode-bar button[aria-pressed=true]"),
+    pressed: Array.prototype.map.call(document.querySelectorAll("#tool-group button[aria-pressed=true]"),
       function(el) { return el.id; }),
     band: document.querySelector("#diagram-container .rubberband:not([hidden])") != null,
     // The help button's tooltip as a mouse over it shows it, and its menu
@@ -448,6 +490,15 @@ async function run()
     await step("cursor");
     await page.click(at.b.x, at.b.y);
     await step("payment");
+    // A click on the badge, to read its tooltip, marks and clears nothing
+    var badgeAt = await page.evaluate(function()
+    {
+      var r = document.querySelector("#diagram-container .selection-badge").getBoundingClientRect();
+
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    });
+    await page.click(badgeAt.x, badgeAt.y);
+    await step("badge-click");
     await page.click(at.e1.x, at.e1.y);
     await step("payment-and-line");
     await page.click(at.b.x, at.b.y);
@@ -529,6 +580,24 @@ async function run()
     await press(at.help);
     await step("help-click");
 
+    // A narrow chat and a phone: the toolbar drops its labels, then wraps,
+    // and the badge takes a shorter text
+    await page.key("Escape");
+    await page.resize(480, 800);
+    // The fingers panned it away: the fit button shows it whole again
+    var fitAt = await page.evaluate(function()
+    {
+      var r = document.getElementById("zoom-fit-btn").getBoundingClientRect();
+
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    });
+    await page.click(fitAt.x, fitAt.y);
+    at = await page.evaluate(targets);
+    await page.click(at.a.x, at.a.y);
+    await step("narrow");
+    await page.resize(340, 800);
+    await step("phone");
+
     return { steps: steps };
   }
   finally
@@ -541,7 +610,7 @@ async function run()
 const results = await run();
 const skip = results.skip || false;
 
-test("the hand tool is the default: a click selects nothing, and the tool bar shows it", { skip: skip }, function()
+test("the hand tool is the default: a click selects nothing, and the toolbar shows it pressed", { skip: skip }, function()
 {
   const shown = results.steps.shown;
   const handClick = results.steps["hand-click"];
@@ -552,6 +621,71 @@ test("the hand tool is the default: a click selects nothing, and the tool bar sh
   assert.equal(shown.badge, null);
   assert.deepEqual(handClick.ids, [], "a click with the hand tool selected a cell");
   assert.equal(handClick.updates, shown.updates, "the model was told about a click with the hand tool");
+});
+
+test("the toolbar has its groups: the tools, zoom, open and copy, fullscreen and expand, help", { skip: skip }, function()
+{
+  const bar = results.steps.shown.toolbar;
+
+  assert.deepEqual(bar.groups.map(function(g) { return g.id; }),
+    ["tool-group", "zoom-group", "file-group", "view-group", "help-group"],
+    "the layout group has nothing to show for this diagram and is left out");
+  assert.deepEqual(bar.groups.map(function(g) { return g.buttons; }), [
+    ["hand-tool-btn", "select-tool-btn"],
+    ["zoom-out-btn", "zoom-in-btn", "zoom-fit-btn"],
+    ["open-drawio", "copy-xml-btn"],
+    ["fullscreen-btn", "expand-btn"],
+    ["help-btn"]]);
+  assert.deepEqual(bar.groups.map(function(g) { return g.line; }), [false, true, true, true, true],
+    "a line sets each group apart from the one before it");
+  assert.equal(bar.compact, false);
+  assert.deepEqual(bar.labels, ["Open in draw.io", "Copy"]);
+  assert.equal(bar.overflow, false);
+});
+
+test("narrow, Open and Copy lose their labels, and on a phone the groups wrap whole, without a line at a row's start", { skip: skip }, function()
+{
+  [results.steps.narrow, results.steps.phone].forEach(function(step)
+  {
+    const bar = step.toolbar;
+
+    assert.equal(bar.compact, true);
+    assert.deepEqual(bar.labels, [], "a label is still shown");
+    assert.equal(bar.overflow, false, "a button is cut off");
+    assert.deepEqual(bar.groups.map(function(g) { return g.buttons.length; }), [2, 3, 2, 2, 1]);
+    bar.groups.forEach(function(g, i)
+    {
+      assert.equal(g.line, i > 0 && g.top == bar.groups[i - 1].top, g.id + ": a line only between groups on one row");
+    });
+  });
+
+  const rows = new Set(results.steps.phone.toolbar.groups.map(function(g) { return g.top; }));
+
+  assert.equal(results.steps.narrow.toolbar.groups.every(function(g) { return g.top == results.steps.narrow.toolbar.groups[0].top; }), true,
+    "at 480 px the icons fit on one row");
+  assert.ok(rows.size > 1, "at 340 px the groups didn't wrap");
+});
+
+test("the badge says the chat sees the selection, shorter when the diagram is narrow", { skip: skip }, function()
+{
+  const payment = results.steps.payment;
+
+  assert.equal(payment.badgeTitle, "The chat sees the marked shape with your next message: ask about it, or ask to change it.");
+  assert.equal(results.steps.band.badgeTitle, "The chat sees the 4 marked shapes with your next message: ask about them, or ask to change them.");
+  assert.deepEqual(results.steps["badge-click"].ids, ["b"], "a click on the badge changed the selection");
+  assert.equal(results.steps["badge-click"].updates, payment.updates);
+
+  const narrow = results.steps.narrow;
+  const phone = results.steps.phone;
+
+  assert.deepEqual(narrow.ids, ["a"]);
+  assert.notEqual(phone.badge, "1 selected · Ask about your selection");
+  assert.match(phone.badge, /^1 selected( · Ask about it)?$/);
+  [payment, narrow, phone].forEach(function(step)
+  {
+    assert.ok(step.badgeFit[0] <= step.badgeFit[1] || step.badge === "1 selected",
+      "the badge \"" + step.badge + "\" takes more than half the diagram's width");
+  });
 });
 
 test("the cursor tool is switched on with its button", { skip: skip }, function()
@@ -570,7 +704,7 @@ test("a click with the cursor tool selects a shape, highlights it and tells the 
 
   assert.deepEqual(payment.ids, ["b"]);
   assert.equal(payment.highlights, 1);
-  assert.equal(payment.badge, "1 selected");
+  assert.equal(payment.badge, "1 selected · Ask about your selection");
   assert.ok(payment.updates > cursor.updates, "no update for the model after the click");
 
   const text = payment.lastText[payment.lastText.length - 1];
@@ -598,7 +732,7 @@ test("a click on a second cell adds it, with a connector's ends; a click on a se
 
   assert.deepEqual(step.ids, ["b", "e1"]);
   assert.equal(step.highlights, 2);
-  assert.equal(step.badge, "2 selected");
+  assert.equal(step.badge, "2 selected · Ask about your selection");
 
   const sent = selectionOf(step.lastText[step.lastText.length - 1]);
   const edge = sent.selection[1];
@@ -608,7 +742,7 @@ test("a click on a second cell adds it, with a connector's ends; a click on a se
 
   assert.deepEqual(off.ids, ["e1"]);
   assert.equal(off.highlights, 1);
-  assert.equal(off.badge, "1 selected");
+  assert.equal(off.badge, "1 selected · Ask about your selection");
   assert.deepEqual(selectionOf(off.lastText[off.lastText.length - 1]).selection.filter(function(e) { return e.selected; })
     .map(function(e) { return e.id; }), ["e1"]);
 });
@@ -646,7 +780,7 @@ test("a rubberband adds every cell it touches, also those only partly inside it,
   assert.deepEqual(before.ids, ["c"]);
   assert.deepEqual(band.ids, ["c", "a", "b", "e1"], "Cart and Payment are only half inside the band, the line between them crosses it");
   assert.equal(band.highlights, 4);
-  assert.equal(band.badge, "4 selected");
+  assert.equal(band.badge, "4 selected · Ask about your selection");
   assert.equal(band.band, false, "the rubberband is still shown after the drag");
   assert.deepEqual(band.view, before.view, "the drag panned the diagram");
   assert.deepEqual(selectionOf(band.lastText[band.lastText.length - 1]).selection.filter(function(e) { return e.selected; })
@@ -667,7 +801,7 @@ test("a rubberband takes a lane, an empty one too, only when it holds the lane w
   const whole = results.steps["whole-lane-band"];
 
   assert.deepEqual(whole.ids, ["t", "lane"]);
-  assert.equal(whole.badge, "2 selected");
+  assert.equal(whole.badge, "2 selected · Ask about your selection");
   assert.deepEqual(selectionOf(whole.lastText[whole.lastText.length - 1]).selection.map(function(e)
   {
     return [e.id, e.selected];
@@ -711,7 +845,7 @@ test("with the cursor tool a tap with a finger or a pen marks and unmarks, and a
   assert.deepEqual(cursor.ids, ["t"]);
   assert.deepEqual(tap.ids, ["t", "a"], "a finger's tap that moved 6 px did not mark Cart");
   assert.equal(tap.highlights, 2);
-  assert.equal(tap.badge, "2 selected");
+  assert.equal(tap.badge, "2 selected · Ask about your selection");
   assert.ok(tap.updates > cursor.updates, "no update for the model after the tap");
   assert.deepEqual(selectionOf(tap.lastText[tap.lastText.length - 1]).selection.filter(function(e) { return e.selected; })
     .map(function(e) { return e.id; }), ["t", "a"]);

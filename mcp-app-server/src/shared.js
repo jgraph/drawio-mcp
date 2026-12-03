@@ -317,8 +317,9 @@ export function buildHtml(appWithDepsJs, pakoDeflateJs, mermaidJs, options)
         touch-action: none;
       }
       #diagram-container.custom-viewer.dragging { cursor: grabbing; }
-      /* How many cells the user has selected (the model gets them with
-         the next message). Not a control: clicks go through it. */
+      /* How many cells the user has selected, and that the chat sees them
+         (updateSelectionBadge). Its own presses stop there, so a click on
+         it neither marks nor clears, and its tooltip shows. */
       #diagram-container .selection-badge {
         display: block;
         position: absolute;
@@ -328,55 +329,10 @@ export function buildHtml(appWithDepsJs, pakoDeflateJs, mermaidJs, options)
         padding: 2px 8px;
         border-radius: 10px;
         font: 12px/18px system-ui, -apple-system, "Segoe UI", sans-serif;
+        white-space: nowrap;
         color: #ffffff;
         background: #0086cc;
-        pointer-events: none;
-      }
-      /* The tools of the finished diagram (showModeBar): the hand pans,
-         the cursor selects. */
-      #diagram-container .mode-bar {
-        display: flex;
-        position: absolute;
-        left: 50%;
-        bottom: 8px;
-        transform: translateX(-50%);
-        z-index: 3;
-        gap: 2px;
-        padding: 2px;
-        border: 1px solid var(--color-border, var(--viewer-btn-border));
-        border-radius: 8px;
-        background: var(--viewer-card-bg);
-        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
         cursor: default;
-      }
-      #diagram-container .mode-bar button {
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        width: 28px;
-        height: 28px;
-        padding: 0;
-        border: none;
-        border-radius: 6px;
-        background: transparent;
-        color: var(--color-text-primary, var(--viewer-btn-fg));
-        cursor: pointer;
-      }
-      #diagram-container .mode-bar button:hover {
-        background: var(--color-bg-hover, var(--viewer-btn-bg-hover));
-      }
-      #diagram-container .mode-bar button[aria-pressed="true"] {
-        color: #ffffff;
-        background: #0086cc;
-      }
-      #diagram-container .mode-bar svg {
-        width: 16px;
-        height: 16px;
-        stroke: currentColor;
-        stroke-width: 2;
-        stroke-linecap: round;
-        stroke-linejoin: round;
-        fill: none;
       }
       #diagram-container.custom-viewer.select-tool {
         cursor: default;
@@ -439,10 +395,16 @@ export function buildHtml(appWithDepsJs, pakoDeflateJs, mermaidJs, options)
         max-width: none !important;
       }
 
+      /* The toolbar is a row of groups (.group): the tools, zoom, open, copy
+         and download, layout, fullscreen and expand, help. A line between
+         two groups on the same row (.sep, updateToolbarGroups) sets them
+         apart; a group with no button shown is left out (.empty). */
       #toolbar {
+        --group-gap: 13px;
         display: none;
+        align-items: center;
         padding: 8px;
-        gap: 6px;
+        gap: var(--group-gap);
         opacity: 0;
         transform: translateY(8px);
         transition: opacity 0.28s ease-out, transform 0.28s ease-out;
@@ -450,6 +412,39 @@ export function buildHtml(appWithDepsJs, pakoDeflateJs, mermaidJs, options)
       #toolbar.shown {
         opacity: 1;
         transform: translateY(0);
+      }
+      #toolbar .group {
+        position: relative;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        flex-shrink: 0;
+      }
+      /* The groups with labels give way first, as their buttons do */
+      #toolbar #file-group,
+      #toolbar #layout-group {
+        flex-shrink: 1;
+        min-width: 0;
+      }
+      #toolbar .group.empty {
+        display: none;
+      }
+      #toolbar .group.sep::before {
+        content: '';
+        position: absolute;
+        top: 6px;
+        bottom: 6px;
+        left: calc(var(--group-gap) / -2 - 0.5px);
+        width: 1px;
+        background: var(--color-border, var(--viewer-btn-border));
+      }
+      /* The tools of the finished diagram (showViewerTools): the hand pans,
+         the cursor marks; the one in use is filled. */
+      #toolbar #tool-group button[aria-pressed="true"],
+      #toolbar #tool-group button[aria-pressed="true"]:hover {
+        color: #ffffff;
+        background: #0086cc;
+        border-color: #0086cc;
       }
       #toolbar button {
         display: inline-flex;
@@ -546,7 +541,13 @@ export function buildHtml(appWithDepsJs, pakoDeflateJs, mermaidJs, options)
       }
       /* Icons only: the narrower gaps make up for the arrows. */
       #toolbar.compact {
+        --group-gap: 9px;
+      }
+      #toolbar.compact .group,
+      #toolbar.compact #file-group,
+      #toolbar.compact #layout-group {
         gap: 4px;
+        flex-shrink: 0;
       }
       #toolbar .split.has-menu > button:first-child {
         border-top-right-radius: 0;
@@ -676,74 +677,92 @@ export function buildHtml(appWithDepsJs, pakoDeflateJs, mermaidJs, options)
     <pre id="mermaid-preview"></pre>
     <div id="diagram-container"></div>
     <div id="toolbar">
-      <button id="zoom-out-btn" class="icon-only" style="display:none" title="Zoom out" aria-label="Zoom out">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><line x1="6" y1="12" x2="18" y2="12"/></svg>
-      </button>
-      <button id="zoom-in-btn" class="icon-only" style="display:none" title="Zoom in" aria-label="Zoom in">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><line x1="12" y1="6" x2="12" y2="18"/><line x1="6" y1="12" x2="18" y2="12"/></svg>
-      </button>
-      <button id="zoom-fit-btn" class="icon-only" style="display:none" title="Zoom in" aria-label="Zoom in">
-        <svg id="zoom-fit-icon-zoomin" viewBox="0 0 24 24" aria-hidden="true"><text x="12" y="17" text-anchor="middle" font-family="-apple-system,system-ui,Segoe UI,sans-serif" font-size="13" font-weight="700" fill="currentColor" stroke="none">1:1</text></svg>
-        <svg id="zoom-fit-icon-fit" viewBox="0 0 24 24" aria-hidden="true" style="display:none"><polyline points="4 8 4 4 8 4"/><polyline points="16 4 20 4 20 8"/><polyline points="4 16 4 20 8 20"/><polyline points="16 20 20 20 20 16"/><rect x="8" y="9" width="8" height="6" rx="1"/></svg>
-      </button>
-      <button id="open-drawio" title="Open this diagram in draw.io to edit" aria-label="Open in draw.io">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6"/><path d="M10 14L20 4"/><path d="M19 13v6a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h6"/></svg>
-        <span>Open in draw.io</span>
-      </button>
-      <div id="copy-split" class="split">
-        <button id="copy-xml-btn" title="Copy diagram XML to clipboard" aria-label="Copy XML">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-          <span id="copy-xml-label">Copy</span>
+      <div id="tool-group" class="group" role="group" aria-label="Tools" style="display:none">
+        <button type="button" id="hand-tool-btn" class="icon-only" aria-pressed="true" title="Hand: drag to move the diagram" aria-label="Hand tool">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 11V6a2 2 0 0 0-4 0"/><path d="M14 10V4a2 2 0 0 0-4 0v2"/><path d="M10 10.5V6a2 2 0 0 0-4 0v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-6-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/></svg>
         </button>
-        <button id="copy-menu-btn" class="split-arrow" style="display:none" title="More ways to copy" aria-label="More ways to copy" aria-haspopup="menu" aria-expanded="false">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="7 10 12 15 17 10"/></svg>
+        <button type="button" id="select-tool-btn" class="icon-only" aria-pressed="false" title="Select: click shapes to mark them for the chat, drag to mark an area" aria-label="Select tool">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3l14 7.5-6.2 1.7L9.5 18z"/></svg>
         </button>
       </div>
-      <div id="download-split" class="split" style="display:none">
-        <button id="download-btn" class="icon-only" title="Download as a draw.io file" aria-label="Download">
-          <svg viewBox="0 -960 960 960" aria-hidden="true"><path fill="currentColor" stroke="none" d="M480-320 280-520l56-58 104 104v-326h80v326l104-104 56 58-200 200ZM240-160q-33 0-56.5-23.5T160-240v-120h80v120h480v-120h80v120q0 33-23.5 56.5T720-160H240Z"/></svg>
+      <div id="zoom-group" class="group">
+        <button id="zoom-out-btn" class="icon-only" style="display:none" title="Zoom out" aria-label="Zoom out">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><line x1="6" y1="12" x2="18" y2="12"/></svg>
         </button>
-        <button id="download-menu-btn" class="split-arrow" style="display:none" title="More ways to download" aria-label="More ways to download" aria-haspopup="menu" aria-expanded="false">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="7 10 12 15 17 10"/></svg>
+        <button id="zoom-in-btn" class="icon-only" style="display:none" title="Zoom in" aria-label="Zoom in">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><line x1="12" y1="6" x2="12" y2="18"/><line x1="6" y1="12" x2="18" y2="12"/></svg>
+        </button>
+        <button id="zoom-fit-btn" class="icon-only" style="display:none" title="Zoom in" aria-label="Zoom in">
+          <svg id="zoom-fit-icon-zoomin" viewBox="0 0 24 24" aria-hidden="true"><text x="12" y="17" text-anchor="middle" font-family="-apple-system,system-ui,Segoe UI,sans-serif" font-size="13" font-weight="700" fill="currentColor" stroke="none">1:1</text></svg>
+          <svg id="zoom-fit-icon-fit" viewBox="0 0 24 24" aria-hidden="true" style="display:none"><polyline points="4 8 4 4 8 4"/><polyline points="16 4 20 4 20 8"/><polyline points="4 16 4 20 8 20"/><polyline points="16 20 20 20 20 16"/><rect x="8" y="9" width="8" height="6" rx="1"/></svg>
         </button>
       </div>
-      <button id="fullscreen-btn" class="icon-only" title="Toggle fullscreen" aria-label="Toggle fullscreen">
-        <svg id="fs-icon-enter" viewBox="0 -960 960 960" aria-hidden="true"><path fill="currentColor" stroke="none" d="M120-120v-320h80v184l504-504H520v-80h320v320h-80v-184L256-200h184v80H120Z"/></svg>
-        <svg id="fs-icon-exit" viewBox="0 -960 960 960" aria-hidden="true" style="display:none"><path fill="currentColor" stroke="none" d="m136-80-56-56 264-264H160v-80h320v320h-80v-184L136-80Zm344-400v-320h80v184l264-264 56 56-264 264h184v80H480Z"/></svg>
-      </button>
-      <button id="expand-btn" class="icon-only" style="display:none" title="Expand vertically" aria-label="Expand vertically">
-        <svg id="expand-icon-expand" viewBox="0 -960 960 960" aria-hidden="true"><path fill="currentColor" stroke="none" d="M440-520v-208l-64 64-56-56 160-160 160 160-56 56-64-62v206h-80ZM440-440v208l-64-64-56 56 160 160 160-160-56-56-64 62v-206h-80Z"/></svg>
-        <svg id="expand-icon-collapse" viewBox="0 -960 960 960" aria-hidden="true" style="display:none"><path fill="currentColor" stroke="none" d="M440-880v208l-64-64-56 56 160 160 160-160-56-56-64 62v-206h-80ZM440-80v-208l-64 64-56-56 160-160 160 160-56 56-64-62v206h-80Z"/></svg>
-      </button>
-      <button id="layout-btn" class="icon-only" style="display:none" title="Layout: as authored" aria-label="Cycle layout">
-        <svg id="layout-icon-none" viewBox="0 0 24 24" aria-hidden="true">
-          <rect x="3" y="3" width="6" height="4" rx="1"/>
-          <rect x="13" y="6" width="6" height="4" rx="1"/>
-          <rect x="5" y="13" width="6" height="4" rx="1"/>
-          <rect x="15" y="16" width="5" height="4" rx="1"/>
-        </svg>
-        <svg id="layout-icon-horizontal" viewBox="0 0 24 24" aria-hidden="true" style="display:none">
-          <rect x="2" y="9" width="5" height="6" rx="1"/>
-          <rect x="9.5" y="9" width="5" height="6" rx="1"/>
-          <rect x="17" y="9" width="5" height="6" rx="1"/>
-          <line x1="7" y1="12" x2="9.5" y2="12"/>
-          <line x1="14.5" y1="12" x2="17" y2="12"/>
-        </svg>
-        <svg id="layout-icon-vertical" viewBox="0 0 24 24" aria-hidden="true" style="display:none">
-          <rect x="9" y="2" width="6" height="5" rx="1"/>
-          <rect x="9" y="9.5" width="6" height="5" rx="1"/>
-          <rect x="9" y="17" width="6" height="5" rx="1"/>
-          <line x1="12" y1="7" x2="12" y2="9.5"/>
-          <line x1="12" y1="14.5" x2="12" y2="17"/>
-        </svg>
-      </button>
-      <button id="fix-layout-btn" style="display:none" title="Fix layout issues" aria-label="Fix layout issues">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.3 3.9 2.4 17.6A2 2 0 0 0 4.1 20.6h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><line x1="12" y1="9.5" x2="12" y2="13.5"/><circle cx="12" cy="17" r="0.5" fill="currentColor"/></svg>
-        <span id="fix-layout-label">Fix layout</span>
-      </button>
-      <button id="help-btn" class="icon-only" title="Viewer help" aria-label="Viewer help">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 1.1-1 1.7v.5"/><circle cx="12" cy="17" r="0.5" fill="currentColor"/></svg>
-      </button>
+      <div id="file-group" class="group">
+        <button id="open-drawio" title="Open this diagram in draw.io to edit" aria-label="Open in draw.io">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6"/><path d="M10 14L20 4"/><path d="M19 13v6a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h6"/></svg>
+          <span>Open in draw.io</span>
+        </button>
+        <div id="copy-split" class="split">
+          <button id="copy-xml-btn" title="Copy diagram XML to clipboard" aria-label="Copy XML">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+            <span id="copy-xml-label">Copy</span>
+          </button>
+          <button id="copy-menu-btn" class="split-arrow" style="display:none" title="More ways to copy" aria-label="More ways to copy" aria-haspopup="menu" aria-expanded="false">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="7 10 12 15 17 10"/></svg>
+          </button>
+        </div>
+        <div id="download-split" class="split" style="display:none">
+          <button id="download-btn" class="icon-only" title="Download as a draw.io file" aria-label="Download">
+            <svg viewBox="0 -960 960 960" aria-hidden="true"><path fill="currentColor" stroke="none" d="M480-320 280-520l56-58 104 104v-326h80v326l104-104 56 58-200 200ZM240-160q-33 0-56.5-23.5T160-240v-120h80v120h480v-120h80v120q0 33-23.5 56.5T720-160H240Z"/></svg>
+          </button>
+          <button id="download-menu-btn" class="split-arrow" style="display:none" title="More ways to download" aria-label="More ways to download" aria-haspopup="menu" aria-expanded="false">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="7 10 12 15 17 10"/></svg>
+          </button>
+        </div>
+      </div>
+      <div id="layout-group" class="group">
+        <button id="layout-btn" class="icon-only" style="display:none" title="Layout: as authored" aria-label="Cycle layout">
+          <svg id="layout-icon-none" viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="3" y="3" width="6" height="4" rx="1"/>
+            <rect x="13" y="6" width="6" height="4" rx="1"/>
+            <rect x="5" y="13" width="6" height="4" rx="1"/>
+            <rect x="15" y="16" width="5" height="4" rx="1"/>
+          </svg>
+          <svg id="layout-icon-horizontal" viewBox="0 0 24 24" aria-hidden="true" style="display:none">
+            <rect x="2" y="9" width="5" height="6" rx="1"/>
+            <rect x="9.5" y="9" width="5" height="6" rx="1"/>
+            <rect x="17" y="9" width="5" height="6" rx="1"/>
+            <line x1="7" y1="12" x2="9.5" y2="12"/>
+            <line x1="14.5" y1="12" x2="17" y2="12"/>
+          </svg>
+          <svg id="layout-icon-vertical" viewBox="0 0 24 24" aria-hidden="true" style="display:none">
+            <rect x="9" y="2" width="6" height="5" rx="1"/>
+            <rect x="9" y="9.5" width="6" height="5" rx="1"/>
+            <rect x="9" y="17" width="6" height="5" rx="1"/>
+            <line x1="12" y1="7" x2="12" y2="9.5"/>
+            <line x1="12" y1="14.5" x2="12" y2="17"/>
+          </svg>
+        </button>
+        <button id="fix-layout-btn" style="display:none" title="Fix layout issues" aria-label="Fix layout issues">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.3 3.9 2.4 17.6A2 2 0 0 0 4.1 20.6h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><line x1="12" y1="9.5" x2="12" y2="13.5"/><circle cx="12" cy="17" r="0.5" fill="currentColor"/></svg>
+          <span id="fix-layout-label">Fix layout</span>
+        </button>
+      </div>
+      <div id="view-group" class="group">
+        <button id="fullscreen-btn" class="icon-only" title="Toggle fullscreen" aria-label="Toggle fullscreen">
+          <svg id="fs-icon-enter" viewBox="0 -960 960 960" aria-hidden="true"><path fill="currentColor" stroke="none" d="M120-120v-320h80v184l504-504H520v-80h320v320h-80v-184L256-200h184v80H120Z"/></svg>
+          <svg id="fs-icon-exit" viewBox="0 -960 960 960" aria-hidden="true" style="display:none"><path fill="currentColor" stroke="none" d="m136-80-56-56 264-264H160v-80h320v320h-80v-184L136-80Zm344-400v-320h80v184l264-264 56 56-264 264h184v80H480Z"/></svg>
+        </button>
+        <button id="expand-btn" class="icon-only" style="display:none" title="Expand vertically" aria-label="Expand vertically">
+          <svg id="expand-icon-expand" viewBox="0 -960 960 960" aria-hidden="true"><path fill="currentColor" stroke="none" d="M440-520v-208l-64 64-56-56 160-160 160 160-56 56-64-62v206h-80ZM440-440v208l-64-64-56 56 160 160 160-160-56-56-64 62v-206h-80Z"/></svg>
+          <svg id="expand-icon-collapse" viewBox="0 -960 960 960" aria-hidden="true" style="display:none"><path fill="currentColor" stroke="none" d="M440-880v208l-64-64-56 56 160 160 160-160-56-56-64 62v-206h-80ZM440-80v-208l-64 64-56-56 160-160 160 160-56 56-64-62v206h-80Z"/></svg>
+        </button>
+      </div>
+      <div id="help-group" class="group">
+        <button id="help-btn" class="icon-only" title="Viewer help" aria-label="Viewer help">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 1.1-1 1.7v.5"/><circle cx="12" cy="17" r="0.5" fill="currentColor"/></svg>
+        </button>
+      </div>
     </div>
     <div id="toolbar-menu" role="menu"></div>
 
@@ -1479,10 +1498,9 @@ var selectionContextSent = false;
 // What the last update for the diagram had, which the selection is added to
 var modelContextBase = null;
 var selectionBadge = null;
-// The tool of the finished diagram (showModeBar): 'hand' pans, the default,
-// 'select' is the cursor tool, which selects
+// The tool of the finished diagram (showViewerTools): 'hand' pans, the
+// default, 'select' is the cursor tool, which selects
 var viewerTool = 'hand';
-var modeBarEl = null;
 var selectionPageXml = null;
 var selectionPageValue = null;
 // What the viewer saw last, for the help button: its tooltip and, after a
@@ -4573,6 +4591,23 @@ function refreshSelectionHighlights()
   updateSelectionBadge();
 }
 
+// The badge says how many cells are marked and what they are for: the chat
+// sees them with the next message. It takes the longest text that needs at
+// most half the diagram's width (SELECTION_BADGE_ENDINGS), measured, and
+// says the rest in its tooltip.
+var SELECTION_BADGE_ENDINGS = [
+  function() { return ' · Ask about your selection'; },
+  function(count) { return (count == 1) ? ' · Ask about it' : ' · Ask about them'; },
+  function() { return ''; }];
+
+function selectionBadgeTitle(count)
+{
+  var them = (count == 1) ? 'it' : 'them';
+
+  return 'The chat sees the ' + ((count == 1) ? 'marked shape' : count + ' marked shapes') +
+    ' with your next message: ask about ' + them + ', or ask to change ' + them + '.';
+}
+
 function updateSelectionBadge()
 {
   var count = selectedCellIds.length;
@@ -4592,6 +4627,16 @@ function updateSelectionBadge()
     // A span: the container's divs are stretched to its size
     selectionBadge = document.createElement('span');
     selectionBadge.className = 'selection-badge';
+    selectionBadge.setAttribute('role', 'status');
+
+    // Its presses stop here: a click to read it neither marks nor clears
+    ['pointerdown', 'pointerup', 'pointermove', 'touchstart', 'mousedown', 'dblclick'].forEach(function(name)
+    {
+      selectionBadge.addEventListener(name, function(e)
+      {
+        e.stopPropagation();
+      });
+    });
   }
 
   if (selectionBadge.parentNode !== containerEl)
@@ -4599,9 +4644,30 @@ function updateSelectionBadge()
     containerEl.appendChild(selectionBadge);
   }
 
-  selectionBadge.textContent = count + ' selected';
   selectionBadge.style.display = '';
+  selectionBadge.title = selectionBadgeTitle(count);
+
+  var room = (containerEl.clientWidth - 16) / 2;
+
+  for (var i = 0; i < SELECTION_BADGE_ENDINGS.length; i++)
+  {
+    selectionBadge.textContent = count + ' selected' + SELECTION_BADGE_ENDINGS[i](count);
+
+    if (selectionBadge.offsetWidth <= room)
+    {
+      break;
+    }
+  }
 }
+
+// A narrower or wider frame may take another text
+window.addEventListener('resize', function()
+{
+  if (selectedCellIds.length > 0)
+  {
+    updateSelectionBadge();
+  }
+});
 
 // A cell the user can select: not the root, not a layer
 function isSelectableCell(graph, cell)
@@ -4735,76 +4801,41 @@ function cellsUnderRubberband(graph, left, top, right, bottom)
   return cellsInRubberband(cells, band);
 }
 
-// The tools of the finished diagram, at the bottom of the card: the hand
-// (pan, the default; nothing is selected) and the cursor, which selects.
-// Pointer events stop at the bar, so pressing a tool neither pans nor
-// selects.
-function showModeBar()
+// The tools of the finished diagram, the first group of the toolbar: the hand
+// (pan, the default; nothing is selected) and the cursor, which selects. The
+// group shows once the diagram takes presses, and the hand is pressed until
+// the user picks the cursor.
+var toolGroupEl = document.getElementById('tool-group');
+
+document.getElementById('hand-tool-btn').addEventListener('click', function()
 {
-  if (modeBarEl == null)
-  {
-    // Spans: the container's divs are stretched to its size
-    modeBarEl = document.createElement('span');
-    modeBarEl.id = 'mode-bar';
-    modeBarEl.className = 'mode-bar';
-    modeBarEl.setAttribute('role', 'toolbar');
-    modeBarEl.setAttribute('aria-label', 'Tools');
-    modeBarEl.innerHTML =
-      '<button type="button" id="hand-tool-btn" title="Hand: drag to move the diagram" aria-label="Hand tool">' +
-      '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 11V6a2 2 0 0 0-4 0"/><path d="M14 10V4a2 2 0 0 0-4 0v2"/>' +
-      '<path d="M10 10.5V6a2 2 0 0 0-4 0v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-6-2.34' +
-      'l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/></svg></button>' +
-      '<button type="button" id="select-tool-btn" title="Select: click shapes to mark them for the chat, drag to mark an area" ' +
-      'aria-label="Select tool"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3l14 7.5-6.2 1.7L9.5 18z"/></svg></button>';
+  setViewerTool('hand');
+  noteViewerOutcome('hand tool on');
+});
 
-    ['pointerdown', 'pointerup', 'pointermove', 'touchstart', 'mousedown', 'dblclick'].forEach(function(name)
-    {
-      modeBarEl.addEventListener(name, function(e)
-      {
-        e.stopPropagation();
-      });
-    });
+document.getElementById('select-tool-btn').addEventListener('click', function()
+{
+  setViewerTool('select');
+  noteViewerOutcome('cursor tool on');
+});
 
-    modeBarEl.querySelector('#hand-tool-btn').addEventListener('click', function()
-    {
-      setViewerTool('hand');
-      noteViewerOutcome('hand tool on');
-    });
-
-    modeBarEl.querySelector('#select-tool-btn').addEventListener('click', function()
-    {
-      setViewerTool('select');
-      noteViewerOutcome('cursor tool on');
-    });
-  }
-
-  if (modeBarEl.parentNode !== containerEl)
-  {
-    containerEl.appendChild(modeBarEl);
-  }
-
-  modeBarEl.style.display = '';
+function showViewerTools()
+{
+  toolGroupEl.style.display = '';
   setViewerTool(viewerTool);
 }
 
-function hideModeBar()
+function hideViewerTools()
 {
-  if (modeBarEl != null)
-  {
-    modeBarEl.style.display = 'none';
-  }
+  toolGroupEl.style.display = 'none';
 }
 
 function setViewerTool(tool)
 {
   viewerTool = tool;
   containerEl.classList.toggle('select-tool', tool === 'select');
-
-  if (modeBarEl != null)
-  {
-    modeBarEl.querySelector('#hand-tool-btn').setAttribute('aria-pressed', String(tool === 'hand'));
-    modeBarEl.querySelector('#select-tool-btn').setAttribute('aria-pressed', String(tool === 'select'));
-  }
+  document.getElementById('hand-tool-btn').setAttribute('aria-pressed', String(tool === 'hand'));
+  document.getElementById('select-tool-btn').setAttribute('aria-pressed', String(tool === 'select'));
 }
 
 // The cursor tool on the finished diagram (customViewerInteractive): a press
@@ -8556,7 +8587,7 @@ function endStreaming()
 
   // Before the graph goes: the highlights are drawn on it
   clearSelectionState();
-  hideModeBar();
+  hideViewerTools();
 
   if (customViewerInteractive)
   {
@@ -8933,7 +8964,7 @@ function initStreamGraphFromXml(xml)
  */
 function enableViewerInteractivity(graph)
 {
-  showModeBar();
+  showViewerTools();
   if (customViewerInteractive) return;
   customViewerInteractive = true;
   refreshViewerDiag();
@@ -11836,11 +11867,11 @@ function viewerDiagAgo(t)
 function viewerDiagLines(withBuild)
 {
   var lines = [];
-  var shown = modeBarEl != null && modeBarEl.parentNode != null && modeBarEl.style.display !== 'none';
+  var shown = toolGroupEl.style.display !== 'none' && toolbarEl.style.display !== 'none';
 
   if (shown)
   {
-    var rect = modeBarEl.getBoundingClientRect();
+    var rect = toolGroupEl.getBoundingClientRect();
 
     if (rect.width == 0 || rect.bottom > window.innerHeight || rect.right > window.innerWidth)
     {
@@ -11914,7 +11945,7 @@ function viewerDiagPlace(target)
     return 'the frame';
   }
 
-  var toolBtn = el.closest('#mode-bar button');
+  var toolBtn = el.closest('#tool-group button');
 
   if (toolBtn != null)
   {
@@ -11931,9 +11962,9 @@ function viewerDiagPlace(target)
     return 'menu';
   }
 
-  if (el.closest('#mode-bar') != null)
+  if (el.closest('.selection-badge') != null)
   {
-    return 'the tool bar';
+    return 'the selection badge';
   }
 
   if (el.closest('#toolbar') != null)
@@ -12044,9 +12075,51 @@ function toolbarLabelsTight()
   return false;
 }
 
+// The toolbar's groups: one with no button shown is left out, and a line
+// sets a group apart from the one before it on the same row (a group that
+// wrapped to the next row starts it without one). Classes, not styles: the
+// MutationObserver below watches the styles.
+var toolbarGroups = Array.prototype.slice.call(toolbarEl.querySelectorAll('.group'));
+
+function toolbarGroupShown(group)
+{
+  for (var i = 0; i < group.children.length; i++)
+  {
+    if (group.children[i].style.display !== 'none')
+    {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+function updateToolbarGroups()
+{
+  toolbarGroups.forEach(function(group)
+  {
+    group.classList.toggle('empty', group.style.display === 'none' || !toolbarGroupShown(group));
+  });
+}
+
+function updateToolbarSeparators()
+{
+  var prev = null;
+
+  toolbarGroups.forEach(function(group)
+  {
+    if (!group.classList.contains('empty'))
+    {
+      group.classList.toggle('sep', prev != null && prev.offsetTop == group.offsetTop);
+      prev = group;
+    }
+  });
+}
+
 function fitToolbarLabels()
 {
   var heightBefore = toolbarEl.offsetHeight;
+  updateToolbarGroups();
   toolbarEl.classList.remove('compact', 'chip-compact');
   var tight = toolbarLabelsTight();
 
@@ -12061,6 +12134,8 @@ function fitToolbarLabels()
   {
     toolbarEl.classList.add('compact');
   }
+
+  updateToolbarSeparators();
 
   // A wrapped (or unwrapped) toolbar changes the room left for the diagram
   if (heightBefore > 0 && toolbarEl.offsetHeight != heightBefore)

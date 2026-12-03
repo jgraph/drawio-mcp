@@ -28,6 +28,20 @@ The rendered diagram includes:
 - "Open in draw.io" button to edit the diagram in the full editor
 - Copy the diagram XML; download it as a `.drawio` file, PNG or SVG and copy it as a PNG or SVG where the host allows it
 - Fullscreen mode
+- Marking shapes for the chat (prototype, below)
+
+The toolbar under the diagram has its buttons in groups, from the left: the hand and the arrow, zoom (−, +, fit), the diagram (Open in draw.io, Copy, Download), the layout (its toggle and the "Fix N issues" chip, when shown), the frame (fullscreen, expand) and help. Where the chat is narrow, "Open in draw.io" and "Copy" show only their icons, and on a phone the groups wrap to a second row.
+
+### Marking shapes for the chat (prototype)
+
+The user can point the chat at parts of the diagram:
+
+- **The hand** (the first button, pressed from the start) drags the diagram around; with it, nothing gets marked.
+- **The arrow** (next to it) marks shapes: a click marks a shape or a line, a click on another marks that one too, a second click on a marked one unmarks it, and a drag draws a rectangle that marks every shape and line it touches (a container or lane only when it holds it whole). On a touch screen a tap marks, as a click does, and a pen draws the rectangle. A click on the background or Escape clears the marks; going back to the hand keeps them.
+- Marked shapes are outlined in blue, and a badge at the top left says "3 selected · Ask about your selection" (shorter where the diagram is narrow; its tooltip says the chat sees the marked shapes with the next message).
+- **The AI sees the marked shapes** with the user's next message: their ids, labels, styles and XML, with the shapes inside a marked container. The user can then write "this" or "these" instead of naming them: "What does this step do?", "Explain these three services", "Rename these", "Make these red", "Add an error path after this decision". The app also gives the model a `get_selection` tool, for hosts that pass an app's own tools on.
+
+Nothing is sent until the user picks the arrow and marks something, and the selection goes only to the chat the diagram is in. How it works: `AGENTS.md`, "The user's selection, for the model".
 
 ## Tool: `get_drawio_reference`
 
