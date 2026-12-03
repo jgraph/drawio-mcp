@@ -603,6 +603,15 @@ export function buildHtml(appWithDepsJs, pakoDeflateJs, mermaidJs, options)
       #toolbar-menu button.default {
         font-weight: 600;
       }
+      /* The lines of the help button's menu (viewerDiagLines) */
+      #toolbar-menu .menu-info {
+        max-width: 280px;
+        padding: 2px 10px;
+        font-size: 11px;
+        line-height: 15px;
+        color: var(--color-text-secondary, var(--viewer-btn-fg));
+        overflow-wrap: anywhere;
+      }
       #toolbar-menu .separator {
         height: 1px;
         margin: 4px 6px;
@@ -645,6 +654,20 @@ export function buildHtml(appWithDepsJs, pakoDeflateJs, mermaidJs, options)
     <script>
       window.__DRAWIO_BUILD = ${JSON.stringify(buildId)};
       window.__DRAWIO_EDITOR_URL = ${editorUrlJs};
+      // The last error in this frame, from the first script on, for the help
+      // button (viewerDiagLines): a failure nobody sees shows there
+      window.__DRAWIO_LAST_ERROR = null;
+      window.addEventListener('error', function(e)
+      {
+        window.__DRAWIO_LAST_ERROR = { message: String(e.message || 'error') +
+          ((e.lineno) ? ' (line ' + e.lineno + ')' : ''), at: Date.now() };
+      });
+      window.addEventListener('unhandledrejection', function(e)
+      {
+        var reason = e.reason;
+        window.__DRAWIO_LAST_ERROR = { message: 'unhandled rejection: ' +
+          String((reason != null && reason.message) ? reason.message : reason), at: Date.now() };
+      });
     </script>
   </head>
   <body>
@@ -1462,6 +1485,12 @@ var viewerTool = 'hand';
 var modeBarEl = null;
 var selectionPageXml = null;
 var selectionPageValue = null;
+// What the viewer saw last, for the help button: its tooltip and, after a
+// tap with a finger or a pen, which shows no tooltip, its menu
+// (viewerDiagLines). A user who can't select reads there whether their
+// presses reach the diagram and what the cursor tool made of them (prototype)
+var viewerDiag = { started: Date.now(), resets: 0, pointer: null, presses: 0, moves: 0,
+  outcome: null, chat: null, helpPointerType: null };
 
 // Declared before connect: the SDK lists the app's tools in its
 // capabilities from the handshake on
@@ -4421,9 +4450,11 @@ function sendSelectionContext()
     modelContextInFlight = app.updateModelContext({ content: content }).then(function()
     {
       console.log('[selection] context updated', count, selectionText.length);
+      noteViewerChat(count + ' marked, sent');
     }, function(e)
     {
       console.log('[selection] context update failed', e && e.message);
+      noteViewerChat(count + ' marked, the host refused it: ' + (e && e.message));
     });
   }
   else if (window.openai != null && typeof window.openai.setWidgetState === 'function')
@@ -4431,10 +4462,12 @@ function sendSelectionContext()
     selectionContextSent = count > 0;
     window.openai.setWidgetState({ modelContent: modelContextPlainText(content) });
     console.log('[selection] widget state', count, selectionText.length);
+    noteViewerChat(count + ' marked, in the widget state');
   }
   else
   {
     console.log('[selection] no channel', count);
+    noteViewerChat(count + ' marked, but the host has no way to tell the chat');
   }
 }
 
@@ -4735,11 +4768,13 @@ function showModeBar()
     modeBarEl.querySelector('#hand-tool-btn').addEventListener('click', function()
     {
       setViewerTool('hand');
+      noteViewerOutcome('hand tool on');
     });
 
     modeBarEl.querySelector('#select-tool-btn').addEventListener('click', function()
     {
       setViewerTool('select');
+      noteViewerOutcome('cursor tool on');
     });
   }
 
@@ -4837,9 +4872,21 @@ var TAP_SLOP_PX = { mouse: 4, pen: 10, touch: 10 };
   {
     down = null;
 
-    if (!customViewerInteractive || streamGraph == null || viewerTool !== 'select' ||
-        !e.isPrimary || (e.pointerType === 'mouse' && e.button !== 0))
+    if (!customViewerInteractive || streamGraph == null)
     {
+      noteViewerOutcome('ignored: the diagram is not ready');
+      return;
+    }
+
+    if (viewerTool !== 'select')
+    {
+      noteViewerOutcome('hand tool: it pans, the cursor tool marks');
+      return;
+    }
+
+    if (!e.isPrimary || (e.pointerType === 'mouse' && e.button !== 0))
+    {
+      noteViewerOutcome('ignored: ' + ((!e.isPrimary) ? 'not the first finger' : 'mouse button ' + e.button));
       return;
     }
 
@@ -4888,6 +4935,7 @@ var TAP_SLOP_PX = { mouse: 4, pen: 10, touch: 10 };
 
     if (streamGraph == null || !customViewerInteractive)
     {
+      noteViewerOutcome('ignored: the diagram was reset during the press');
       return;
     }
 
@@ -4899,6 +4947,7 @@ var TAP_SLOP_PX = { mouse: 4, pen: 10, touch: 10 };
 
         hideBand();
         setSelection(ids, true);
+        noteViewerOutcome('rubberband: ' + ids.length + ' marked');
 
         if (!sameIds(ids, press.base))
         {
@@ -4906,17 +4955,31 @@ var TAP_SLOP_PX = { mouse: 4, pen: 10, touch: 10 };
           scheduleSelectionContext();
         }
       }
+      else
+      {
+        noteViewerOutcome('finger drag: it scrolls, a tap marks');
+      }
 
       return;
     }
 
     var cell = selectableCellAt(streamGraph, press.target, press.x, press.y);
+    var hitId = (cell != null) ? String(cell.id) : null;
+    var before = selectedCellIds.length;
 
-    setSelection(selectionAfterClick(selectedCellIds, (cell != null) ? String(cell.id) : null));
+    setSelection(selectionAfterClick(selectedCellIds, hitId));
+    noteViewerOutcome((hitId == null) ? ((before > 0) ? 'background: cleared' : 'background: nothing there') :
+      ((selectedCellIds.indexOf(hitId) >= 0) ? 'marked ' : 'unmarked ') + hitId);
   });
 
   containerEl.addEventListener('pointercancel', function()
   {
+    if (down != null)
+    {
+      noteViewerOutcome((down.type === 'touch') ? 'finger drag: it scrolls, a tap marks' :
+        'cancelled: the browser or the host took the press');
+    }
+
     // The band's cells were only drawn
     if (down != null && down.moved && down.type !== 'touch')
     {
@@ -8495,6 +8558,11 @@ function endStreaming()
   clearSelectionState();
   hideModeBar();
 
+  if (customViewerInteractive)
+  {
+    viewerDiag.resets++;
+  }
+
   if (streamGraph != null)
   {
     streamGraph.destroy();
@@ -8507,6 +8575,7 @@ function endStreaming()
   containerEl.style.height = '';
   streamingInitialized = false;
   customViewerInteractive = false;
+  refreshViewerDiag();
   mermaidEarlyFinalizeFired = false;
   mermaidClassDefFitFired = false;
   lastMergedMermaidText = null;
@@ -8867,6 +8936,7 @@ function enableViewerInteractivity(graph)
   showModeBar();
   if (customViewerInteractive) return;
   customViewerInteractive = true;
+  refreshViewerDiag();
   containerEl.classList.add("custom-viewer");
 
   var dragging = false, dragMoved = false;
@@ -11510,6 +11580,17 @@ function openToolbarMenu(btn, entries, actions)
   {
     (function(entry)
     {
+      // A line of text, such as the help button's (viewerDiagLines)
+      if (entry.info != null)
+      {
+        var info = document.createElement('div');
+        info.className = 'menu-info';
+        info.textContent = entry.info;
+        toolbarMenuEl.appendChild(info);
+
+        return;
+      }
+
       var item = document.createElement('button');
       item.setAttribute('role', 'menuitem');
       item.textContent = entry.label;
@@ -11672,17 +11753,202 @@ layoutBtn.addEventListener('click', function()
   applyLayoutChange(next);
 });
 
-// Help → opens the diagram viewer page of the drawio.com docs through the
-// host (openUrl), because the iframe sandbox lacks allow-popups, so
-// window.open / target=_blank don't work.
-document.getElementById('help-btn').addEventListener('click', function()
+var helpBtn = document.getElementById('help-btn');
+
+function openViewerHelp()
 {
   openUrl("https://www.drawio.com/docs/manual/generate/ai-assistants/diagram-viewer/");
+}
+
+// Help → opens the diagram viewer page of the drawio.com docs through the
+// host (openUrl), because the iframe sandbox lacks allow-popups, so
+// window.open / target=_blank don't work. A finger or a pen, which shows no
+// tooltip, opens a menu with the help and the lines of the tooltip.
+helpBtn.addEventListener('pointerdown', function(e)
+{
+  viewerDiag.helpPointerType = e.pointerType;
 });
+
+helpBtn.addEventListener('click', function(e)
+{
+  var pointerType = viewerDiag.helpPointerType;
+
+  viewerDiag.helpPointerType = null;
+
+  if (pointerType === 'touch' || pointerType === 'pen')
+  {
+    e.stopPropagation();
+    toggleToolbarMenu(helpBtn, [{ label: 'Viewer help', action: 'help', isDefault: true }].concat(
+      viewerDiagLines(true).map(function(line)
+      {
+        return { info: line };
+      })), { help: openViewerHelp });
+  }
+  else
+  {
+    openViewerHelp();
+  }
+});
+
+function viewerDiagAgo(t)
+{
+  var s = Math.max(0, Math.round((Date.now() - t) / 1000));
+
+  return (s < 120) ? s + ' s ago' : Math.round(s / 60) + ' min ago';
+}
+
+// What the viewer saw last (viewerDiag): the tool and whether the diagram
+// takes presses, the last press and where it landed, what the cursor tool
+// made of it, what the chat was told, the last error in the frame, and how
+// long ago the frame was loaded (a host that loads it again resets the tool),
+// and the build where no line above names it (withBuild)
+function viewerDiagLines(withBuild)
+{
+  var lines = [];
+  var shown = modeBarEl != null && modeBarEl.parentNode != null && modeBarEl.style.display !== 'none';
+
+  if (shown)
+  {
+    var rect = modeBarEl.getBoundingClientRect();
+
+    if (rect.width == 0 || rect.bottom > window.innerHeight || rect.right > window.innerWidth)
+    {
+      shown = 'outside the frame';
+    }
+  }
+
+  lines.push('Tool: ' + ((viewerTool === 'select') ? 'cursor' : 'hand') +
+    ' · diagram ' + ((customViewerInteractive && streamGraph != null) ? 'ready' : 'not ready') +
+    ' · tools ' + ((shown === true) ? 'shown' : (shown || 'hidden')) +
+    ' · ' + selectedCellIds.length + ' marked');
+
+  var p = viewerDiag.pointer;
+
+  lines.push('Last pointer: ' + ((p == null) ? 'none yet' : p.type + ', ' + p.pointerType +
+    ((p.pointerType === 'mouse' && p.button > 0) ? ' button ' + p.button : '') +
+    ', on ' + p.place + ', ' + viewerDiagAgo(p.at) + ' (' + viewerDiag.presses + ' presses, ' +
+    viewerDiag.moves + ' moves in the last)'));
+
+  var o = viewerDiag.outcome;
+
+  lines.push('Last result: ' + ((o == null) ? 'none yet' : o.text + ', ' + viewerDiagAgo(o.at)));
+
+  var c = viewerDiag.chat;
+
+  lines.push('Chat told: ' + ((c == null) ? 'nothing yet' : c.text + ', ' + viewerDiagAgo(c.at)));
+
+  var err = window.__DRAWIO_LAST_ERROR;
+
+  lines.push('Last error: ' + ((err == null) ? 'none' : err.message + ', ' + viewerDiagAgo(err.at)));
+  lines.push('Frame ' + window.innerWidth + '×' + window.innerHeight + ', loaded ' +
+    viewerDiagAgo(viewerDiag.started) + ((viewerDiag.resets > 0) ? ', diagram reset ' +
+    viewerDiag.resets + '×' : '') + ((withBuild) ? ', viewer ' + window.__DRAWIO_BUILD : ''));
+
+  return lines;
+}
 
 // Its tooltip names the viewer's build: a host can keep an app's HTML from an
 // earlier deploy, which the tool result's _buildId doesn't show
-document.getElementById('help-btn').title = 'Viewer help (viewer ' + window.__DRAWIO_BUILD + ')';
+function refreshViewerDiag()
+{
+  // Not yet set while the script runs
+  if (helpBtn == null)
+  {
+    return;
+  }
+
+  helpBtn.title = 'Viewer help (viewer ' + window.__DRAWIO_BUILD + ')\\n' + viewerDiagLines().join('\\n');
+}
+
+function noteViewerOutcome(text)
+{
+  viewerDiag.outcome = { text: text, at: Date.now() };
+  console.log('[diag]', text);
+  refreshViewerDiag();
+}
+
+function noteViewerChat(text)
+{
+  viewerDiag.chat = { text: text, at: Date.now() };
+  refreshViewerDiag();
+}
+
+function viewerDiagPlace(target)
+{
+  var el = (target != null && target.nodeType !== 1) ? target.parentNode : target;
+
+  if (el == null || typeof el.closest !== 'function')
+  {
+    return 'the frame';
+  }
+
+  var toolBtn = el.closest('#mode-bar button');
+
+  if (toolBtn != null)
+  {
+    return (toolBtn.id === 'select-tool-btn') ? 'the cursor tool' : 'the hand tool';
+  }
+
+  if (el.closest('#help-btn') != null)
+  {
+    return 'help';
+  }
+
+  if (el.closest('#toolbar-menu') != null)
+  {
+    return 'menu';
+  }
+
+  if (el.closest('#mode-bar') != null)
+  {
+    return 'the tool bar';
+  }
+
+  if (el.closest('#toolbar') != null)
+  {
+    return 'the toolbar';
+  }
+
+  return (containerEl.contains(el)) ? 'the diagram' : el.tagName.toLowerCase();
+}
+
+// Every press, seen first (on the window, capturing), before a handler
+// can stop it; those on the help button and its menu are left out, so
+// that they show the press before
+['pointerdown', 'pointerup', 'pointercancel'].forEach(function(name)
+{
+  window.addEventListener(name, function(e)
+  {
+    var place = viewerDiagPlace(e.target);
+
+    if (place === 'help' || place === 'menu')
+    {
+      return;
+    }
+
+    if (name === 'pointerdown')
+    {
+      viewerDiag.presses++;
+      viewerDiag.moves = 0;
+    }
+
+    viewerDiag.pointer = { type: name, pointerType: e.pointerType || 'unknown', button: e.button,
+      place: place, at: Date.now() };
+    refreshViewerDiag();
+  }, true);
+});
+
+window.addEventListener('pointermove', function(e)
+{
+  if (e.buttons !== 0)
+  {
+    viewerDiag.moves++;
+  }
+}, true);
+
+helpBtn.addEventListener('pointerenter', refreshViewerDiag);
+helpBtn.addEventListener('focus', refreshViewerDiag);
+refreshViewerDiag();
 
 // When the tab becomes visible, re-notify our size so the host can
 // re-measure the iframe. Don't call customFitView here — that would

@@ -323,7 +323,8 @@ function targets()
     // a band around the whole lane, from the gap above it to the gap under it
     wholeLaneBand: { x1: lane.left - 10, y1: (b.bottom + lane.top) / 2, x2: lane.right + 10, y2: (lane.bottom + q.top) / 2 },
     hand: button("hand-tool-btn"),
-    cursor: button("select-tool-btn")
+    cursor: button("select-tool-btn"),
+    help: button("help-btn")
   };
 }
 
@@ -346,6 +347,19 @@ function snapshot()
     pressed: Array.prototype.map.call(document.querySelectorAll("#mode-bar button[aria-pressed=true]"),
       function(el) { return el.id; }),
     band: document.querySelector("#diagram-container .rubberband:not([hidden])") != null,
+    // The help button's tooltip as a mouse over it shows it, and its menu
+    // after a tap with a finger
+    help: (function()
+    {
+      var btn = document.getElementById("help-btn");
+
+      btn.dispatchEvent(new PointerEvent("pointerenter"));
+
+      return btn.title;
+    })(),
+    menu: document.querySelector("#toolbar-menu.shown") != null ? Array.prototype.map.call(
+      document.querySelectorAll("#toolbar-menu button, #toolbar-menu .menu-info"),
+      function(el) { return el.textContent; }) : null,
     view: [viewTransform.scale, viewTransform.tx, viewTransform.ty].map(function(v) { return Math.round(v * 100) / 100; })
   };
 }
@@ -492,6 +506,23 @@ async function run()
     await step("touch-drag");
     await page.tap("touch", at.background.x, at.background.y);
     await step("touch-background");
+    // An error nobody catches, and a finger's tap on the help button, which
+    // shows no tooltip
+    await page.evaluate(function()
+    {
+      setTimeout(function() { throw new Error("a test failure"); }, 0);
+
+      return new Promise(function(resolve) { setTimeout(resolve, 100); });
+    });
+    await step("error");
+    at = await page.evaluate(targets);
+
+    if (at.help != null)
+    {
+      await page.tap("touch", at.help.x, at.help.y);
+    }
+
+    await step("help-touch");
 
     return { steps: steps };
   }
@@ -687,6 +718,47 @@ test("with the cursor tool a tap with a finger or a pen marks and unmarks, and a
   assert.deepEqual(drag.ids, ["t", "c"], "a finger's drag changed the selection");
   assert.equal(drag.band, false);
   assert.deepEqual(results.steps["touch-background"].ids, [], "a tap on the background did not clear the selection");
+});
+
+test("the help button's tooltip shows the tool, the last press, what it did, what the chat was told and the last error", { skip: skip }, function()
+{
+  const steps = results.steps;
+
+  assert.match(steps.shown.help, /^Viewer help \(viewer [^)]+\)\n/);
+  assert.match(steps.shown.help, /\nTool: hand · diagram ready · tools shown · 0 marked\n/);
+  assert.match(steps.shown.help, /\nLast pointer: none yet\n/);
+  assert.match(steps.shown.help, /\nLast error: none\n/);
+  assert.match(steps.shown.help, /\nFrame \d+×\d+, loaded \d+ s ago$/);
+  assert.match(steps["hand-click"].help, /\nLast pointer: pointerup, mouse, on the diagram, \d+ s ago \(1 presses, 0 moves in the last\)\n/);
+  assert.match(steps["hand-click"].help, /\nLast result: hand tool: it pans, the cursor tool marks, /);
+  assert.match(steps["hand-pen-tap"].help, /\nLast pointer: pointerup, pen, on the diagram, /);
+  assert.match(steps.cursor.help, /\nTool: cursor · /);
+  assert.match(steps.cursor.help, /\nLast pointer: pointerup, mouse, on the cursor tool, /);
+  assert.match(steps.cursor.help, /\nLast result: cursor tool on, /);
+  assert.match(steps.payment.help, /\nTool: cursor · diagram ready · tools shown · 1 marked\n/);
+  assert.match(steps.payment.help, /\nLast result: marked b, /);
+  assert.match(steps["toggle-off"].help, /\nLast result: unmarked b, /);
+  assert.match(steps.background.help, /\nLast result: background: cleared, /);
+  assert.match(steps.band.help, /\nLast pointer: pointerup, mouse, on the diagram, \d+ s ago \(\d+ presses, [1-9]\d* moves in the last\)\n/);
+  assert.match(steps.band.help, new RegExp("\\nLast result: rubberband: " + steps.band.ids.length + " marked, "));
+  assert.match(steps.band.help, /\nChat told: \d+ marked, sent, /);
+  assert.match(steps["touch-tap"].help, /\nLast pointer: pointerup, touch, on the diagram, /);
+  assert.match(steps["touch-tap"].help, /\nLast result: marked a, /);
+  assert.match(steps["touch-drag"].help, /\nLast result: finger drag: it scrolls, a tap marks, /);
+  assert.match(steps.error.help, /\nLast error: [^\n]*a test failure[^\n]*, \d+ s ago\n/);
+});
+
+test("a finger's tap on the help button opens a menu with the help and the tooltip's lines", { skip: skip }, function()
+{
+  const menu = results.steps["help-touch"].menu;
+
+  assert.ok(menu != null, "no menu after a tap on the help button");
+  assert.equal(menu[0], "Viewer help");
+  assert.match(menu[1], /^Tool: cursor · diagram ready · tools shown · 0 marked$/);
+  assert.match(menu[2], /^Last pointer: pointerup, touch, on the diagram, /, "the tap on the help button replaced the last press");
+  assert.match(menu.join("\n"), /\nLast error: [^\n]*a test failure/);
+  assert.match(menu[menu.length - 1], /^Frame \d+×\d+, loaded \d+ s ago, viewer [^ ]+$/, "the menu doesn't name the build");
+  assert.equal(results.steps.error.menu, null);
 });
 
 test("get_selection answers with what the model context has", { skip: skip }, function()
