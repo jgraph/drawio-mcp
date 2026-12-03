@@ -23,6 +23,29 @@ function readShared(name)
 
 const shapeIndexUrl = new URL("../../shape-search/search-index.json", import.meta.url);
 
+// search_shapes is listed only with a shape index. Where the generated one is
+// absent or empty, one shape lists it, so its description and schema are
+// checked all the same.
+const ONE_SHAPE_INDEX =
+[
+  {
+    style: "rounded=0;whiteSpace=wrap;html=1;",
+    w: 120,
+    h: 60,
+    title: "Rectangle",
+    tags: "rect rectangle box Rectangle",
+    type: "vertex",
+  },
+];
+
+function readShapeIndex()
+{
+  const text = existsSync(shapeIndexUrl) ? readFileSync(shapeIndexUrl, "utf-8") : "";
+  const index = (text.trim() !== "") ? JSON.parse(text) : null;
+
+  return (Array.isArray(index) && index.length > 0) ? index : ONE_SHAPE_INDEX;
+}
+
 let client;
 
 before(async function()
@@ -31,7 +54,7 @@ before(async function()
   {
     xmlReference: readShared("xml-reference.md"),
     mermaidReference: readShared("mermaid-reference.md"),
-    shapeIndex: existsSync(shapeIndexUrl) ? JSON.parse(readFileSync(shapeIndexUrl, "utf-8")) : null,
+    shapeIndex: readShapeIndex(),
     iconServiceUrl: null,
   });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
