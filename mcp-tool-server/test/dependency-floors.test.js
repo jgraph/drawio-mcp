@@ -8,25 +8,31 @@ import { readFileSync } from "node:fs";
 // when it upgrades. Only package.json's dependencies travel with the package,
 // so a security fix in a transitive dependency needs a floor there. The SDK's
 // range must accept the floor too, or npm nests our copy beside the SDK's
-// vulnerable one instead of replacing it.
+// vulnerable one instead of replacing it. And each floor must admit a fixed
+// version that installs on the oldest Node that package.json's engines
+// promise, or installs with npm's engine-strict fail there (EBADENGINE): the
+// engines of each fixed version, from the registry, are listed beside it.
 const FLOORS = [
   {
     name: "cross-spawn",
     advisories: "GHSA-ghv9-86vm-4v8m, fixed in 7.1.0",
     vulnerable: ["7.0.6"],
-    fixed: ["7.1.2"]
+    fixed: { "7.1.2": ">= 8" }
   },
   {
     name: "hono",
     advisories: "GHSA-4m76-xfj5-7975 and four more, fixed in 4.13.16",
     vulnerable: ["4.13.13", "4.13.15"],
-    fixed: ["4.13.23"]
+    fixed: { "4.13.23": ">=16.9.0" }
   },
   {
     name: "@hono/node-server",
-    advisories: "GHSA-rmxm-3fg6-px4f from 1.19.10, fixed in 2.1.3 only; GHSA-9mqv-5hh9-4cgg and GHSA-qv5m-9pm6-hqp3 in 2.x before 2.1.6",
+    // 2.x needs Node 20; the 1.x line gets security fixes only, and 1.19.19
+    // backports GHSA-rmxm-3fg6-px4f (the repository advisory lists it, the
+    // global one still says 2.1.3 only).
+    advisories: "GHSA-rmxm-3fg6-px4f from 1.19.10, fixed in 1.19.19 and 2.1.3; GHSA-9mqv-5hh9-4cgg and GHSA-qv5m-9pm6-hqp3 in 2.x before 2.1.6",
     vulnerable: ["1.19.17", "1.19.18", "2.0.9", "2.1.5"],
-    fixed: ["2.1.6"]
+    fixed: { "1.19.19": ">=18.14.1", "2.1.6": ">=20" }
   }
 ];
 
@@ -43,6 +49,19 @@ function parseVersion(version)
   }
 
   return [Number(match[1]), Number(match[2]), Number(match[3])];
+}
+
+// The engines forms these packages use: a lower bound, ">=18" or ">= 18.14.1".
+function lowerBound(range)
+{
+  const match = /^>=\s*(\d+)(?:\.(\d+))?(?:\.(\d+))?$/.exec(range.trim());
+
+  if (match == null)
+  {
+    throw new Error("not a plain >= engines range: " + range);
+  }
+
+  return [Number(match[1]), Number(match[2] || 0), Number(match[3] || 0)];
 }
 
 function compare(a, b)
@@ -93,10 +112,28 @@ for (const floor of FLOORS)
       assert.ok(!satisfies(version, range), `${floor.name}@${version} satisfies "${range}"`);
     }
 
-    for (const version of floor.fixed)
+    for (const version of Object.keys(floor.fixed))
     {
       assert.ok(satisfies(version, range), `${floor.name}@${version} does not satisfy "${range}"`);
     }
+  });
+
+  test(`the floor for ${floor.name} admits a fixed version that installs on Node ${pkg.engines.node}`, function ()
+  {
+    const range = pkg.dependencies[floor.name];
+    assert.ok(range, `package.json lists no floor for ${floor.name}`);
+
+    const oldest = lowerBound(pkg.engines.node);
+    const installable = Object.keys(floor.fixed).filter(function (version)
+    {
+      return satisfies(version, range) && compare(oldest, lowerBound(floor.fixed[version])) >= 0;
+    });
+
+    assert.ok(installable.length > 0, `"${range}" admits no fixed ${floor.name} for Node ${pkg.engines.node}: ` +
+      Object.keys(floor.fixed).map(function (version)
+      {
+        return version + " needs Node " + floor.fixed[version];
+      }).join(", "));
   });
 
   test(`the floor for ${floor.name} replaces the SDK's copy instead of nesting beside it`, function ()
