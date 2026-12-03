@@ -23,6 +23,29 @@ function readShared(name)
 
 const shapeIndexUrl = new URL("../../shape-search/search-index.json", import.meta.url);
 
+// search_shapes is listed only with a shape index. Where the generated one is
+// absent or empty, one shape lists it, so its description and schema are
+// checked all the same.
+const ONE_SHAPE_INDEX =
+[
+  {
+    style: "rounded=0;whiteSpace=wrap;html=1;",
+    w: 120,
+    h: 60,
+    title: "Rectangle",
+    tags: "rect rectangle box Rectangle",
+    type: "vertex",
+  },
+];
+
+function readShapeIndex()
+{
+  const text = existsSync(shapeIndexUrl) ? readFileSync(shapeIndexUrl, "utf-8") : "";
+  const index = (text.trim() !== "") ? JSON.parse(text) : null;
+
+  return (Array.isArray(index) && index.length > 0) ? index : ONE_SHAPE_INDEX;
+}
+
 let client;
 
 before(async function()
@@ -31,7 +54,7 @@ before(async function()
   {
     xmlReference: readShared("xml-reference.md"),
     mermaidReference: readShared("mermaid-reference.md"),
-    shapeIndex: existsSync(shapeIndexUrl) ? JSON.parse(readFileSync(shapeIndexUrl, "utf-8")) : null,
+    shapeIndex: readShapeIndex(),
     iconServiceUrl: null,
   });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
@@ -96,4 +119,31 @@ test("get_drawio_reference rejects an unknown format", async function()
 
     assert.equal(result.isError, true, JSON.stringify(args));
   }
+});
+
+// The input schemas say about other keys what they said with zod 3, the
+// listing the directories (OpenAI, Claude) reviewed: a tool takes its own keys
+// (additionalProperties false), a semantic description also the keys the
+// engine reads (true). zod 4 leaves the first out and writes {} for the
+// second, which would change tools/list and need a rescan of the ChatGPT app.
+test("the input schemas list other keys as before", async function()
+{
+  const { tools } = await client.listTools();
+  const schemas = {};
+
+  tools.forEach(function(tool)
+  {
+    schemas[tool.name] = tool.inputSchema;
+  });
+
+  assert.equal(schemas.create_diagram.additionalProperties, false);
+  assert.equal(schemas.search_shapes.additionalProperties, false);
+  assert.equal(schemas.get_drawio_reference.additionalProperties, false);
+
+  const semantic = schemas.create_semantic_diagram;
+
+  assert.equal(semantic.additionalProperties, true);
+  assert.equal(semantic.properties.nodes.items.additionalProperties, true);
+  assert.equal(semantic.properties.edges.items.additionalProperties, true);
+  assert.equal(semantic.properties.groups.items.additionalProperties, true);
 });

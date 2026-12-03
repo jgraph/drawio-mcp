@@ -58,7 +58,7 @@ A release cycle ships everything on `main` that isn't live yet to every channel 
 | MCP Registry (`io.draw/mcp`) | the app server version changed | After this cycle's npm release, set `packages[0].version` in `mcp-app-server/server.json` to the current `@drawio/mcp` on npm (it must carry `mcpName`), then `mcp-publisher login dns …` and `mcp-publisher publish` from `mcp-app-server/` (runbook in its README). The registry takes each `version` once, so a tool server release alone is listed with the next app server release |
 | npm (`@drawio/mcp`) | `mcp-tool-server/`, `shared/` or its lockfile changed | Bump `mcp-tool-server/package.json` and `package-lock.json`, push, `gh workflow run publish-tool-server.yml --ref main` (Trusted Publishing, no token) |
 | Plugins (Claude Code, Codex, Copilot, Cursor, Antigravity) | the skill changed | Bump the version in every plugin manifest and `.github/plugin/marketplace.json` in the commit that changes the skill. Live on push: the marketplaces read `main`, the Claude directory scans it every few hours; Cursor reviews each version by hand |
-| ChatGPT app (OpenAI) | `tools/list` changed (compare its hash on staging and production) | Rescan and resubmit, `mcp-app-server/OPENAI-SUBMISSION.md` |
+| ChatGPT app (OpenAI) | `tools/list` changed: `node mcp-app-server/src/tools-list-hash.js <url>` differs between staging and production (the hash of the tools with their keys sorted, so a zod update that only reorders keys is no change) | Rescan and resubmit, `mcp-app-server/OPENAI-SUBMISSION.md` |
 
 Version bumps are their own commits (`chore(app-server): bump version to x.y.z`); pushing main deploys nothing by itself.
 

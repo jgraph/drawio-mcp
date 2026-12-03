@@ -143,6 +143,8 @@ npm start
 
 Published as `@drawio/mcp` on npm. Run with `npx @drawio/mcp`.
 
+**Security floors.** `package.json` lists `cross-spawn`, `hono` and `@hono/node-server` although no code here imports them: the SDK brings them in, and npm leaves `package-lock.json` out of the published package, so a fixed version that is only in the lockfile reaches no install. A user whose own lockfile still holds a vulnerable copy that the SDK's range accepts keeps it when upgrading `@drawio/mcp`; a floor in `dependencies` makes npm replace that copy. Each floor has to stay inside the SDK's range, or npm nests ours beside the SDK's vulnerable copy. `test/dependency-floors.test.js` checks both. For a new advisory in a transitive dependency, add its floor there and in `package.json`; drop a floor once the SDK's own range leaves out the vulnerable versions.
+
 ## Releasing
 
 Bump `version` in `package.json`, commit, then run the **Publish Tool Server** workflow (`.github/workflows/publish-tool-server.yml`) — `gh workflow run publish-tool-server.yml`, or with `-f dry_run=true` to pack and verify without publishing. It runs the tests, refuses a version that is already on the registry, and publishes through **npm Trusted Publishing**: the registry trusts the workflow's OIDC identity, so there is no npm token in the repo or on a laptop, nothing expires, no 2FA prompt, and npm attaches a provenance attestation automatically.
