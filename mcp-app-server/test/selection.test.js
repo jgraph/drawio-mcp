@@ -206,12 +206,18 @@ const html = buildHtml("", "", null, {});
 
 function viewerFunction(name, deps)
 {
+  return new Function((deps || "") + "\n" + viewerFunction.source(name) + "\nreturn " + name + ";")();
+}
+
+// The function's code as the viewer has it
+viewerFunction.source = function(name)
+{
   const fn = html.match(new RegExp("\\nfunction " + name + "\\([^)]*\\)\\n\\{\\n[\\s\\S]*?\\n\\}\\n"));
 
   assert.ok(fn, name + " not found in the viewer's HTML");
 
-  return new Function((deps || "") + "\n" + fn[0] + "\nreturn " + name + ";")();
-}
+  return fn[0];
+};
 
 test("the viewer runs the shared description of the selection", function()
 {
@@ -219,17 +225,49 @@ test("the viewer runs the shared description of the selection", function()
   assert.ok(html.includes(fitSelection.toString()), "fitSelection is not inlined");
 });
 
-test("a click selects the cell under the pointer, Shift, Ctrl or Cmd adds or removes it, the background clears", function()
+test("in the cursor tool a click toggles the cell under the pointer and a click on the background clears", function()
 {
   const selectionAfterClick = viewerFunction("selectionAfterClick");
 
-  assert.deepEqual(selectionAfterClick([], "a", false), ["a"]);
-  assert.deepEqual(selectionAfterClick(["a", "b"], "c", false), ["c"]);
-  assert.deepEqual(selectionAfterClick(["a"], "a", false), ["a"]);
-  assert.deepEqual(selectionAfterClick(["a"], "b", true), ["a", "b"]);
-  assert.deepEqual(selectionAfterClick(["a", "b"], "a", true), ["b"]);
-  assert.deepEqual(selectionAfterClick(["a", "b"], null, false), []);
-  assert.deepEqual(selectionAfterClick(["a", "b"], null, true), ["a", "b"]);
+  assert.deepEqual(selectionAfterClick([], "a"), ["a"]);
+  assert.deepEqual(selectionAfterClick(["a"], "b"), ["a", "b"], "a second cell is added, without a modifier");
+  assert.deepEqual(selectionAfterClick(["a", "b"], "a"), ["b"], "a selected cell is unmarked");
+  assert.deepEqual(selectionAfterClick(["a"], "a"), []);
+  assert.deepEqual(selectionAfterClick(["a", "b"], null), []);
+  assert.deepEqual(selectionAfterClick([], null), []);
+});
+
+test("the rubberband takes every cell it touches, not only those inside it, and adds them", function()
+{
+  const deps = viewerFunction.source("segmentHitsRect") + "\n" + viewerFunction.source("rectsOverlap");
+  const cellsInRubberband = viewerFunction("cellsInRubberband", deps);
+  const selectionAfterRubberband = viewerFunction("selectionAfterRubberband");
+  // Two boxes side by side, a line between them, one far away, a lane
+  // around a task below them, a diagonal line beside the band
+  const cells = [
+    { id: "a", x: 0, y: 0, width: 100, height: 50 },
+    { id: "b", x: 200, y: 0, width: 100, height: 50 },
+    { id: "far", x: 600, y: 0, width: 100, height: 50 },
+    { id: "ab", points: [{ x: 100, y: 25 }, { x: 200, y: 25 }] },
+    { id: "lane", x: 0, y: 100, width: 400, height: 200, container: true },
+    { id: "t", x: 150, y: 180, width: 100, height: 50 },
+    { id: "diagonal", points: [{ x: 320, y: 0 }, { x: 420, y: 100 }] },
+    { id: "labelled", points: [{ x: 500, y: 300 }, { x: 600, y: 300 }], label: { x: 330, y: 30, width: 20, height: 10 } }
+  ];
+
+  // From the middle of a to the middle of b: both only half inside
+  assert.deepEqual(cellsInRubberband(cells, { x: 50, y: 10, width: 200, height: 30 }), ["a", "b", "ab"]);
+  // The diagonal's bounds overlap this band, the line itself doesn't
+  assert.deepEqual(cellsInRubberband(cells, { x: 380, y: 0, width: 30, height: 20 }), []);
+  // A line's label counts as the line
+  assert.deepEqual(cellsInRubberband(cells, { x: 330, y: 5, width: 10, height: 30 }), ["diagonal", "labelled"]);
+  // Inside the lane: the task, not the lane around the band
+  assert.deepEqual(cellsInRubberband(cells, { x: 100, y: 200, width: 80, height: 50 }), ["t"]);
+  // Across the lane's edge: the lane too
+  assert.deepEqual(cellsInRubberband(cells, { x: 100, y: 80, width: 80, height: 120 }), ["lane", "t"]);
+
+  assert.deepEqual(selectionAfterRubberband(["far"], ["a", "far", "b"]), ["far", "a", "b"]);
+  assert.deepEqual(selectionAfterRubberband([], []), []);
 });
 
 test("the model is told what the selection means, with the selection as get_selection returns it", function()

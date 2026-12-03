@@ -7,11 +7,14 @@ import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import { buildHtml } from "../src/shared.js";
 
-// The user selects cells in the finished inline diagram with the mouse, and
-// the model gets them: with the next message (ui/update-model-context, after
-// the diagram's own update) and from the app's tool get_selection. Runs the
-// app's HTML in a headless Chrome, Edge or Chromium with a stand-in for the
-// MCP Apps host, and clicks with the browser's own mouse events.
+// The user switches the finished inline diagram from the hand tool (pan, the
+// default) to the cursor tool and selects cells with the mouse: a click
+// toggles a cell, a click on the background clears, a drag draws a rubberband
+// that adds every cell it touches. The model gets them: with the next message
+// (ui/update-model-context, after the diagram's own update) and from the
+// app's tool get_selection. Runs the app's HTML in a headless Chrome, Edge or
+// Chromium with a stand-in for the MCP Apps host, and clicks and drags with
+// the browser's own mouse events.
 //
 // Needs a browser and the network (the viewer comes from viewer.diagrams.net):
 // without a browser (CHROME_PATH, or the usual install paths) or with
@@ -88,6 +91,24 @@ async function openPage(cdp, url)
     await new Promise(function(resolve) { setTimeout(resolve, 600); });
   }
 
+  // A drag with the left button, in steps as a hand moves the mouse
+  async function drag(x1, y1, x2, y2)
+  {
+    var base = { button: "left", modifiers: 0 };
+
+    await cdp.send("Input.dispatchMouseEvent", Object.assign({ type: "mouseMoved", x: x1, y: y1 }, base, { button: "none" }), session);
+    await cdp.send("Input.dispatchMouseEvent", Object.assign({ type: "mousePressed", x: x1, y: y1, clickCount: 1, buttons: 1 }, base), session);
+
+    for (var i = 1; i <= 10; i++)
+    {
+      await cdp.send("Input.dispatchMouseEvent", Object.assign({ type: "mouseMoved",
+        x: x1 + (x2 - x1) * i / 10, y: y1 + (y2 - y1) * i / 10, buttons: 1 }, base), session);
+    }
+
+    await cdp.send("Input.dispatchMouseEvent", Object.assign({ type: "mouseReleased", x: x2, y: y2, clickCount: 1, buttons: 0 }, base), session);
+    await new Promise(function(resolve) { setTimeout(resolve, 600); });
+  }
+
   async function key(name)
   {
     await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: name, code: name, windowsVirtualKeyCode: 27 }, session);
@@ -127,7 +148,7 @@ async function openPage(cdp, url)
     await new Promise(function(resolve) { setTimeout(resolve, 100); });
   }
 
-  return { evaluate: evaluate, click: click, key: key, screenshot: screenshot };
+  return { evaluate: evaluate, click: click, drag: drag, key: key, screenshot: screenshot };
 }
 
 // Runs in the page: draws the diagram as a tool call does and waits until it
@@ -197,10 +218,19 @@ function targets()
     return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
   }
 
+  function button(id)
+  {
+    var el = document.getElementById(id);
+    var r = (el != null && el.offsetParent != null) ? el.getBoundingClientRect() : null;
+
+    return (r != null) ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null;
+  }
+
   var lane = rectOf("lane");
   var e1 = rectOf("e1");
   var a = rectOf("a");
   var b = rectOf("b");
+  var t = rectOf("t");
 
   return {
     a: center("a"),
@@ -211,7 +241,14 @@ function targets()
     // the lane's title band
     lane: { x: lane.left + 30, y: lane.top + 8 },
     // the empty page between the boxes and the lane
-    background: { x: lane.left + lane.width / 2, y: (b.bottom + lane.top) / 2 }
+    background: { x: lane.left + lane.width / 2, y: (b.bottom + lane.top) / 2 },
+    // a band from the page below Cart to the middle of Payment, across the
+    // line: it has half of each box and the line, none of them whole
+    band: { x1: a.left + a.width / 2, y1: (a.bottom + lane.top) / 2, x2: b.left + b.width / 2, y2: a.top + a.height * 0.4 },
+    // a band inside the lane, over the left half of Triage
+    laneBand: { x1: lane.left + 20, y1: t.top + t.height / 2, x2: t.left + t.width / 2, y2: (t.bottom + lane.bottom) / 2 },
+    hand: button("hand-tool-btn"),
+    cursor: button("select-tool-btn")
   };
 }
 
@@ -229,7 +266,12 @@ function snapshot()
     badge: (badge != null && badge.style.display !== "none") ? badge.textContent : null,
     updates: ctx.length,
     lastText: last != null ? last.map(function(c) { return c.text; }) : null,
-    tool: tool != null ? { config: tool.config, result: tool.cb({}) } : null
+    tool: tool != null ? { config: tool.config, result: tool.cb({}) } : null,
+    mode: typeof viewerTool !== "undefined" ? viewerTool : null,
+    pressed: Array.prototype.map.call(document.querySelectorAll("#mode-bar button[aria-pressed=true]"),
+      function(el) { return el.id; }),
+    band: document.querySelector("#diagram-container .rubberband:not([hidden])") != null,
+    view: [viewTransform.scale, viewTransform.tx, viewTransform.ty].map(function(v) { return Math.round(v * 100) / 100; })
   };
 }
 
@@ -299,21 +341,46 @@ async function run()
       }
     }
 
+    async function press(point)
+    {
+      if (point != null)
+      {
+        await page.click(point.x, point.y);
+      }
+    }
+
     await step("shown");
+    // The hand tool: a click selects nothing
+    await page.click(at.b.x, at.b.y);
+    await step("hand-click");
+    await press(at.cursor);
+    await step("cursor");
     await page.click(at.b.x, at.b.y);
     await step("payment");
-    await page.click(at.e1.x, at.e1.y, 8);
+    await page.click(at.e1.x, at.e1.y);
     await step("payment-and-line");
-    await page.click(at.lane.x, at.lane.y);
-    await step("lane");
-    await page.click(at.a.x, at.a.y, 8);
-    await page.click(at.a.x, at.a.y, 8);
-    await step("lane-again");
+    await page.click(at.b.x, at.b.y);
+    await step("toggle-off");
     await page.click(at.background.x, at.background.y);
     await step("background");
+    await page.click(at.lane.x, at.lane.y);
+    await step("lane");
+    await page.click(at.lane.x, at.lane.y);
+    await step("lane-again");
     await page.click(at.c.x, at.c.y);
+    await step("before-band");
+    await page.drag(at.band.x1, at.band.y1, at.band.x2, at.band.y2);
+    await step("band");
     await page.key("Escape");
     await step("escape");
+    await page.drag(at.laneBand.x1, at.laneBand.y1, at.laneBand.x2, at.laneBand.y2);
+    await step("lane-band");
+    await press(at.hand);
+    await step("hand-again");
+    await page.click(at.a.x, at.a.y);
+    await step("hand-again-click");
+    await page.drag(at.background.x, at.background.y, at.background.x + 60, at.background.y + 30);
+    await step("hand-pan");
 
     return { steps: steps };
   }
@@ -327,17 +394,37 @@ async function run()
 const results = await run();
 const skip = results.skip || false;
 
-test("a click selects a shape, highlights it and tells the model", { skip: skip }, function()
+test("the hand tool is the default: a click selects nothing, and the tool bar shows it", { skip: skip }, function()
 {
   const shown = results.steps.shown;
-  const payment = results.steps.payment;
+  const handClick = results.steps["hand-click"];
 
+  assert.equal(shown.mode, "hand");
+  assert.deepEqual(shown.pressed, ["hand-tool-btn"]);
   assert.deepEqual(shown.ids, [], "nothing is selected before a click");
   assert.equal(shown.badge, null);
+  assert.deepEqual(handClick.ids, [], "a click with the hand tool selected a cell");
+  assert.equal(handClick.updates, shown.updates, "the model was told about a click with the hand tool");
+});
+
+test("the cursor tool is switched on with its button", { skip: skip }, function()
+{
+  const cursor = results.steps.cursor;
+
+  assert.equal(cursor.mode, "select");
+  assert.deepEqual(cursor.pressed, ["select-tool-btn"]);
+  assert.deepEqual(cursor.ids, [], "switching the tool selected something");
+});
+
+test("a click with the cursor tool selects a shape, highlights it and tells the model", { skip: skip }, function()
+{
+  const cursor = results.steps.cursor;
+  const payment = results.steps.payment;
+
   assert.deepEqual(payment.ids, ["b"]);
   assert.equal(payment.highlights, 1);
   assert.equal(payment.badge, "1 selected");
-  assert.ok(payment.updates > shown.updates, "no update for the model after the click");
+  assert.ok(payment.updates > cursor.updates, "no update for the model after the click");
 
   const text = payment.lastText[payment.lastText.length - 1];
 
@@ -357,9 +444,10 @@ test("a click selects a shape, highlights it and tells the model", { skip: skip 
   assert.match(sent.selection[0].xml, /<mxGeometry [^>]*x="260"/);
 });
 
-test("Shift adds a connector, with its ends", { skip: skip }, function()
+test("a click on a second cell adds it, with a connector's ends; a click on a selected cell unmarks it", { skip: skip }, function()
 {
   const step = results.steps["payment-and-line"];
+  const off = results.steps["toggle-off"];
 
   assert.deepEqual(step.ids, ["b", "e1"]);
   assert.equal(step.highlights, 2);
@@ -370,9 +458,15 @@ test("Shift adds a connector, with its ends", { skip: skip }, function()
 
   assert.deepEqual([edge.id, edge.type, edge.source, edge.target],
     ["e1", "edge", { id: "a", label: "Cart" }, { id: "b", label: "Payment" }]);
+
+  assert.deepEqual(off.ids, ["e1"]);
+  assert.equal(off.highlights, 1);
+  assert.equal(off.badge, "1 selected");
+  assert.deepEqual(selectionOf(off.lastText[off.lastText.length - 1]).selection.filter(function(e) { return e.selected; })
+    .map(function(e) { return e.id; }), ["e1"]);
 });
 
-test("a lane comes with what is inside it; Shift twice adds and removes", { skip: skip }, function()
+test("a lane comes with what is inside it; a second click unmarks it", { skip: skip }, function()
 {
   const lane = results.steps.lane;
   const again = results.steps["lane-again"];
@@ -380,7 +474,7 @@ test("a lane comes with what is inside it; Shift twice adds and removes", { skip
   assert.deepEqual(lane.ids, ["lane"]);
   assert.deepEqual(lane.tool.result.structuredContent.selection.map(function(e) { return [e.id, e.selected]; }),
     [["lane", true], ["t", false]]);
-  assert.deepEqual(again.ids, ["lane"]);
+  assert.deepEqual(again.ids, []);
 });
 
 test("a click on the background and Escape clear the selection, and the model is told", { skip: skip }, function()
@@ -388,12 +482,47 @@ test("a click on the background and Escape clear the selection, and the model is
   const background = results.steps.background;
   const escape = results.steps.escape;
 
+  assert.deepEqual(results.steps["toggle-off"].ids, ["e1"], "nothing was selected before the click on the background");
   assert.deepEqual(background.ids, []);
   assert.equal(background.highlights, 0);
   assert.equal(background.badge, null);
   assert.match(background.lastText[background.lastText.length - 1], /^The user has nothing selected/);
   assert.deepEqual(escape.ids, []);
   assert.match(escape.lastText[escape.lastText.length - 1], /^The user has nothing selected/);
+});
+
+test("a rubberband adds every cell it touches, also those only partly inside it, and doesn't pan", { skip: skip }, function()
+{
+  const before = results.steps["before-band"];
+  const band = results.steps.band;
+
+  assert.deepEqual(before.ids, ["c"]);
+  assert.deepEqual(band.ids, ["c", "a", "b", "e1"], "Cart and Payment are only half inside the band, the line between them crosses it");
+  assert.equal(band.highlights, 4);
+  assert.equal(band.badge, "4 selected");
+  assert.equal(band.band, false, "the rubberband is still shown after the drag");
+  assert.deepEqual(band.view, before.view, "the drag panned the diagram");
+  assert.deepEqual(selectionOf(band.lastText[band.lastText.length - 1]).selection.filter(function(e) { return e.selected; })
+    .map(function(e) { return e.id; }), ["c", "a", "b", "e1"]);
+});
+
+test("a rubberband inside a lane takes the cells it touches, not the lane around it", { skip: skip }, function()
+{
+  assert.deepEqual(results.steps["lane-band"].ids, ["t"]);
+});
+
+test("back to the hand tool: clicks select nothing, a drag pans, the selection stays", { skip: skip }, function()
+{
+  const hand = results.steps["hand-again"];
+  const click = results.steps["hand-again-click"];
+  const pan = results.steps["hand-pan"];
+
+  assert.equal(hand.mode, "hand");
+  assert.deepEqual(hand.pressed, ["hand-tool-btn"]);
+  assert.deepEqual(hand.ids, ["t"]);
+  assert.deepEqual(click.ids, ["t"]);
+  assert.deepEqual(pan.ids, ["t"]);
+  assert.notDeepEqual(pan.view, click.view, "the drag did not pan the diagram");
 });
 
 test("get_selection answers with what the model context has", { skip: skip }, function()

@@ -332,6 +332,67 @@ export function buildHtml(appWithDepsJs, pakoDeflateJs, mermaidJs, options)
         background: #0086cc;
         pointer-events: none;
       }
+      /* The tools of the finished diagram (showModeBar): the hand pans,
+         the cursor selects. */
+      #diagram-container .mode-bar {
+        display: flex;
+        position: absolute;
+        left: 50%;
+        bottom: 8px;
+        transform: translateX(-50%);
+        z-index: 3;
+        gap: 2px;
+        padding: 2px;
+        border: 1px solid var(--color-border, var(--viewer-btn-border));
+        border-radius: 8px;
+        background: var(--viewer-card-bg);
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+        cursor: default;
+      }
+      #diagram-container .mode-bar button {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 28px;
+        height: 28px;
+        padding: 0;
+        border: none;
+        border-radius: 6px;
+        background: transparent;
+        color: var(--color-text-primary, var(--viewer-btn-fg));
+        cursor: pointer;
+      }
+      #diagram-container .mode-bar button:hover {
+        background: var(--color-bg-hover, var(--viewer-btn-bg-hover));
+      }
+      #diagram-container .mode-bar button[aria-pressed="true"] {
+        color: #ffffff;
+        background: #0086cc;
+      }
+      #diagram-container .mode-bar svg {
+        width: 16px;
+        height: 16px;
+        stroke: currentColor;
+        stroke-width: 2;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+        fill: none;
+      }
+      #diagram-container.custom-viewer.select-tool {
+        cursor: default;
+      }
+      /* The rubberband of the cursor tool */
+      #diagram-container .rubberband {
+        display: block;
+        position: absolute;
+        z-index: 2;
+        border: 1px dashed #0086cc;
+        background: rgba(0, 134, 204, 0.08);
+        pointer-events: none;
+      }
+      #diagram-container .rubberband[hidden] {
+        display: none;
+      }
       /* When the user pans or zooms past the original SVG bbox, the
          CSS transform paints content outside the SVG's intrinsic box
          and outside the .mxgraph wrappers — the default overflow:hidden
@@ -1374,13 +1435,15 @@ var app = new App({ name: "draw.io Diagram Viewer", version: "1.0.0" });
 
 // --- The user's selection, for the model ---
 //
-// A click selects the cell under the pointer in the finished diagram, Shift,
-// Ctrl or Cmd adds or removes one, a click on the background or Escape clears
-// the selection. The model gets the selection two ways, in the shape of the
+// The user switches the finished diagram from the hand tool (pan, the
+// default) to the cursor tool, in the bar at its bottom: then a click marks
+// or unmarks the cell under the pointer, a drag draws a rubberband that adds
+// every cell it touches, and a click on the background or Escape clears the
+// selection. The model gets the selection two ways, in the shape of the
 // tool server's get_editor_selection (shared/selection.js): with the next
 // message, added to the diagram's own update (ui/update-model-context keeps
 // only the last one), and from get_selection, a tool of this app that the host
-// can offer the model. Nothing changes until the user clicks a cell.
+// can offer the model. Nothing changes until the user marks a cell.
 var SELECTION_CONTEXT_DELAY_MS = 400;
 // The selection's JSON, at most: XML first, then cells are left out
 var SELECTION_MAX_CHARS = 20000;
@@ -1393,6 +1456,10 @@ var selectionContextSent = false;
 // What the last update for the diagram had, which the selection is added to
 var modelContextBase = null;
 var selectionBadge = null;
+// The tool of the finished diagram (showModeBar): 'hand' pans, the default,
+// 'select' is the cursor tool, which selects
+var viewerTool = 'hand';
+var modeBarEl = null;
 var selectionPageXml = null;
 var selectionPageValue = null;
 
@@ -3979,19 +4046,14 @@ function sendModelContextWithImage(xml, mermaidText, layoutState, routed, descri
 
 // --- The user's selection (see get_selection above) ---
 
-// The ids selected after a click on hitId (null: the background). additive:
-// Shift, Ctrl or Cmd was down, which adds or removes the cell and keeps the
-// selection on a click on the background.
-function selectionAfterClick(ids, hitId, additive)
+// The ids selected after a click with the cursor tool on hitId: the cell is
+// marked or unmarked, so several are selected by clicking each, and a click
+// on the background (null) clears the selection
+function selectionAfterClick(ids, hitId)
 {
   if (hitId == null)
   {
-    return additive ? ids.slice() : [];
-  }
-
-  if (!additive)
-  {
-    return [hitId];
+    return [];
   }
 
   var index = ids.indexOf(hitId);
@@ -4002,6 +4064,103 @@ function selectionAfterClick(ids, hitId, additive)
   }
 
   return ids.concat([hitId]);
+}
+
+// The ids selected after a rubberband: what was selected, and the cells it
+// touched added after them
+function selectionAfterRubberband(ids, hitIds)
+{
+  return ids.concat(hitIds.filter(function(id)
+  {
+    return ids.indexOf(id) < 0;
+  }));
+}
+
+// Two rectangles ({ x, y, width, height }) overlap or touch
+function rectsOverlap(a, b)
+{
+  return a.x <= b.x + b.width && b.x <= a.x + a.width &&
+    a.y <= b.y + b.height && b.y <= a.y + a.height;
+}
+
+// The line from p to q crosses or touches the rectangle (Liang-Barsky)
+function segmentHitsRect(p, q, r)
+{
+  var t0 = 0;
+  var t1 = 1;
+  var dx = q.x - p.x;
+  var dy = q.y - p.y;
+  var checks = [[-dx, p.x - r.x], [dx, r.x + r.width - p.x], [-dy, p.y - r.y], [dy, r.y + r.height - p.y]];
+
+  for (var i = 0; i < checks.length; i++)
+  {
+    var d = checks[i][0];
+    var n = checks[i][1];
+
+    if (d == 0)
+    {
+      if (n < 0)
+      {
+        return false;
+      }
+    }
+    else
+    {
+      var t = n / d;
+
+      if (d < 0)
+      {
+        t0 = Math.max(t0, t);
+      }
+      else
+      {
+        t1 = Math.min(t1, t);
+      }
+
+      if (t0 > t1)
+      {
+        return false;
+      }
+    }
+  }
+
+  return true;
+}
+
+// The ids of the cells a rubberband touches, in the order given. A cell is
+// { id, x, y, width, height } for a shape and { id, points } for a line; the
+// box of its label ({ x, y, width, height } in label) counts as the cell, and
+// container: true marks a cell with cells inside, which isn't taken when it
+// is around the whole band: the user drew inside it.
+function cellsInRubberband(cells, band)
+{
+  var ids = [];
+
+  for (var i = 0; i < cells.length; i++)
+  {
+    var cell = cells[i];
+    var hit = cell.label != null && rectsOverlap(cell.label, band);
+
+    if (cell.points != null)
+    {
+      for (var j = 1; j < cell.points.length && !hit; j++)
+      {
+        hit = segmentHitsRect(cell.points[j - 1], cell.points[j], band);
+      }
+    }
+    else if (!hit)
+    {
+      hit = rectsOverlap(cell, band) && !(cell.container && cell.x <= band.x && cell.y <= band.y &&
+        band.x + band.width <= cell.x + cell.width && band.y + band.height <= cell.y + cell.height);
+    }
+
+    if (hit)
+    {
+      ids.push(cell.id);
+    }
+  }
+
+  return ids;
 }
 
 // The label as the user reads it, in full: HTML labels as their text
@@ -4273,17 +4432,28 @@ function scheduleSelectionContext()
   }, SELECTION_CONTEXT_DELAY_MS);
 }
 
-function setSelection(ids)
+function sameIds(a, b)
 {
-  if (ids.length == selectedCellIds.length && ids.every(function(id, i) { return id === selectedCellIds[i]; }))
+  return a.length == b.length && a.every(function(id, i) { return id === b[i]; });
+}
+
+// preview: only drawn, while a rubberband is dragged; the model is told
+// when it ends
+function setSelection(ids, preview)
+{
+  if (sameIds(ids, selectedCellIds))
   {
     return;
   }
 
   selectedCellIds = ids;
   refreshSelectionHighlights();
-  console.log('[selection]', selectedCellIds.length, JSON.stringify(selectedCellIds.slice(0, 10)));
-  scheduleSelectionContext();
+
+  if (!preview)
+  {
+    console.log('[selection]', selectedCellIds.length, JSON.stringify(selectedCellIds.slice(0, 10)));
+    scheduleSelectionContext();
+  }
 }
 
 // Draws the selection again on the graph shown, dropping the cells it no
@@ -4457,25 +4627,219 @@ function clearSelectionState()
   modelContextBase = null;
 }
 
-// Mouse clicks on the finished diagram (customViewerInteractive): a press
-// that moves less than the pan threshold (4 px) and isn't the second click
-// of a double-click, which zooms
+// The cells a rubberband over the given part of the page (client
+// coordinates) touches, in the order of the model
+function cellsUnderRubberband(graph, left, top, right, bottom)
+{
+  var svg = graph.container.querySelector('svg');
+
+  if (svg == null)
+  {
+    return [];
+  }
+
+  var rect = svg.getBoundingClientRect();
+  var vis = readVisibleTransform(svg);
+  var s = (vis != null) ? vis.scale : 1;
+  var band = { x: (left - rect.left) / s, y: (top - rect.top) / s, width: (right - left) / s, height: (bottom - top) / s };
+  var model = graph.getModel();
+  var cells = [];
+
+  (function visit(cell)
+  {
+    var state = graph.view.getState(cell);
+    var count = model.getChildCount(cell);
+
+    if (state != null && isSelectableCell(graph, cell))
+    {
+      var label = (state.text != null && state.text.boundingBox != null) ? state.text.boundingBox : null;
+
+      if (model.isEdge(cell))
+      {
+        cells.push({ id: String(cell.id), label: label, points: (state.absolutePoints || []).filter(function(p)
+        {
+          return p != null;
+        }) });
+      }
+      else
+      {
+        cells.push({ id: String(cell.id), label: label, x: state.x, y: state.y, width: state.width,
+          height: state.height, container: count > 0 });
+      }
+    }
+
+    for (var i = 0; i < count; i++)
+    {
+      visit(model.getChildAt(cell, i));
+    }
+  })(model.getRoot());
+
+  return cellsInRubberband(cells, band);
+}
+
+// The tools of the finished diagram, at the bottom of the card: the hand
+// (pan, the default; nothing is selected) and the cursor, which selects.
+// Pointer events stop at the bar, so pressing a tool neither pans nor
+// selects.
+function showModeBar()
+{
+  if (modeBarEl == null)
+  {
+    // Spans: the container's divs are stretched to its size
+    modeBarEl = document.createElement('span');
+    modeBarEl.id = 'mode-bar';
+    modeBarEl.className = 'mode-bar';
+    modeBarEl.setAttribute('role', 'toolbar');
+    modeBarEl.setAttribute('aria-label', 'Tools');
+    modeBarEl.innerHTML =
+      '<button type="button" id="hand-tool-btn" title="Hand: drag to move the diagram" aria-label="Hand tool">' +
+      '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 11V6a2 2 0 0 0-4 0"/><path d="M14 10V4a2 2 0 0 0-4 0v2"/>' +
+      '<path d="M10 10.5V6a2 2 0 0 0-4 0v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-6-2.34' +
+      'l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/></svg></button>' +
+      '<button type="button" id="select-tool-btn" title="Select: click shapes to mark them for the chat, drag to mark an area" ' +
+      'aria-label="Select tool"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3l14 7.5-6.2 1.7L9.5 18z"/></svg></button>';
+
+    ['pointerdown', 'pointerup', 'pointermove', 'touchstart', 'mousedown', 'dblclick'].forEach(function(name)
+    {
+      modeBarEl.addEventListener(name, function(e)
+      {
+        e.stopPropagation();
+      });
+    });
+
+    modeBarEl.querySelector('#hand-tool-btn').addEventListener('click', function()
+    {
+      setViewerTool('hand');
+    });
+
+    modeBarEl.querySelector('#select-tool-btn').addEventListener('click', function()
+    {
+      setViewerTool('select');
+    });
+  }
+
+  if (modeBarEl.parentNode !== containerEl)
+  {
+    containerEl.appendChild(modeBarEl);
+  }
+
+  modeBarEl.style.display = '';
+  setViewerTool(viewerTool);
+}
+
+function hideModeBar()
+{
+  if (modeBarEl != null)
+  {
+    modeBarEl.style.display = 'none';
+  }
+}
+
+function setViewerTool(tool)
+{
+  viewerTool = tool;
+  containerEl.classList.toggle('select-tool', tool === 'select');
+
+  if (modeBarEl != null)
+  {
+    modeBarEl.querySelector('#hand-tool-btn').setAttribute('aria-pressed', String(tool === 'hand'));
+    modeBarEl.querySelector('#select-tool-btn').setAttribute('aria-pressed', String(tool === 'select'));
+  }
+}
+
+// The cursor tool on the finished diagram (customViewerInteractive): a press
+// that moves less than 4 px is a click, which marks or unmarks the cell under
+// it or, on the background, clears the selection; a longer drag with the
+// mouse or a pen draws a rubberband that adds every cell it touches. A finger
+// only taps: its drag scrolls the chat or pans, as with the hand tool.
 (function()
 {
   var down = null;
-  var lastClick = null;
+  var band = null;
+
+  function bandBounds(press, e)
+  {
+    return { left: Math.min(press.x, e.clientX), top: Math.min(press.y, e.clientY),
+      right: Math.max(press.x, e.clientX), bottom: Math.max(press.y, e.clientY) };
+  }
+
+  function drawBand(b)
+  {
+    if (band == null)
+    {
+      band = document.createElement('span');
+      band.className = 'rubberband';
+    }
+
+    if (band.parentNode !== containerEl)
+    {
+      containerEl.appendChild(band);
+    }
+
+    var rect = containerEl.getBoundingClientRect();
+
+    band.style.left = (b.left - rect.left - containerEl.clientLeft) + 'px';
+    band.style.top = (b.top - rect.top - containerEl.clientTop) + 'px';
+    band.style.width = (b.right - b.left) + 'px';
+    band.style.height = (b.bottom - b.top) + 'px';
+    band.hidden = false;
+  }
+
+  function hideBand()
+  {
+    if (band != null)
+    {
+      band.hidden = true;
+    }
+  }
+
+  // The base selection and what the band touches now
+  function bandSelection(press, e)
+  {
+    var b = bandBounds(press, e);
+
+    drawBand(b);
+
+    return selectionAfterRubberband(press.base, cellsUnderRubberband(streamGraph, b.left, b.top, b.right, b.bottom));
+  }
 
   containerEl.addEventListener('pointerdown', function(e)
   {
-    if (!customViewerInteractive || streamGraph == null ||
-        e.pointerType !== 'mouse' || e.button !== 0)
+    down = null;
+
+    if (!customViewerInteractive || streamGraph == null || viewerTool !== 'select' ||
+        !e.isPrimary || (e.pointerType === 'mouse' && e.button !== 0))
     {
-      down = null;
       return;
     }
 
-    down = { x: e.clientX, y: e.clientY, target: e.target,
-      additive: e.shiftKey || e.ctrlKey || e.metaKey, t: Date.now() };
+    down = { x: e.clientX, y: e.clientY, target: e.target, type: e.pointerType,
+      base: selectedCellIds.slice(), moved: false };
+
+    if (e.pointerType !== 'touch')
+    {
+      try { containerEl.setPointerCapture(e.pointerId); } catch (_) {}
+    }
+  });
+
+  containerEl.addEventListener('pointermove', function(e)
+  {
+    if (down == null || streamGraph == null)
+    {
+      return;
+    }
+
+    if (!down.moved && Math.abs(e.clientX - down.x) < 4 && Math.abs(e.clientY - down.y) < 4)
+    {
+      return;
+    }
+
+    down.moved = true;
+
+    if (down.type !== 'touch')
+    {
+      setSelection(bandSelection(down, e), true);
+    }
   });
 
   containerEl.addEventListener('pointerup', function(e)
@@ -4484,29 +4848,53 @@ function clearSelectionState()
 
     down = null;
 
-    if (press == null || streamGraph == null || !customViewerInteractive ||
-        Math.abs(e.clientX - press.x) >= 4 || Math.abs(e.clientY - press.y) >= 4)
+    if (press == null)
     {
       return;
     }
 
-    if (lastClick != null && press.t - lastClick.t < 350 &&
-        Math.abs(press.x - lastClick.x) < 6 && Math.abs(press.y - lastClick.y) < 6)
+    try { containerEl.releasePointerCapture(e.pointerId); } catch (_) {}
+    hideBand();
+
+    if (streamGraph == null || !customViewerInteractive)
     {
-      lastClick = null;
       return;
     }
 
-    lastClick = press;
+    if (press.moved)
+    {
+      if (press.type !== 'touch')
+      {
+        var ids = bandSelection(press, e);
+
+        hideBand();
+        setSelection(ids, true);
+
+        if (!sameIds(ids, press.base))
+        {
+          console.log('[selection] rubberband', ids.length, JSON.stringify(ids.slice(0, 10)));
+          scheduleSelectionContext();
+        }
+      }
+
+      return;
+    }
 
     var cell = selectableCellAt(streamGraph, press.target, press.x, press.y);
 
-    setSelection(selectionAfterClick(selectedCellIds, (cell != null) ? String(cell.id) : null, press.additive));
+    setSelection(selectionAfterClick(selectedCellIds, (cell != null) ? String(cell.id) : null));
   });
 
   containerEl.addEventListener('pointercancel', function()
   {
+    // The band's cells were only drawn
+    if (down != null && down.moved && down.type !== 'touch')
+    {
+      setSelection(down.base, true);
+    }
+
     down = null;
+    hideBand();
   });
 
   document.addEventListener('keydown', function(e)
@@ -8075,6 +8463,7 @@ function endStreaming()
 
   // Before the graph goes: the highlights are drawn on it
   clearSelectionState();
+  hideModeBar();
 
   if (streamGraph != null)
   {
@@ -8445,6 +8834,7 @@ function initStreamGraphFromXml(xml)
  */
 function enableViewerInteractivity(graph)
 {
+  showModeBar();
   if (customViewerInteractive) return;
   customViewerInteractive = true;
   containerEl.classList.add("custom-viewer");
@@ -8464,6 +8854,9 @@ function enableViewerInteractivity(graph)
     // scroll); pen and other pointer types are ignored.
     if (e.pointerType !== 'mouse') return;
     if (e.button !== 0) return;
+    // The cursor tool selects instead: a click marks, a drag draws a
+    // rubberband, and a double-click doesn't zoom
+    if (viewerTool === 'select') return;
 
     // Manual double-click detection — the browser's dblclick event
     // fires unreliably once we call setPointerCapture, and we want
@@ -11256,6 +11649,10 @@ document.getElementById('help-btn').addEventListener('click', function()
 {
   openUrl("https://www.drawio.com/docs/manual/generate/ai-assistants/diagram-viewer/");
 });
+
+// Its tooltip names the viewer's build: a host can keep an app's HTML from an
+// earlier deploy, which the tool result's _buildId doesn't show
+document.getElementById('help-btn').title = 'Viewer help (viewer ' + window.__DRAWIO_BUILD + ')';
 
 // When the tab becomes visible, re-notify our size so the host can
 // re-measure the iframe. Don't call customFitView here — that would
