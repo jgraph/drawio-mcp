@@ -523,6 +523,11 @@ async function run()
     }
 
     await step("help-touch");
+    // The mouse: a click closes the menu, the next opens it again
+    await press(at.help);
+    await step("help-click-closed");
+    await press(at.help);
+    await step("help-click");
 
     return { steps: steps };
   }
@@ -759,6 +764,19 @@ test("a finger's tap on the help button opens a menu with the help and the toolt
   assert.match(menu.join("\n"), /\nLast error: [^\n]*a test failure/);
   assert.match(menu[menu.length - 1], /^Frame \d+×\d+, loaded \d+ s ago, viewer [^ ]+$/, "the menu doesn't name the build");
   assert.equal(results.steps.error.menu, null);
+});
+
+test("a mouse click on the help button opens the same menu, with the host the frame is shown in", { skip: skip }, function()
+{
+  const menu = results.steps["help-click"].menu;
+
+  assert.equal(results.steps["help-click-closed"].menu, null, "a click didn't close the open menu");
+  assert.ok(menu != null, "no menu after a mouse click on the help button (a tooltip shows in no screenshot)");
+  assert.equal(menu[0], "Viewer help");
+  assert.match(menu[1], /^Tool: cursor · diagram ready · tools shown · 0 marked$/);
+  assert.match(menu.join("\n"), /\nHost: [^\n]* · (Chrome|Electron|Edg)\/[0-9.]+\n/, "no host line with the browser");
+  assert.match(menu[menu.length - 1], /^Frame \d+×\d+, loaded \d+ s ago, viewer [^ ]+$/);
+  assert.match(results.steps["help-click"].help, /\nHost: /, "the tooltip has no host line");
 });
 
 test("get_selection answers with what the model context has", { skip: skip }, function()

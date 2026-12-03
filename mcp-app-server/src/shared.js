@@ -1490,7 +1490,7 @@ var selectionPageValue = null;
 // (viewerDiagLines). A user who can't select reads there whether their
 // presses reach the diagram and what the cursor tool made of them (prototype)
 var viewerDiag = { started: Date.now(), resets: 0, pointer: null, presses: 0, moves: 0,
-  outcome: null, chat: null, helpPointerType: null };
+  outcome: null, chat: null };
 
 // Declared before connect: the SDK lists the app's tools in its
 // capabilities from the handshake on
@@ -11760,35 +11760,66 @@ function openViewerHelp()
   openUrl("https://www.drawio.com/docs/manual/generate/ai-assistants/diagram-viewer/");
 }
 
-// Help → opens the diagram viewer page of the drawio.com docs through the
-// host (openUrl), because the iframe sandbox lacks allow-popups, so
-// window.open / target=_blank don't work. A finger or a pen, which shows no
-// tooltip, opens a menu with the help and the lines of the tooltip.
-helpBtn.addEventListener('pointerdown', function(e)
-{
-  viewerDiag.helpPointerType = e.pointerType;
-});
-
+// Help → a menu with the help, which opens the diagram viewer page of the
+// drawio.com docs through the host (openUrl, because the iframe sandbox lacks
+// allow-popups, so window.open / target=_blank don't work), and the lines of
+// the tooltip. A click opens it with every pointer, the mouse too (prototype):
+// a tooltip shows in no screenshot, and a finger or a pen shows none at all.
 helpBtn.addEventListener('click', function(e)
 {
-  var pointerType = viewerDiag.helpPointerType;
-
-  viewerDiag.helpPointerType = null;
-
-  if (pointerType === 'touch' || pointerType === 'pen')
-  {
-    e.stopPropagation();
-    toggleToolbarMenu(helpBtn, [{ label: 'Viewer help', action: 'help', isDefault: true }].concat(
-      viewerDiagLines(true).map(function(line)
-      {
-        return { info: line };
-      })), { help: openViewerHelp });
-  }
-  else
-  {
-    openViewerHelp();
-  }
+  e.stopPropagation();
+  toggleToolbarMenu(helpBtn, [{ label: 'Viewer help', action: 'help', isDefault: true }].concat(
+    viewerDiagLines(true).map(function(line)
+    {
+      return { info: line };
+    })), { help: openViewerHelp });
 });
+
+// Which host draws the frame, and in which browser: Claude Desktop, the
+// claude.ai page in a browser and the apps handle a frame each in their own way
+function viewerHostLine()
+{
+  var host = null;
+  var ctx = null;
+
+  try
+  {
+    host = (app.getHostVersion != null) ? app.getHostVersion() : null;
+    ctx = (app.getHostContext != null) ? app.getHostContext() : null;
+  }
+  catch (e)
+  {
+    // Not connected yet
+  }
+
+  // The first that the user agent names: Electron is Claude Desktop's, and
+  // Version/… Safari a Safari's (no backslashes: this is in a template)
+  var ua = navigator.userAgent || '';
+  var engines = ['Electron/[0-9.]+', 'Edg/[0-9.]+', 'Chrome/[0-9.]+', 'Firefox/[0-9.]+',
+    'Version/[0-9.]+.*Safari', 'AppleWebKit/[0-9.]+'];
+  var engine = null;
+
+  for (var i = 0; i < engines.length && engine == null; i++)
+  {
+    engine = new RegExp(engines[i]).exec(ua);
+  }
+
+  var parts = [(host != null) ? host.name + ' ' + host.version : 'not known yet'];
+
+  if (ctx != null && ctx.platform != null)
+  {
+    parts.push(ctx.platform);
+  }
+
+  if (ctx != null && ctx.displayMode != null)
+  {
+    parts.push(ctx.displayMode);
+  }
+
+  parts.push((engine != null) ? engine[0].replace(/ .*Safari$/, ' Safari') : 'browser not known');
+
+  return parts.join(' · ');
+}
 
 function viewerDiagAgo(t)
 {
@@ -11840,6 +11871,7 @@ function viewerDiagLines(withBuild)
   var err = window.__DRAWIO_LAST_ERROR;
 
   lines.push('Last error: ' + ((err == null) ? 'none' : err.message + ', ' + viewerDiagAgo(err.at)));
+  lines.push('Host: ' + viewerHostLine());
   lines.push('Frame ' + window.innerWidth + '×' + window.innerHeight + ', loaded ' +
     viewerDiagAgo(viewerDiag.started) + ((viewerDiag.resets > 0) ? ', diagram reset ' +
     viewerDiag.resets + '×' : '') + ((withBuild) ? ', viewer ' + window.__DRAWIO_BUILD : ''));
