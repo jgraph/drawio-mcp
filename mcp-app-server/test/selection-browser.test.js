@@ -351,8 +351,9 @@ function snapshot()
     // The badge's width and half the diagram's, the most it takes
     badgeFit: (badge != null && badge.style.display !== "none") ? [badge.offsetWidth,
       (document.getElementById("diagram-container").clientWidth - 16) / 2] : null,
-    // The toolbar's groups as shown: their buttons, whether a line sets
-    // them apart and on which row they are
+    // The toolbar's groups as shown: their buttons, whether each is a pill
+    // (a rounded frame around its buttons), whether a line sets them apart,
+    // where they are and on which row
     toolbar: (function()
     {
       var bar = document.getElementById("toolbar");
@@ -370,14 +371,33 @@ function snapshot()
         }).map(function(el) { return el.textContent; }),
         groups: groups.map(function(g)
         {
+          var css = getComputedStyle(g);
+          var box = g.getBoundingClientRect();
+          var buttons = Array.prototype.filter.call(g.querySelectorAll("button"), function(el)
+          {
+            return el.offsetParent != null;
+          });
+
           return {
             id: g.id,
             top: g.offsetTop,
+            left: box.left,
+            right: box.right,
             line: getComputedStyle(g, "::before").content !== "none",
-            buttons: Array.prototype.filter.call(g.querySelectorAll("button"), function(el)
+            pill: css.borderTopStyle === "solid" && parseFloat(css.borderTopWidth) >= 1 &&
+              parseFloat(css.borderTopLeftRadius) >= 6,
+            // Every button inside the pill, without a frame of its own
+            inside: buttons.every(function(el)
             {
-              return el.offsetParent != null;
-            }).map(function(el) { return el.id; })
+              var r = el.getBoundingClientRect();
+
+              return r.left >= box.left && r.right <= box.right && r.top >= box.top && r.bottom <= box.bottom;
+            }),
+            framed: buttons.filter(function(el)
+            {
+              return parseFloat(getComputedStyle(el).borderTopWidth) > 0;
+            }).map(function(el) { return el.id; }),
+            buttons: buttons.map(function(el) { return el.id; })
           };
         })
       };
@@ -623,7 +643,29 @@ test("the hand tool is the default: a click selects nothing, and the toolbar sho
   assert.equal(handClick.updates, shown.updates, "the model was told about a click with the hand tool");
 });
 
-test("the toolbar has its groups: the tools, zoom, open and copy, fullscreen and expand, help", { skip: skip }, function()
+// Each group is a pill of its own, a rounded frame around its buttons, and
+// the gap between two pills on a row sets them apart, without a line
+function assertPills(bar, label)
+{
+  bar.groups.forEach(function(g, i)
+  {
+    assert.equal(g.pill, true, label + g.id + " is not a pill");
+    assert.equal(g.inside, true, label + g.id + ": a button sticks out of its pill");
+    assert.deepEqual(g.framed, [], label + g.id + ": a button inside a pill has a frame of its own");
+    assert.equal(g.line, false, label + g.id + " has a line before it");
+
+    var prev = bar.groups[i - 1];
+
+    if (prev != null && prev.top == g.top)
+    {
+      var gap = g.left - prev.right;
+
+      assert.ok(gap >= 4 && gap <= 10, label + "the gap between " + prev.id + " and " + g.id + " is " + gap + " px");
+    }
+  });
+}
+
+test("the toolbar has its groups, each a pill: the tools, zoom, open and copy, fullscreen and expand, help", { skip: skip }, function()
 {
   const bar = results.steps.shown.toolbar;
 
@@ -636,14 +678,13 @@ test("the toolbar has its groups: the tools, zoom, open and copy, fullscreen and
     ["open-drawio", "copy-xml-btn"],
     ["fullscreen-btn", "expand-btn"],
     ["help-btn"]]);
-  assert.deepEqual(bar.groups.map(function(g) { return g.line; }), [false, true, true, true, true],
-    "a line sets each group apart from the one before it");
+  assertPills(bar, "");
   assert.equal(bar.compact, false);
   assert.deepEqual(bar.labels, ["Open in draw.io", "Copy"]);
   assert.equal(bar.overflow, false);
 });
 
-test("narrow, Open and Copy lose their labels, and on a phone the groups wrap whole, without a line at a row's start", { skip: skip }, function()
+test("narrow, Open and Copy lose their labels, and on a phone the pills wrap whole", { skip: skip }, function()
 {
   [results.steps.narrow, results.steps.phone].forEach(function(step)
   {
@@ -653,10 +694,7 @@ test("narrow, Open and Copy lose their labels, and on a phone the groups wrap wh
     assert.deepEqual(bar.labels, [], "a label is still shown");
     assert.equal(bar.overflow, false, "a button is cut off");
     assert.deepEqual(bar.groups.map(function(g) { return g.buttons.length; }), [2, 3, 2, 2, 1]);
-    bar.groups.forEach(function(g, i)
-    {
-      assert.equal(g.line, i > 0 && g.top == bar.groups[i - 1].top, g.id + ": a line only between groups on one row");
-    });
+    assertPills(bar, step === results.steps.phone ? "340 px: " : "480 px: ");
   });
 
   const rows = new Set(results.steps.phone.toolbar.groups.map(function(g) { return g.top; }));

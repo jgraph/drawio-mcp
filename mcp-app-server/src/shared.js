@@ -185,7 +185,6 @@ export function buildHtml(appWithDepsJs, pakoDeflateJs, mermaidJs, options)
         --viewer-card-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
         --viewer-btn-fg: #1a1a1a;
         --viewer-btn-border: rgba(0, 0, 0, 0.14);
-        --viewer-btn-border-hover: rgba(0, 0, 0, 0.28);
         --viewer-btn-bg-hover: rgba(0, 0, 0, 0.06);
         --viewer-notice-fg: #b45309;
       }
@@ -199,7 +198,6 @@ export function buildHtml(appWithDepsJs, pakoDeflateJs, mermaidJs, options)
              on a dark page) made the buttons nearly invisible. */
           --viewer-btn-fg: #e6e6e6;
           --viewer-btn-border: rgba(255, 255, 255, 0.18);
-          --viewer-btn-border-hover: rgba(255, 255, 255, 0.32);
           --viewer-btn-bg-hover: rgba(255, 255, 255, 0.08);
           --viewer-notice-fg: #fbbf24;
         }
@@ -396,15 +394,16 @@ export function buildHtml(appWithDepsJs, pakoDeflateJs, mermaidJs, options)
       }
 
       /* The toolbar is a row of groups (.group): the tools, zoom, open, copy
-         and download, layout, fullscreen and expand, help. A line between
-         two groups on the same row (.sep, updateToolbarGroups) sets them
-         apart; a group with no button shown is left out (.empty). */
+         and download, layout, fullscreen and expand, help. Each group is a
+         pill, a rounded frame around its buttons, and a small gap sets the
+         pills apart; a group with no button shown is left out (.empty,
+         updateToolbarGroups). The pills are 34 px tall, so the toolbar's
+         padding is 6 px where the 30 px buttons had 8. */
       #toolbar {
-        --group-gap: 13px;
         display: none;
         align-items: center;
-        padding: 8px;
-        gap: var(--group-gap);
+        padding: 6px 8px;
+        gap: 6px;
         opacity: 0;
         transform: translateY(8px);
         transition: opacity 0.28s ease-out, transform 0.28s ease-out;
@@ -414,11 +413,13 @@ export function buildHtml(appWithDepsJs, pakoDeflateJs, mermaidJs, options)
         transform: translateY(0);
       }
       #toolbar .group {
-        position: relative;
         display: inline-flex;
         align-items: center;
-        gap: 6px;
+        gap: 2px;
+        padding: 2px;
         flex-shrink: 0;
+        border: 1px solid var(--color-border, var(--viewer-btn-border));
+        border-radius: 8px;
       }
       /* The groups with labels give way first, as their buttons do */
       #toolbar #file-group,
@@ -429,41 +430,32 @@ export function buildHtml(appWithDepsJs, pakoDeflateJs, mermaidJs, options)
       #toolbar .group.empty {
         display: none;
       }
-      #toolbar .group.sep::before {
-        content: '';
-        position: absolute;
-        top: 6px;
-        bottom: 6px;
-        left: calc(var(--group-gap) / -2 - 0.5px);
-        width: 1px;
-        background: var(--color-border, var(--viewer-btn-border));
-      }
       /* The tools of the finished diagram (showViewerTools): the hand pans,
          the cursor marks; the one in use is filled. */
       #toolbar #tool-group button[aria-pressed="true"],
       #toolbar #tool-group button[aria-pressed="true"]:hover {
         color: #ffffff;
         background: #0086cc;
-        border-color: #0086cc;
       }
+      /* The buttons have no frame of their own: their pill is the frame */
       #toolbar button {
         display: inline-flex;
         align-items: center;
         justify-content: center;
         gap: 6px;
-        padding: 0 12px;
-        height: 30px;
+        padding: 0 10px;
+        height: 28px;
         font-size: 12px;
         font-family: inherit;
         color: var(--color-text-primary, var(--viewer-btn-fg));
-        border: 1px solid var(--color-border, var(--viewer-btn-border));
+        border: 0;
         border-radius: 6px;
         background: transparent;
         cursor: pointer;
         white-space: nowrap;
         min-width: 0;
-        transition: background 0.15s ease, border-color 0.15s ease,
-                    color 0.15s ease, transform 0.08s ease;
+        transition: background 0.15s ease, color 0.15s ease,
+                    transform 0.08s ease;
       }
       /* A label never wraps: squeezed, it ends in an ellipsis until
          fitToolbarLabels hides it. */
@@ -478,7 +470,7 @@ export function buildHtml(appWithDepsJs, pakoDeflateJs, mermaidJs, options)
         display: none;
       }
       #toolbar.compact button {
-        width: 30px;
+        width: 28px;
         padding: 0;
         flex-shrink: 0;
       }
@@ -490,11 +482,10 @@ export function buildHtml(appWithDepsJs, pakoDeflateJs, mermaidJs, options)
       }
       #toolbar button:hover {
         background: var(--color-bg-hover, var(--viewer-btn-bg-hover));
-        border-color: var(--color-border-hover, var(--viewer-btn-border-hover));
       }
       #toolbar button:active { transform: translateY(1px); }
       #toolbar button.icon-only {
-        width: 30px;
+        width: 28px;
         padding: 0;
         flex-shrink: 0;
       }
@@ -522,14 +513,14 @@ export function buildHtml(appWithDepsJs, pakoDeflateJs, mermaidJs, options)
         display: none;
       }
       #toolbar.chip-compact #fix-layout-btn {
-        width: 30px;
+        width: 28px;
         padding: 0;
         flex-shrink: 0;
       }
       /* Download and Copy are split buttons: the button does what it did
          alone, the arrow beside it (shown only when there is an image
-         format) opens a menu of that default and the image formats. Both
-         halves share one border. */
+         format) opens a menu of that default and the image formats. The
+         halves meet without a gap, their inner corners square. */
       #toolbar .split {
         display: inline-flex;
         min-width: 0;
@@ -539,14 +530,14 @@ export function buildHtml(appWithDepsJs, pakoDeflateJs, mermaidJs, options)
       #toolbar.compact .split > button {
         flex-shrink: 0;
       }
-      /* Icons only: the narrower gaps make up for the arrows. */
+      /* Icons only: the narrower gap between the pills makes up for the
+         arrows. */
       #toolbar.compact {
-        --group-gap: 9px;
+        gap: 4px;
       }
       #toolbar.compact .group,
       #toolbar.compact #file-group,
       #toolbar.compact #layout-group {
-        gap: 4px;
         flex-shrink: 0;
       }
       #toolbar .split.has-menu > button:first-child {
@@ -558,7 +549,6 @@ export function buildHtml(appWithDepsJs, pakoDeflateJs, mermaidJs, options)
         width: 16px;
         padding: 0;
         flex-shrink: 0;
-        margin-left: -1px;
         border-top-left-radius: 0;
         border-bottom-left-radius: 0;
       }
@@ -12075,10 +12065,9 @@ function toolbarLabelsTight()
   return false;
 }
 
-// The toolbar's groups: one with no button shown is left out, and a line
-// sets a group apart from the one before it on the same row (a group that
-// wrapped to the next row starts it without one). Classes, not styles: the
-// MutationObserver below watches the styles.
+// The toolbar's groups, each a pill: one with no button shown is left out,
+// so no empty frame is drawn. A class, not a style: the MutationObserver
+// below watches the styles.
 var toolbarGroups = Array.prototype.slice.call(toolbarEl.querySelectorAll('.group'));
 
 function toolbarGroupShown(group)
@@ -12102,20 +12091,6 @@ function updateToolbarGroups()
   });
 }
 
-function updateToolbarSeparators()
-{
-  var prev = null;
-
-  toolbarGroups.forEach(function(group)
-  {
-    if (!group.classList.contains('empty'))
-    {
-      group.classList.toggle('sep', prev != null && prev.offsetTop == group.offsetTop);
-      prev = group;
-    }
-  });
-}
-
 function fitToolbarLabels()
 {
   var heightBefore = toolbarEl.offsetHeight;
@@ -12134,8 +12109,6 @@ function fitToolbarLabels()
   {
     toolbarEl.classList.add('compact');
   }
-
-  updateToolbarSeparators();
 
   // A wrapped (or unwrapped) toolbar changes the room left for the diagram
   if (heightBefore > 0 && toolbarEl.offsetHeight != heightBefore)

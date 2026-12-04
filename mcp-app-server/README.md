@@ -30,7 +30,7 @@ The rendered diagram includes:
 - Fullscreen mode
 - Marking shapes for the chat (prototype, below)
 
-The toolbar under the diagram has its buttons in groups, from the left: the hand and the arrow, zoom (−, +, fit), the diagram (Open in draw.io, Copy, Download), the layout (its toggle and the "Fix N issues" chip, when shown), the frame (fullscreen, expand) and help. Where the chat is narrow, "Open in draw.io" and "Copy" show only their icons, and on a phone the groups wrap to a second row.
+The toolbar under the diagram has its buttons in groups, each in a rounded pill of its own, from the left: the hand and the arrow, zoom (−, +, fit), the diagram (Open in draw.io, Copy, Download), the layout (its toggle and the "Fix N issues" chip, when shown), the frame (fullscreen, expand) and help. Where the chat is narrow, "Open in draw.io" and "Copy" show only their icons, and on a phone whole pills wrap to a second row.
 
 ### Marking shapes for the chat (prototype)
 
