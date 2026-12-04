@@ -572,6 +572,39 @@ export function buildHtml(appWithDepsJs, pakoDeflateJs, mermaidJs, options)
       #toolbar-menu.shown {
         display: block;
       }
+      /* The tooltips of the toolbar's buttons and of the selection badge,
+         drawn in the page (showViewerTip): above the button, as the frame
+         ends below the toolbar, and below the badge. Dark on a light page,
+         light on a dark one. */
+      #viewer-tip {
+        position: fixed;
+        left: 0;
+        top: 0;
+        z-index: 20;
+        max-width: min(300px, calc(100vw - 12px));
+        padding: 5px 8px;
+        border-radius: 6px;
+        font: 12px/16px system-ui, -apple-system, "Segoe UI", sans-serif;
+        white-space: pre-line;
+        overflow-wrap: break-word;
+        color: #ffffff;
+        background: #1f1f1f;
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
+        pointer-events: none;
+        visibility: hidden;
+        opacity: 0;
+        transition: opacity 0.1s ease;
+      }
+      #viewer-tip.shown {
+        visibility: visible;
+        opacity: 1;
+      }
+      @media (prefers-color-scheme: dark) {
+        #viewer-tip {
+          color: #1a1a1a;
+          background: #e6e6e6;
+        }
+      }
       #toolbar-menu button {
         display: block;
         width: 100%;
@@ -755,6 +788,7 @@ export function buildHtml(appWithDepsJs, pakoDeflateJs, mermaidJs, options)
       </div>
     </div>
     <div id="toolbar-menu" role="menu"></div>
+    <div id="viewer-tip" role="tooltip"></div>
 
     <!-- draw.io viewer -->
     <script>window.DRAWIO_BASE_URL = "https://app.diagrams.net";<\/script>
@@ -12002,6 +12036,181 @@ window.addEventListener('pointermove', function(e)
 helpBtn.addEventListener('pointerenter', refreshViewerDiag);
 helpBtn.addEventListener('focus', refreshViewerDiag);
 refreshViewerDiag();
+
+// The tooltips of the toolbar's buttons and of the selection badge, drawn in
+// the page. The browser's own tooltip (the title) shows only once a real mouse
+// has rested on the button for a while, and in no screenshot, so whoever moves
+// the mouse through the DevTools protocol (Claude in Chrome, a test) never
+// sees it. While the mouse is on such an element its title moves into the
+// tip, so the browser's tooltip doesn't show as well, and comes back when the
+// mouse leaves: the code that sets the titles stays as it is, and a title set
+// meanwhile (the help button's lines) goes into the tip.
+var viewerTipEl = document.getElementById('viewer-tip');
+// The element under the mouse whose title the tip holds
+var viewerTipHost = null;
+var viewerTipTimer = null;
+// When the last tip went away: along the toolbar the next shows at once
+var viewerTipHiddenAt = 0;
+var VIEWER_TIP_DELAY = 500;
+
+var viewerTipObserver = new MutationObserver(function()
+{
+  if (viewerTipHost != null && viewerTipHost.hasAttribute('title'))
+  {
+    holdViewerTip(viewerTipHost);
+
+    if (viewerTipEl.classList.contains('shown'))
+    {
+      showViewerTip();
+    }
+  }
+});
+
+function viewerTipHostOf(el)
+{
+  var host = (el != null && el.closest != null) ? el.closest('[title], [data-viewer-tip]') : null;
+
+  return (host != null && (host.closest('#toolbar') != null ||
+    host.classList.contains('selection-badge'))) ? host : null;
+}
+
+function holdViewerTip(host)
+{
+  var text = host.getAttribute('title');
+
+  if (text != null)
+  {
+    host.setAttribute('data-viewer-tip', text);
+    host.removeAttribute('title');
+  }
+}
+
+function hideViewerTip()
+{
+  clearTimeout(viewerTipTimer);
+
+  if (viewerTipEl.classList.contains('shown'))
+  {
+    viewerTipEl.classList.remove('shown');
+    viewerTipHiddenAt = Date.now();
+  }
+}
+
+// The mouse left: the title goes back where it was
+function releaseViewerTip()
+{
+  hideViewerTip();
+  viewerTipObserver.disconnect();
+
+  if (viewerTipHost != null)
+  {
+    var text = viewerTipHost.getAttribute('data-viewer-tip');
+
+    viewerTipHost.removeAttribute('data-viewer-tip');
+    viewerTipHost.removeAttribute('aria-describedby');
+
+    if (text != null && !viewerTipHost.hasAttribute('title'))
+    {
+      viewerTipHost.setAttribute('title', text);
+    }
+
+    viewerTipHost = null;
+  }
+}
+
+function showViewerTip()
+{
+  var host = viewerTipHost;
+  var text = (host != null) ? host.getAttribute('data-viewer-tip') : null;
+  var r = (host != null && host.isConnected) ? host.getBoundingClientRect() : null;
+
+  // Hidden meanwhile, as the badge when the selection is cleared
+  if (text == null || text === '' || r == null || r.width === 0)
+  {
+    hideViewerTip();
+
+    return;
+  }
+
+  // Measured at the left edge, where nothing narrows it
+  viewerTipEl.style.left = '0px';
+  viewerTipEl.style.top = '0px';
+  viewerTipEl.textContent = text;
+
+  var gap = 6;
+  var w = viewerTipEl.offsetWidth;
+  var h = viewerTipEl.offsetHeight;
+  var vw = document.documentElement.clientWidth;
+  var vh = document.documentElement.clientHeight;
+  var x = Math.max(gap, Math.min(r.left + r.width / 2 - w / 2, vw - w - gap));
+  var y = r.top - h - gap;
+
+  if (y < gap)
+  {
+    y = Math.max(gap, Math.min(r.bottom + gap, vh - h - gap));
+  }
+
+  viewerTipEl.style.left = Math.round(x) + 'px';
+  viewerTipEl.style.top = Math.round(y) + 'px';
+  host.setAttribute('aria-describedby', 'viewer-tip');
+  viewerTipEl.classList.add('shown');
+}
+
+// A mouse or a pen that hovers; a finger shows no tooltip
+document.addEventListener('pointerover', function(e)
+{
+  if (e.pointerType !== 'mouse' && e.pointerType !== 'pen')
+  {
+    return;
+  }
+
+  var host = viewerTipHostOf(e.target);
+
+  if (host === viewerTipHost)
+  {
+    return;
+  }
+
+  releaseViewerTip();
+
+  if (host != null && host.getAttribute('title'))
+  {
+    viewerTipHost = host;
+    holdViewerTip(host);
+    viewerTipObserver.observe(host, { attributes: true, attributeFilter: ['title'] });
+    viewerTipTimer = setTimeout(showViewerTip,
+      (Date.now() - viewerTipHiddenAt < 600) ? 0 : VIEWER_TIP_DELAY);
+  }
+}, true);
+
+document.addEventListener('pointerout', function(e)
+{
+  if (viewerTipHost != null && (e.relatedTarget == null ||
+    !viewerTipHost.contains(e.relatedTarget)))
+  {
+    releaseViewerTip();
+  }
+}, true);
+
+// A press, the wheel or a key hides it until the mouse comes back, as the
+// browser's own does; the title stays in the tip meanwhile, so the browser
+// doesn't show its own instead
+['pointerdown', 'wheel', 'keydown'].forEach(function(name)
+{
+  window.addEventListener(name, function()
+  {
+    clearTimeout(viewerTipTimer);
+
+    if (viewerTipEl.classList.contains('shown'))
+    {
+      viewerTipEl.classList.remove('shown');
+      // Not along the toolbar: the next waits again
+      viewerTipHiddenAt = 0;
+    }
+  }, true);
+});
+
+window.addEventListener('blur', releaseViewerTip);
 
 // When the tab becomes visible, re-notify our size so the host can
 // re-measure the iframe. Don't call customFitView here — that would

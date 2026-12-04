@@ -212,6 +212,13 @@ async function openPage(cdp, url)
     await new Promise(function(resolve) { setTimeout(resolve, 100); });
   }
 
+  // The mouse comes to rest at x, y, with no button down, for ms
+  async function hover(x, y, ms)
+  {
+    await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: x, y: y, button: "none" }, session);
+    await new Promise(function(resolve) { setTimeout(resolve, ms); });
+  }
+
   // The page as wide as a narrow chat or a phone
   async function resize(width, height)
   {
@@ -220,7 +227,7 @@ async function openPage(cdp, url)
   }
 
   return { evaluate: evaluate, click: click, drag: drag, tap: tap, swipe: swipe, enableTouch: enableTouch, key: key,
-    screenshot: screenshot, resize: resize };
+    screenshot: screenshot, resize: resize, hover: hover };
 }
 
 // Runs in the page: draws the diagram as a tool call does and waits until it
@@ -331,6 +338,7 @@ function targets()
     wholeLaneBand: { x1: lane.left - 10, y1: (b.bottom + lane.top) / 2, x2: lane.right + 10, y2: (lane.bottom + q.top) / 2 },
     hand: button("hand-tool-btn"),
     cursor: button("select-tool-btn"),
+    zoomFit: button("zoom-fit-btn"),
     help: button("help-btn")
   };
 }
@@ -426,6 +434,30 @@ function snapshot()
   };
 }
 
+// Runs in the page: the tooltip drawn in the page, where it is against the
+// element with that id, and that element's title (which the browser would
+// show as its own tooltip as well)
+function tipOf(id)
+{
+  var tip = document.getElementById("viewer-tip");
+  var el = document.getElementById(id) || document.querySelector("#diagram-container ." + id);
+  var shown = tip != null && tip.classList.contains("shown") && getComputedStyle(tip).visibility === "visible";
+  var t = (tip != null) ? tip.getBoundingClientRect() : null;
+  var r = el.getBoundingClientRect();
+
+  return {
+    shown: shown,
+    text: shown ? tip.textContent : null,
+    title: el.getAttribute("title"),
+    above: shown ? t.bottom <= r.top : null,
+    below: shown ? t.top >= r.bottom : null,
+    inView: shown ? t.left >= 0 && t.top >= 0 && t.right <= innerWidth && t.bottom <= innerHeight : null,
+    // Centred on it, unless that would take it past the frame's edge
+    centered: shown ? Math.abs((t.left + t.right) / 2 - (r.left + r.right) / 2) <= 2 : null,
+    overlaps: shown ? t.left < r.right && t.right > r.left : null
+  };
+}
+
 function selectionOf(text)
 {
   return JSON.parse(text.substring(text.indexOf("\n\n") + 2));
@@ -510,13 +542,33 @@ async function run()
     await step("cursor");
     await page.click(at.b.x, at.b.y);
     await step("payment");
-    // A click on the badge, to read its tooltip, marks and clears nothing
+    // The mouse rests on a button and on the badge: their tooltips show in
+    // the page, and come back as titles when the mouse leaves
+    var tips = {};
+    await page.hover(at.cursor.x, at.cursor.y, 900);
+    tips.cursor = await page.evaluate(tipOf, "select-tool-btn");
+    await page.hover(at.zoomFit.x, at.zoomFit.y, 150);
+    tips.next = await page.evaluate(tipOf, "zoom-fit-btn");
+    await page.hover(at.help.x, at.help.y, 900);
+    tips.help = await page.evaluate(tipOf, "help-btn");
     var badgeAt = await page.evaluate(function()
     {
       var r = document.querySelector("#diagram-container .selection-badge").getBoundingClientRect();
 
       return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
     });
+    await page.hover(badgeAt.x, badgeAt.y, 900);
+    tips.badge = await page.evaluate(tipOf, "selection-badge");
+
+    if (shots != null)
+    {
+      await page.screenshot(path.join(shots, "tip-badge.png"));
+    }
+
+    await page.hover(at.background.x, at.background.y, 300);
+    tips.left = await page.evaluate(tipOf, "selection-badge");
+    tips.leftCursor = await page.evaluate(tipOf, "select-tool-btn");
+    // A click on the badge, to read its tooltip, marks and clears nothing
     await page.click(badgeAt.x, badgeAt.y);
     await step("badge-click");
     await page.click(at.e1.x, at.e1.y);
@@ -618,7 +670,7 @@ async function run()
     await page.resize(340, 800);
     await step("phone");
 
-    return { steps: steps };
+    return { steps: steps, tips: tips };
   }
   finally
   {
@@ -724,6 +776,37 @@ test("the badge says the chat sees the selection, shorter when the diagram is na
     assert.ok(step.badgeFit[0] <= step.badgeFit[1] || step.badge === "1 selected",
       "the badge \"" + step.badge + "\" takes more than half the diagram's width");
   });
+});
+
+test("a mouse resting on a button or on the badge shows its tooltip in the page, in view, with no browser tooltip doubling it", { skip: skip }, function()
+{
+  const tips = results.tips;
+
+  assert.equal(tips.cursor.shown, true, "no tooltip in the page for the cursor tool");
+  assert.equal(tips.cursor.text, "Select: click shapes to mark them for the chat, drag to mark an area");
+  assert.equal(tips.cursor.title, null, "the button kept its title: the browser's tooltip shows as well");
+  assert.equal(tips.cursor.above, true, "the tooltip isn't above the button (the frame ends below the toolbar)");
+  assert.equal(tips.cursor.inView, true);
+  assert.equal(tips.cursor.overlaps, true, "the tooltip isn't over its button");
+  // Along the toolbar the next tooltip shows at once
+  assert.equal(tips.next.shown, true, "the next button's tooltip waited");
+  assert.match(tips.next.text, /^(Fit to view|Zoom in)$/);
+  assert.equal(tips.next.centered, true);
+  // The help button's lines, set while the mouse is on it, go into the tip
+  assert.equal(tips.help.shown, true);
+  assert.match(tips.help.text, /^Viewer help \(viewer [^)]+\)\nTool: cursor · diagram ready · tools shown · 1 marked\n/);
+  assert.equal(tips.help.title, null);
+  assert.equal(tips.help.inView, true, "the help tooltip goes past the frame");
+  assert.equal(tips.help.overlaps, true);
+  // The badge sits at the top of the frame: its tooltip shows below it
+  assert.equal(tips.badge.shown, true, "no tooltip in the page for the badge");
+  assert.equal(tips.badge.text, "The chat can see the marked shape: ask about it, or ask to change it.");
+  assert.equal(tips.badge.below, true);
+  assert.equal(tips.badge.inView, true);
+  // The mouse left: no tooltip, and the titles are back
+  assert.equal(tips.left.shown, false, "the tooltip stayed after the mouse left");
+  assert.equal(tips.left.title, "The chat can see the marked shape: ask about it, or ask to change it.");
+  assert.equal(tips.leftCursor.title, "Select: click shapes to mark them for the chat, drag to mark an area");
 });
 
 test("the cursor tool is switched on with its button", { skip: skip }, function()
