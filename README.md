@@ -2,7 +2,7 @@
 
 The official [draw.io](https://www.draw.io) MCP (Model Context Protocol) server that enables LLMs to create and open diagrams in the draw.io editor.
 
-[![An AI assistant turns a prompt for a customer refund flowchart into an editable draw.io diagram in the chat, with Open in draw.io, Copy and Download diagram buttons](https://www.drawio.com/img/mcp/drawio-mcp-hero-poster.jpg?v=7)](https://www.drawio.com/mcp/)
+[![An AI assistant turns a prompt for a customer refund flowchart into an editable draw.io diagram in the chat, with Open in draw.io, Copy and Export diagram buttons](https://www.drawio.com/img/mcp/drawio-mcp-hero-poster.jpg?v=7)](https://www.drawio.com/mcp/)
 
 ▶ [Watch the video](https://www.drawio.com/mcp/) and set up draw.io in your AI assistant on drawio.com/mcp.
 
@@ -65,6 +65,8 @@ You can also run the server locally via Node.js or the [`jgraph/drawio-mcp`](htt
 - **`search_shapes`** — Searches 10,000+ shapes across all draw.io libraries (AWS, Azure, GCP, P&ID, electrical, Cisco, Kubernetes, UML, BPMN, etc.) by keyword, supplemented by the draw.io icon service (brand logos and general-purpose concept icons) when the built-in libraries have no good match. Returns exact style strings that can be used directly in XML. Use this to find the correct shape before calling `create_diagram`.
 - **`get_drawio_reference`** — Returns the XML or Mermaid generation reference, which the model reads once per format before its first diagram.
 - **`create_semantic_diagram`** — The fast mode for flowcharts and swimlane diagrams, used only when you ask for a quick or cheap diagram (see below).
+
+**In the chat.** The toolbar under each diagram has **Open in draw.io**, **Copy** (XML, PNG or SVG) and **Export** (a `.drawio` file, PNG or SVG), where the host allows them. With the arrow tool you can mark shapes, by clicking them or dragging a rectangle over them, and ask about them in the chat: "What does this step do?", "Make these red". While shapes are marked, Copy and Export take exactly the marked shapes and lines, with what is inside a marked container: Copy selection, Export selection as .drawio, PNG or SVG. Marking shapes is a prototype; details in the [MCP App Server README](mcp-app-server/README.md#marking-shapes-for-the-chat-prototype).
 
 **Fast mode.** Ask for speed or economy in so many words, in any language, and the model describes a flowchart or swimlane diagram instead of placing every shape: the steps, the lanes, the transitions and a row and a column per step. The server lays it out, routes the lines and styles it. For example:
 

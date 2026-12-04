@@ -22,6 +22,7 @@ import { semanticToXml, SUPPORTED_TYPES as SEMANTIC_SUPPORTED_TYPES } from "../.
 import { describeTool as describeSemanticTool, describeSchema as describeSemanticSchema, DESCRIBED_BY as SEMANTIC_DESCRIBED_BY } from "../../shared/semantic/description.js";
 import { readList as readSemanticList, typeName as semanticTypeName, fieldText as semanticFieldText } from "../../shared/semantic/spec.js";
 import { convertSource, serverConverts, typeName, FORMATS as CONVERT_FORMATS } from "../../shared/convert/index.js";
+import { describeSelection, fitSelection } from "../../shared/selection.js";
 import pkg from "../package.json" with { type: "json" };
 
 /**
@@ -184,7 +185,6 @@ export function buildHtml(appWithDepsJs, pakoDeflateJs, mermaidJs, options)
         --viewer-card-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
         --viewer-btn-fg: #1a1a1a;
         --viewer-btn-border: rgba(0, 0, 0, 0.14);
-        --viewer-btn-border-hover: rgba(0, 0, 0, 0.28);
         --viewer-btn-bg-hover: rgba(0, 0, 0, 0.06);
         --viewer-notice-fg: #b45309;
       }
@@ -198,7 +198,6 @@ export function buildHtml(appWithDepsJs, pakoDeflateJs, mermaidJs, options)
              on a dark page) made the buttons nearly invisible. */
           --viewer-btn-fg: #e6e6e6;
           --viewer-btn-border: rgba(255, 255, 255, 0.18);
-          --viewer-btn-border-hover: rgba(255, 255, 255, 0.32);
           --viewer-btn-bg-hover: rgba(255, 255, 255, 0.08);
           --viewer-notice-fg: #fbbf24;
         }
@@ -316,6 +315,43 @@ export function buildHtml(appWithDepsJs, pakoDeflateJs, mermaidJs, options)
         touch-action: none;
       }
       #diagram-container.custom-viewer.dragging { cursor: grabbing; }
+      /* How many cells the user has selected, and that the chat sees them
+         (updateSelectionBadge). Its own presses stop there, so a click on
+         it neither marks nor clears, and its tooltip shows. */
+      #diagram-container .selection-badge {
+        display: block;
+        position: absolute;
+        top: 8px;
+        left: 8px;
+        z-index: 2;
+        padding: 2px 8px;
+        border-radius: 10px;
+        font: 12px/18px system-ui, -apple-system, "Segoe UI", sans-serif;
+        white-space: nowrap;
+        color: #ffffff;
+        background: #0086cc;
+        cursor: default;
+      }
+      #diagram-container.custom-viewer.select-tool {
+        cursor: default;
+      }
+      /* A pen over the diagram with the cursor tool draws a band in any
+         direction, inline too, where a finger's swipe scrolls the chat */
+      #diagram-container.custom-viewer.select-tool.pen-near {
+        touch-action: none;
+      }
+      /* The rubberband of the cursor tool */
+      #diagram-container .rubberband {
+        display: block;
+        position: absolute;
+        z-index: 2;
+        border: 1px dashed #0086cc;
+        background: rgba(0, 134, 204, 0.08);
+        pointer-events: none;
+      }
+      #diagram-container .rubberband[hidden] {
+        display: none;
+      }
       /* When the user pans or zooms past the original SVG bbox, the
          CSS transform paints content outside the SVG's intrinsic box
          and outside the .mxgraph wrappers — the default overflow:hidden
@@ -362,9 +398,16 @@ export function buildHtml(appWithDepsJs, pakoDeflateJs, mermaidJs, options)
         max-width: none !important;
       }
 
+      /* The toolbar is a row of groups (.group): the tools, zoom, open, copy
+         and export, layout, fullscreen and expand, help. Each group is a
+         pill, a rounded frame around its buttons, and a small gap sets the
+         pills apart; a group with no button shown is left out (.empty,
+         updateToolbarGroups). The pills are 34 px tall, so the toolbar's
+         padding is 6 px where the 30 px buttons had 8. */
       #toolbar {
         display: none;
-        padding: 8px;
+        align-items: center;
+        padding: 6px 8px;
         gap: 6px;
         opacity: 0;
         transform: translateY(8px);
@@ -374,24 +417,50 @@ export function buildHtml(appWithDepsJs, pakoDeflateJs, mermaidJs, options)
         opacity: 1;
         transform: translateY(0);
       }
+      #toolbar .group {
+        display: inline-flex;
+        align-items: center;
+        gap: 2px;
+        padding: 2px;
+        flex-shrink: 0;
+        border: 1px solid var(--color-border, var(--viewer-btn-border));
+        border-radius: 8px;
+      }
+      /* The groups with labels give way first, as their buttons do */
+      #toolbar #file-group,
+      #toolbar #layout-group {
+        flex-shrink: 1;
+        min-width: 0;
+      }
+      #toolbar .group.empty {
+        display: none;
+      }
+      /* The tools of the finished diagram (showViewerTools): the hand pans,
+         the cursor marks; the one in use is filled. */
+      #toolbar #tool-group button[aria-pressed="true"],
+      #toolbar #tool-group button[aria-pressed="true"]:hover {
+        color: #ffffff;
+        background: #0086cc;
+      }
+      /* The buttons have no frame of their own: their pill is the frame */
       #toolbar button {
         display: inline-flex;
         align-items: center;
         justify-content: center;
         gap: 6px;
-        padding: 0 12px;
-        height: 30px;
+        padding: 0 10px;
+        height: 28px;
         font-size: 12px;
         font-family: inherit;
         color: var(--color-text-primary, var(--viewer-btn-fg));
-        border: 1px solid var(--color-border, var(--viewer-btn-border));
+        border: 0;
         border-radius: 6px;
         background: transparent;
         cursor: pointer;
         white-space: nowrap;
         min-width: 0;
-        transition: background 0.15s ease, border-color 0.15s ease,
-                    color 0.15s ease, transform 0.08s ease;
+        transition: background 0.15s ease, color 0.15s ease,
+                    transform 0.08s ease;
       }
       /* A label never wraps: squeezed, it ends in an ellipsis until
          fitToolbarLabels hides it. */
@@ -406,7 +475,7 @@ export function buildHtml(appWithDepsJs, pakoDeflateJs, mermaidJs, options)
         display: none;
       }
       #toolbar.compact button {
-        width: 30px;
+        width: 28px;
         padding: 0;
         flex-shrink: 0;
       }
@@ -418,11 +487,10 @@ export function buildHtml(appWithDepsJs, pakoDeflateJs, mermaidJs, options)
       }
       #toolbar button:hover {
         background: var(--color-bg-hover, var(--viewer-btn-bg-hover));
-        border-color: var(--color-border-hover, var(--viewer-btn-border-hover));
       }
       #toolbar button:active { transform: translateY(1px); }
       #toolbar button.icon-only {
-        width: 30px;
+        width: 28px;
         padding: 0;
         flex-shrink: 0;
       }
@@ -450,26 +518,32 @@ export function buildHtml(appWithDepsJs, pakoDeflateJs, mermaidJs, options)
         display: none;
       }
       #toolbar.chip-compact #fix-layout-btn {
-        width: 30px;
+        width: 28px;
         padding: 0;
         flex-shrink: 0;
       }
-      /* Download and Copy are split buttons: the button does what it did
+      /* Export and Copy are split buttons: the button does what it did
          alone, the arrow beside it (shown only when there is an image
-         format) opens a menu of that default and the image formats. Both
-         halves share one border. */
+         format) opens a menu of that default and the image formats. The
+         halves meet without a gap, their inner corners square. */
       #toolbar .split {
         display: inline-flex;
         min-width: 0;
       }
-      #toolbar #download-split,
+      #toolbar #export-split,
       #toolbar.compact .split,
       #toolbar.compact .split > button {
         flex-shrink: 0;
       }
-      /* Icons only: the narrower gaps make up for the arrows. */
+      /* Icons only: the narrower gap between the pills makes up for the
+         arrows. */
       #toolbar.compact {
         gap: 4px;
+      }
+      #toolbar.compact .group,
+      #toolbar.compact #file-group,
+      #toolbar.compact #layout-group {
+        flex-shrink: 0;
       }
       #toolbar .split.has-menu > button:first-child {
         border-top-right-radius: 0;
@@ -480,13 +554,23 @@ export function buildHtml(appWithDepsJs, pakoDeflateJs, mermaidJs, options)
         width: 16px;
         padding: 0;
         flex-shrink: 0;
-        margin-left: -1px;
         border-top-left-radius: 0;
         border-bottom-left-radius: 0;
       }
       #toolbar button.split-arrow svg {
         width: 12px;
         height: 12px;
+      }
+      /* While cells are marked, Copy and Export take only them
+         (updateExportButtons): their icons and labels turn the blue of the
+         badge and the arrow tool, and their tooltips say so. */
+      #toolbar .split.for-selection > button {
+        color: #0086cc;
+      }
+      @media (prefers-color-scheme: dark) {
+        #toolbar .split.for-selection > button {
+          color: #4db8ff;
+        }
       }
       #toolbar-menu {
         display: none;
@@ -503,6 +587,39 @@ export function buildHtml(appWithDepsJs, pakoDeflateJs, mermaidJs, options)
       }
       #toolbar-menu.shown {
         display: block;
+      }
+      /* The tooltips of the toolbar's buttons and of the selection badge,
+         drawn in the page (showViewerTip): above the button, as the frame
+         ends below the toolbar, and below the badge. Dark on a light page,
+         light on a dark one. */
+      #viewer-tip {
+        position: fixed;
+        left: 0;
+        top: 0;
+        z-index: 20;
+        max-width: min(300px, calc(100vw - 12px));
+        padding: 5px 8px;
+        border-radius: 6px;
+        font: 12px/16px system-ui, -apple-system, "Segoe UI", sans-serif;
+        white-space: pre-line;
+        overflow-wrap: break-word;
+        color: #ffffff;
+        background: #1f1f1f;
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
+        pointer-events: none;
+        visibility: hidden;
+        opacity: 0;
+        transition: opacity 0.1s ease;
+      }
+      #viewer-tip.shown {
+        visibility: visible;
+        opacity: 1;
+      }
+      @media (prefers-color-scheme: dark) {
+        #viewer-tip {
+          color: #1a1a1a;
+          background: #e6e6e6;
+        }
       }
       #toolbar-menu button {
         display: block;
@@ -525,6 +642,15 @@ export function buildHtml(appWithDepsJs, pakoDeflateJs, mermaidJs, options)
       /* The default entry: what a click on the button does */
       #toolbar-menu button.default {
         font-weight: 600;
+      }
+      /* The lines of the help button's menu (viewerDiagLines) */
+      #toolbar-menu .menu-info {
+        max-width: 280px;
+        padding: 2px 10px;
+        font-size: 11px;
+        line-height: 15px;
+        color: var(--color-text-secondary, var(--viewer-btn-fg));
+        overflow-wrap: anywhere;
       }
       #toolbar-menu .separator {
         height: 1px;
@@ -568,6 +694,20 @@ export function buildHtml(appWithDepsJs, pakoDeflateJs, mermaidJs, options)
     <script>
       window.__DRAWIO_BUILD = ${JSON.stringify(buildId)};
       window.__DRAWIO_EDITOR_URL = ${editorUrlJs};
+      // The last error in this frame, from the first script on, for the help
+      // button (viewerDiagLines): a failure nobody sees shows there
+      window.__DRAWIO_LAST_ERROR = null;
+      window.addEventListener('error', function(e)
+      {
+        window.__DRAWIO_LAST_ERROR = { message: String(e.message || 'error') +
+          ((e.lineno) ? ' (line ' + e.lineno + ')' : ''), at: Date.now() };
+      });
+      window.addEventListener('unhandledrejection', function(e)
+      {
+        var reason = e.reason;
+        window.__DRAWIO_LAST_ERROR = { message: 'unhandled rejection: ' +
+          String((reason != null && reason.message) ? reason.message : reason), at: Date.now() };
+      });
     </script>
   </head>
   <body>
@@ -576,76 +716,95 @@ export function buildHtml(appWithDepsJs, pakoDeflateJs, mermaidJs, options)
     <pre id="mermaid-preview"></pre>
     <div id="diagram-container"></div>
     <div id="toolbar">
-      <button id="zoom-out-btn" class="icon-only" style="display:none" title="Zoom out" aria-label="Zoom out">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><line x1="6" y1="12" x2="18" y2="12"/></svg>
-      </button>
-      <button id="zoom-in-btn" class="icon-only" style="display:none" title="Zoom in" aria-label="Zoom in">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><line x1="12" y1="6" x2="12" y2="18"/><line x1="6" y1="12" x2="18" y2="12"/></svg>
-      </button>
-      <button id="zoom-fit-btn" class="icon-only" style="display:none" title="Zoom in" aria-label="Zoom in">
-        <svg id="zoom-fit-icon-zoomin" viewBox="0 0 24 24" aria-hidden="true"><text x="12" y="17" text-anchor="middle" font-family="-apple-system,system-ui,Segoe UI,sans-serif" font-size="13" font-weight="700" fill="currentColor" stroke="none">1:1</text></svg>
-        <svg id="zoom-fit-icon-fit" viewBox="0 0 24 24" aria-hidden="true" style="display:none"><polyline points="4 8 4 4 8 4"/><polyline points="16 4 20 4 20 8"/><polyline points="4 16 4 20 8 20"/><polyline points="16 20 20 20 20 16"/><rect x="8" y="9" width="8" height="6" rx="1"/></svg>
-      </button>
-      <button id="open-drawio" title="Open this diagram in draw.io to edit" aria-label="Open in draw.io">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6"/><path d="M10 14L20 4"/><path d="M19 13v6a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h6"/></svg>
-        <span>Open in draw.io</span>
-      </button>
-      <div id="copy-split" class="split">
-        <button id="copy-xml-btn" title="Copy diagram XML to clipboard" aria-label="Copy XML">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-          <span id="copy-xml-label">Copy</span>
+      <div id="tool-group" class="group" role="group" aria-label="Tools" style="display:none">
+        <button type="button" id="hand-tool-btn" class="icon-only" aria-pressed="true" title="Hand: drag to move the diagram" aria-label="Hand tool">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 11V6a2 2 0 0 0-4 0"/><path d="M14 10V4a2 2 0 0 0-4 0v2"/><path d="M10 10.5V6a2 2 0 0 0-4 0v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-6-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/></svg>
         </button>
-        <button id="copy-menu-btn" class="split-arrow" style="display:none" title="More ways to copy" aria-label="More ways to copy" aria-haspopup="menu" aria-expanded="false">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="7 10 12 15 17 10"/></svg>
+        <button type="button" id="select-tool-btn" class="icon-only" aria-pressed="false" title="Select: click shapes to mark them for the chat, drag to mark an area" aria-label="Select tool">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3l14 7.5-6.2 1.7L9.5 18z"/></svg>
         </button>
       </div>
-      <div id="download-split" class="split" style="display:none">
-        <button id="download-btn" class="icon-only" title="Download as a draw.io file" aria-label="Download">
-          <svg viewBox="0 -960 960 960" aria-hidden="true"><path fill="currentColor" stroke="none" d="M480-320 280-520l56-58 104 104v-326h80v326l104-104 56 58-200 200ZM240-160q-33 0-56.5-23.5T160-240v-120h80v120h480v-120h80v120q0 33-23.5 56.5T720-160H240Z"/></svg>
+      <div id="zoom-group" class="group">
+        <button id="zoom-out-btn" class="icon-only" style="display:none" title="Zoom out" aria-label="Zoom out">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><line x1="6" y1="12" x2="18" y2="12"/></svg>
         </button>
-        <button id="download-menu-btn" class="split-arrow" style="display:none" title="More ways to download" aria-label="More ways to download" aria-haspopup="menu" aria-expanded="false">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="7 10 12 15 17 10"/></svg>
+        <button id="zoom-in-btn" class="icon-only" style="display:none" title="Zoom in" aria-label="Zoom in">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><line x1="12" y1="6" x2="12" y2="18"/><line x1="6" y1="12" x2="18" y2="12"/></svg>
+        </button>
+        <button id="zoom-fit-btn" class="icon-only" style="display:none" title="Zoom in from the top" aria-label="Zoom in from the top">
+          <svg id="zoom-fit-icon-zoomin" viewBox="0 0 24 24" aria-hidden="true"><text x="12" y="17" text-anchor="middle" font-family="-apple-system,system-ui,Segoe UI,sans-serif" font-size="13" font-weight="700" fill="currentColor" stroke="none">1:1</text></svg>
+          <svg id="zoom-fit-icon-fit" viewBox="0 0 24 24" aria-hidden="true" style="display:none"><polyline points="4 8 4 4 8 4"/><polyline points="16 4 20 4 20 8"/><polyline points="4 16 4 20 8 20"/><polyline points="16 20 20 20 20 16"/><rect x="8" y="9" width="8" height="6" rx="1"/></svg>
         </button>
       </div>
-      <button id="fullscreen-btn" class="icon-only" title="Toggle fullscreen" aria-label="Toggle fullscreen">
-        <svg id="fs-icon-enter" viewBox="0 -960 960 960" aria-hidden="true"><path fill="currentColor" stroke="none" d="M120-120v-320h80v184l504-504H520v-80h320v320h-80v-184L256-200h184v80H120Z"/></svg>
-        <svg id="fs-icon-exit" viewBox="0 -960 960 960" aria-hidden="true" style="display:none"><path fill="currentColor" stroke="none" d="m136-80-56-56 264-264H160v-80h320v320h-80v-184L136-80Zm344-400v-320h80v184l264-264 56 56-264 264h184v80H480Z"/></svg>
-      </button>
-      <button id="expand-btn" class="icon-only" style="display:none" title="Expand vertically" aria-label="Expand vertically">
-        <svg id="expand-icon-expand" viewBox="0 -960 960 960" aria-hidden="true"><path fill="currentColor" stroke="none" d="M440-520v-208l-64 64-56-56 160-160 160 160-56 56-64-62v206h-80ZM440-440v208l-64-64-56 56 160 160 160-160-56-56-64 62v-206h-80Z"/></svg>
-        <svg id="expand-icon-collapse" viewBox="0 -960 960 960" aria-hidden="true" style="display:none"><path fill="currentColor" stroke="none" d="M440-880v208l-64-64-56 56 160 160 160-160-56-56-64 62v-206h-80ZM440-80v-208l-64 64-56-56 160-160 160 160-56 56-64-62v206h-80Z"/></svg>
-      </button>
-      <button id="layout-btn" class="icon-only" style="display:none" title="Layout: as authored" aria-label="Cycle layout">
-        <svg id="layout-icon-none" viewBox="0 0 24 24" aria-hidden="true">
-          <rect x="3" y="3" width="6" height="4" rx="1"/>
-          <rect x="13" y="6" width="6" height="4" rx="1"/>
-          <rect x="5" y="13" width="6" height="4" rx="1"/>
-          <rect x="15" y="16" width="5" height="4" rx="1"/>
-        </svg>
-        <svg id="layout-icon-horizontal" viewBox="0 0 24 24" aria-hidden="true" style="display:none">
-          <rect x="2" y="9" width="5" height="6" rx="1"/>
-          <rect x="9.5" y="9" width="5" height="6" rx="1"/>
-          <rect x="17" y="9" width="5" height="6" rx="1"/>
-          <line x1="7" y1="12" x2="9.5" y2="12"/>
-          <line x1="14.5" y1="12" x2="17" y2="12"/>
-        </svg>
-        <svg id="layout-icon-vertical" viewBox="0 0 24 24" aria-hidden="true" style="display:none">
-          <rect x="9" y="2" width="6" height="5" rx="1"/>
-          <rect x="9" y="9.5" width="6" height="5" rx="1"/>
-          <rect x="9" y="17" width="6" height="5" rx="1"/>
-          <line x1="12" y1="7" x2="12" y2="9.5"/>
-          <line x1="12" y1="14.5" x2="12" y2="17"/>
-        </svg>
-      </button>
-      <button id="fix-layout-btn" style="display:none" title="Fix layout issues" aria-label="Fix layout issues">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.3 3.9 2.4 17.6A2 2 0 0 0 4.1 20.6h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><line x1="12" y1="9.5" x2="12" y2="13.5"/><circle cx="12" cy="17" r="0.5" fill="currentColor"/></svg>
-        <span id="fix-layout-label">Fix layout</span>
-      </button>
-      <button id="help-btn" class="icon-only" title="Viewer help" aria-label="Viewer help">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 1.1-1 1.7v.5"/><circle cx="12" cy="17" r="0.5" fill="currentColor"/></svg>
-      </button>
+      <div id="file-group" class="group">
+        <button id="open-drawio" title="Open this diagram in draw.io to edit" aria-label="Open in draw.io">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6"/><path d="M10 14L20 4"/><path d="M19 13v6a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h6"/></svg>
+          <span>Open in draw.io</span>
+        </button>
+        <div id="copy-split" class="split">
+          <button id="copy-xml-btn" title="Copy diagram XML to clipboard" aria-label="Copy XML">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+            <span id="copy-xml-label">Copy</span>
+          </button>
+          <button id="copy-menu-btn" class="split-arrow" style="display:none" title="More ways to copy" aria-label="More ways to copy" aria-haspopup="menu" aria-expanded="false">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="7 10 12 15 17 10"/></svg>
+          </button>
+        </div>
+        <div id="export-split" class="split" style="display:none">
+          <button id="export-btn" class="icon-only" title="Export as a draw.io file" aria-label="Export">
+            <svg viewBox="0 -960 960 960" aria-hidden="true"><path fill="currentColor" stroke="none" d="M480-320 280-520l56-58 104 104v-326h80v326l104-104 56 58-200 200ZM240-160q-33 0-56.5-23.5T160-240v-120h80v120h480v-120h80v120q0 33-23.5 56.5T720-160H240Z"/></svg>
+          </button>
+          <button id="export-menu-btn" class="split-arrow" style="display:none" title="More ways to export" aria-label="More ways to export" aria-haspopup="menu" aria-expanded="false">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="7 10 12 15 17 10"/></svg>
+          </button>
+        </div>
+      </div>
+      <div id="layout-group" class="group">
+        <button id="layout-btn" class="icon-only" style="display:none" title="Layout: as authored" aria-label="Cycle layout">
+          <svg id="layout-icon-none" viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="3" y="3" width="6" height="4" rx="1"/>
+            <rect x="13" y="6" width="6" height="4" rx="1"/>
+            <rect x="5" y="13" width="6" height="4" rx="1"/>
+            <rect x="15" y="16" width="5" height="4" rx="1"/>
+          </svg>
+          <svg id="layout-icon-horizontal" viewBox="0 0 24 24" aria-hidden="true" style="display:none">
+            <rect x="2" y="9" width="5" height="6" rx="1"/>
+            <rect x="9.5" y="9" width="5" height="6" rx="1"/>
+            <rect x="17" y="9" width="5" height="6" rx="1"/>
+            <line x1="7" y1="12" x2="9.5" y2="12"/>
+            <line x1="14.5" y1="12" x2="17" y2="12"/>
+          </svg>
+          <svg id="layout-icon-vertical" viewBox="0 0 24 24" aria-hidden="true" style="display:none">
+            <rect x="9" y="2" width="6" height="5" rx="1"/>
+            <rect x="9" y="9.5" width="6" height="5" rx="1"/>
+            <rect x="9" y="17" width="6" height="5" rx="1"/>
+            <line x1="12" y1="7" x2="12" y2="9.5"/>
+            <line x1="12" y1="14.5" x2="12" y2="17"/>
+          </svg>
+        </button>
+        <button id="fix-layout-btn" style="display:none" title="Fix layout issues" aria-label="Fix layout issues">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.3 3.9 2.4 17.6A2 2 0 0 0 4.1 20.6h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><line x1="12" y1="9.5" x2="12" y2="13.5"/><circle cx="12" cy="17" r="0.5" fill="currentColor"/></svg>
+          <span id="fix-layout-label">Fix layout</span>
+        </button>
+      </div>
+      <div id="view-group" class="group">
+        <button id="fullscreen-btn" class="icon-only" title="Toggle fullscreen" aria-label="Toggle fullscreen">
+          <svg id="fs-icon-enter" viewBox="0 -960 960 960" aria-hidden="true"><path fill="currentColor" stroke="none" d="M120-120v-320h80v184l504-504H520v-80h320v320h-80v-184L256-200h184v80H120Z"/></svg>
+          <svg id="fs-icon-exit" viewBox="0 -960 960 960" aria-hidden="true" style="display:none"><path fill="currentColor" stroke="none" d="m136-80-56-56 264-264H160v-80h320v320h-80v-184L136-80Zm344-400v-320h80v184l264-264 56 56-264 264h184v80H480Z"/></svg>
+        </button>
+        <button id="expand-btn" class="icon-only" style="display:none" title="Expand vertically" aria-label="Expand vertically">
+          <svg id="expand-icon-expand" viewBox="0 -960 960 960" aria-hidden="true"><path fill="currentColor" stroke="none" d="M440-520v-208l-64 64-56-56 160-160 160 160-56 56-64-62v206h-80ZM440-440v208l-64-64-56 56 160 160 160-160-56-56-64 62v-206h-80Z"/></svg>
+          <svg id="expand-icon-collapse" viewBox="0 -960 960 960" aria-hidden="true" style="display:none"><path fill="currentColor" stroke="none" d="M440-880v208l-64-64-56 56 160 160 160-160-56-56-64 62v-206h-80ZM440-80v-208l-64 64-56-56 160-160 160 160-56 56-64-62v206h-80Z"/></svg>
+        </button>
+      </div>
+      <div id="help-group" class="group">
+        <button id="help-btn" class="icon-only" title="Viewer help" aria-label="Viewer help">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 1.1-1 1.7v.5"/><circle cx="12" cy="17" r="0.5" fill="currentColor"/></svg>
+        </button>
+      </div>
     </div>
     <div id="toolbar-menu" role="menu"></div>
+    <div id="viewer-tip" role="tooltip"></div>
 
     <!-- draw.io viewer -->
     <script>window.DRAWIO_BASE_URL = "https://app.diagrams.net";<\/script>
@@ -695,6 +854,11 @@ ${normalizeOptionValue.toString()}
 ${absolutizeImageUrls.toString()}
 ${trimCsv.toString()}
 ${sourceArgument.toString()}
+
+// The cells the user selected, described as the tool server's
+// get_editor_selection describes them (shared/selection.js)
+${describeSelection.toString()}
+${fitSelection.toString()}
 
 // Table rows (rows="PK id|…") and role styles (role=step, …) expanded into
 // draw.io cells and styles, as the server does (shared/diagram-shorthand.js),
@@ -1321,9 +1485,9 @@ const openDrawioBtn  = document.getElementById("open-drawio");
 const fullscreenBtn  = document.getElementById("fullscreen-btn");
 const copyXmlBtn     = document.getElementById("copy-xml-btn");
 const copyMenuBtn    = document.getElementById("copy-menu-btn");
-const downloadSplit  = document.getElementById("download-split");
-const downloadBtn    = document.getElementById("download-btn");
-const downloadMenuBtn = document.getElementById("download-menu-btn");
+const exportSplit    = document.getElementById("export-split");
+const exportBtn      = document.getElementById("export-btn");
+const exportMenuBtn  = document.getElementById("export-menu-btn");
 const toolbarMenuEl  = document.getElementById("toolbar-menu");
 const layoutBtn     = document.getElementById("layout-btn");
 const fixLayoutBtn  = document.getElementById("fix-layout-btn");
@@ -1350,6 +1514,82 @@ var dblclickZoomedIn = false;
 var currentDisplayMode = 'inline';
 
 var app = new App({ name: "draw.io Diagram Viewer", version: "1.0.0" });
+
+// --- The user's selection, for the model ---
+//
+// The user switches the finished diagram from the hand tool (pan, the
+// default) to the cursor tool, in the bar at its bottom: then a click marks
+// or unmarks the cell under the pointer, a drag draws a rubberband that adds
+// every cell it touches, and a click on the background or Escape clears the
+// selection. The model gets the selection two ways, in the shape of the
+// tool server's get_editor_selection (shared/selection.js): with the next
+// message, added to the diagram's own update (ui/update-model-context keeps
+// only the last one), and from get_selection, a tool of this app that the host
+// can offer the model. Nothing changes until the user marks a cell.
+var SELECTION_CONTEXT_DELAY_MS = 400;
+// The selection's JSON, at most: XML first, then long styles, then cells are
+// left out
+var SELECTION_MAX_CHARS = 20000;
+// An update with the selection that the host refused goes again after this,
+// at most this often in a row
+var SELECTION_RETRY_MS = 1000;
+var SELECTION_RETRY_MAX = 3;
+var SELECTION_COLOR = '#00a8ff';
+var selectedCellIds = [];
+var selectionHighlights = [];
+var selectionContextTimer = null;
+// The chat may have a selection from this viewer: an update with one went out,
+// and no clear the host took since, so clearing it is sent too
+var selectionContextSent = false;
+// The updates with the selection sent so far, and the refused ones sent again
+// in a row (selectionUpdateStarted, selectionUpdateDone)
+var selectionUpdateSeq = 0;
+var selectionRetries = 0;
+var selectionRetryTimer = null;
+// While a rubberband is dragged, the selection from before it: the band's
+// cells are only drawn until it is let go (chatSelectionIds)
+var selectionBandBase = null;
+// What the last update for the diagram had, which the selection is added to
+var modelContextBase = null;
+var selectionBadge = null;
+// The tool of the finished diagram (showViewerTools): 'hand' pans, the
+// default, 'select' is the cursor tool, which selects
+var viewerTool = 'hand';
+var selectionPageXml = null;
+var selectionPageValue = null;
+// What the viewer saw last, for the help button: its tooltip and, after a
+// tap with a finger or a pen, which shows no tooltip, its menu
+// (viewerDiagLines). A user who can't select reads there whether their
+// presses reach the diagram and what the cursor tool made of them (prototype)
+var viewerDiag = { started: Date.now(), resets: 0, pointer: null, presses: 0, moves: 0,
+  outcome: null, chat: null };
+
+// Declared before connect: the SDK lists the app's tools in its
+// capabilities from the handshake on
+if (typeof app.registerTool === 'function')
+{
+  try
+  {
+    app.registerTool('get_selection', {
+      title: 'Selected shapes',
+      description: 'The cells the user has selected in the draw.io diagram shown in the chat, for when they say "this", "these" or "the selected shapes": ' +
+        'per cell its id, type (node or edge), label, whether the user selected it (false for a cell inside a selected container), its container, ' +
+        'the ends of a connector, metadata, style and XML. An empty selection means nothing is selected.',
+      annotations: { readOnlyHint: true }
+    }, function()
+    {
+      var result = currentSelectionResult();
+
+      console.log('[selection] get_selection', result.status, result.selection.length);
+
+      return selectionToolResult(result);
+    });
+  }
+  catch (e)
+  {
+    console.log('[selection] registerTool failed', e && e.message);
+  }
+}
 
 /**
  * Apply layout adjustments for the current display mode. In fullscreen
@@ -2077,20 +2317,24 @@ function drawioFileText(xml)
   return xml;
 }
 
-// The ui/download-file request behind the Download button.
-function drawioFileRequest(xml)
+// The ui/download-file request behind the Export button. The file is
+// diagram.drawio, or selection.drawio (name) when only the marked cells go
+// (exportSubject).
+function drawioFileRequest(xml, name)
 {
   return { contents: [{ type: "resource", resource:
-    { uri: "file:///diagram.drawio", mimeType: "application/vnd.jgraph.mxfile", text: drawioFileText(xml) } }] };
+    { uri: "file:///" + (name || "diagram") + ".drawio", mimeType: "application/vnd.jgraph.mxfile",
+      text: drawioFileText(xml) } }] };
 }
 
-// The ui/download-file request behind the Download menu's image entries:
+// The ui/download-file request behind the Export menu's image entries:
 // an SVG goes as text, a PNG (a data URI) as the base64 blob. Both carry the
 // .drawio file (exportPng, exportSvg), so they are named as draw.io names
-// such files, diagram.drawio.png and diagram.drawio.svg.
-function imageFileRequest(format, data)
+// such files, diagram.drawio.png and diagram.drawio.svg (selection.drawio.png
+// and selection.drawio.svg for the marked cells, name).
+function imageFileRequest(format, data, name)
 {
-  var resource = { uri: "file:///diagram.drawio." + format };
+  var resource = { uri: "file:///" + (name || "diagram") + ".drawio." + format };
 
   if (format === "png")
   {
@@ -2106,26 +2350,26 @@ function imageFileRequest(format, data)
   return { contents: [{ type: "resource", resource: resource }] };
 }
 
-// The image formats the Download and Copy menus offer, from what the host
+// The image formats the Export and Copy menus offer, from what the host
 // declares (caps, its MCP Apps capabilities) and what the browser can do. A
 // host that lacks something gets no entry for it, and an arrow without
-// entries is hidden: no host is recognized by name. Download needs the
+// entries is hidden: no host is recognized by name. Export needs the
 // host's downloadFile; Copy as Image and Copy as SVG need the host to grant
 // clipboardWrite and the browser to write a ClipboardItem. PNG needs a canvas
 // that an SVG with HTML labels doesn't taint (Editor.useCanvasForExport).
 function toolbarMenuFormats(caps, browser)
 {
-  var download = [];
+  var files = [];
   var copy = [];
 
   if (caps != null && caps.downloadFile != null)
   {
     if (browser.canvasExport)
     {
-      download.push("png");
+      files.push("png");
     }
 
-    download.push("svg");
+    files.push("svg");
   }
 
   var clipboardGranted = caps != null && caps.sandbox != null &&
@@ -2141,16 +2385,18 @@ function toolbarMenuFormats(caps, browser)
     copy.push("svg");
   }
 
-  return { download: download, copy: copy };
+  return { export: files, copy: copy };
 }
 
-// The entries of the Download and Copy menus, in draw.io's words (its Edit
-// menu has Copy, Copy as Image, Copy as SVG; its files are .drawio, PNG,
-// SVG). The first entry does what a click on the button does and is marked
-// as the default; the image formats (formats, from toolbarMenuFormats)
-// follow. A menu without an image format gets no entries, so its arrow stays
-// hidden: the default alone would only repeat the button.
-function toolbarMenuEntries(formats)
+// The entries of the Export and Copy menus, in draw.io's words (its Edit
+// menu has Copy, Copy as Image, Copy as SVG; its File menu has Export as,
+// with PNG and SVG among the formats; the files are .drawio, PNG, SVG). The
+// first entry does what a click on the button does and is marked as the
+// default; the image formats (formats, from toolbarMenuFormats) follow. A
+// menu without an image format gets no entries, so its arrow stays hidden:
+// the default alone would only repeat the button. While cells are marked
+// (selected), every entry takes only them and says so.
+function toolbarMenuEntries(formats, selected)
 {
   function entries(defaultEntry, imageFormats, labels)
   {
@@ -2165,11 +2411,47 @@ function toolbarMenuEntries(formats)
     }));
   }
 
+  if (selected)
+  {
+    return {
+      export: entries({ action: "drawio", label: "Export selection as .drawio", isDefault: true },
+        formats.export, { png: "Export selection as PNG", svg: "Export selection as SVG" }),
+      copy: entries({ action: "xml", label: "Copy selection as XML", isDefault: true },
+        formats.copy, { png: "Copy selection as Image", svg: "Copy selection as SVG" })
+    };
+  }
+
   return {
-    download: entries({ action: "drawio", label: "Download .drawio", isDefault: true },
-      formats.download, { png: "Download PNG", svg: "Download SVG" }),
+    export: entries({ action: "drawio", label: "Export as .drawio", isDefault: true },
+      formats.export, { png: "Export as PNG", svg: "Export as SVG" }),
     copy: entries({ action: "xml", label: "Copy as XML", isDefault: true },
       formats.copy, { png: "Copy as Image", svg: "Copy as SVG" })
+  };
+}
+
+// The tooltips and accessible names of Copy and Export and their arrows,
+// by button id. With nothing marked (count 0) they are those of the HTML:
+// both take the whole diagram. While cells are marked they say that only the
+// marked cells go, and how many.
+function exportButtonTitles(count)
+{
+  if (count == 0)
+  {
+    return {
+      "copy-xml-btn": { title: "Copy diagram XML to clipboard", label: "Copy XML" },
+      "copy-menu-btn": { title: "More ways to copy", label: "More ways to copy" },
+      "export-btn": { title: "Export as a draw.io file", label: "Export" },
+      "export-menu-btn": { title: "More ways to export", label: "More ways to export" }
+    };
+  }
+
+  var shapes = (count == 1) ? "1 shape" : count + " shapes";
+
+  return {
+    "copy-xml-btn": { title: "Copy selection (" + shapes + ") as XML", label: "Copy selection as XML" },
+    "copy-menu-btn": { title: "More ways to copy the selection", label: "More ways to copy the selection" },
+    "export-btn": { title: "Export selection (" + shapes + ") as a draw.io file", label: "Export selection" },
+    "export-menu-btn": { title: "More ways to export the selection", label: "More ways to export the selection" }
   };
 }
 
@@ -2382,6 +2664,9 @@ function commitDiagramXml(xml)
   currentXml = out;
   drawioEditUrl = generateDrawioEditUrl(out);
   setOpenInAppUrl(drawioEditUrl);
+  // The selection follows the diagram: cells it no longer has are dropped,
+  // and the update below carries what is left
+  refreshSelectionHighlights();
   scheduleModelContext(xml);
 }
 
@@ -3766,23 +4051,45 @@ function sendModelContext(xml, mermaidText, layoutState, routed, described, layo
     modelContextSent, MODEL_CONTEXT_MAX_CHARS, described, layoutKey, sourceFormat);
   var report = safeLayoutCheck(streamGraph);
   var text = modelContextTextWithCheck(report, xmlText);
+  // The user's selection goes with every update, which replaces the last one
+  var selectionText = selectionContextBlockText();
 
-  if (text == null)
+  modelContextBase = (text != null) ? [{ type: 'text', text: text }] : null;
+
+  if (text == null && selectionText == null)
   {
     updateFixLayoutChip(report);
     console.log('[model-context] not sent', xml != null ? xml.length : 0);
     return;
   }
 
+  var content = modelContextWithSelection(modelContextBase, selectionText);
+  var length = modelContextPlainText(content).length;
+
+  var selectionCount = chatSelectionIds().length;
+
   if (caps != null && caps.updateModelContext != null)
   {
     modelContextSent = modelContextSent || xmlText != null;
+
+    var selectionSeq = (selectionText != null) ? selectionUpdateStarted(selectionCount) : null;
+
     // Set before the chip shows, so a click waits for this update
-    modelContextInFlight = app.updateModelContext({ content: [{ type: 'text', text: text }] }).then(function()
+    modelContextInFlight = app.updateModelContext({ content: content }).then(function()
     {
-      console.log('[model-context] updated', text.length);
+      if (selectionSeq != null)
+      {
+        selectionUpdateDone(selectionSeq, selectionCount, true);
+      }
+
+      console.log('[model-context] updated', length);
     }, function(e)
     {
+      if (selectionSeq != null)
+      {
+        selectionUpdateDone(selectionSeq, selectionCount, false);
+      }
+
       console.log('[model-context] update failed', e && e.message);
     });
   }
@@ -3790,8 +4097,14 @@ function sendModelContext(xml, mermaidText, layoutState, routed, described, layo
   else if (window.openai != null && typeof window.openai.setWidgetState === 'function')
   {
     modelContextSent = modelContextSent || xmlText != null;
-    window.openai.setWidgetState({ modelContent: text });
-    console.log('[model-context] widget state', text.length);
+
+    if (selectionText != null)
+    {
+      selectionUpdateDone(selectionUpdateStarted(selectionCount), selectionCount, true);
+    }
+
+    window.openai.setWidgetState({ modelContent: modelContextPlainText(content) });
+    console.log('[model-context] widget state', length);
   }
   else
   {
@@ -3863,29 +4176,1277 @@ function sendModelContextWithImage(xml, mermaidText, layoutState, routed, descri
 
     var report = safeLayoutCheck(streamGraph);
     var content = modelContextContent(img, report, text, described);
+    // The user's selection goes with every update, which replaces the last one
+    var selectionText = selectionContextBlockText();
 
-    if (content.length == 0)
+    modelContextBase = content;
+
+    if (content.length == 0 && selectionText == null)
     {
       updateFixLayoutChip(report);
       console.log('[model-context] not sent', xml != null ? xml.length : 0);
       return;
     }
 
+    content = modelContextWithSelection(content, selectionText);
     modelContextSent = modelContextSent || text != null;
+
+    var selectionCount = chatSelectionIds().length;
+    var selectionSeq = (selectionText != null) ? selectionUpdateStarted(selectionCount) : null;
 
     // Set before the chip shows, so a click waits for this update
     modelContextInFlight = app.updateModelContext({ content: content }).then(function()
     {
+      if (selectionSeq != null)
+      {
+        selectionUpdateDone(selectionSeq, selectionCount, true);
+      }
+
       console.log('[model-context] updated with image', img != null ? (img.width + 'x' + img.height +
         ' ' + img.data.length + ' b64 chars ' + img.ms + ' ms') : 'none', 'text', text != null ? text.length : 0,
         'viewer', window.__DRAWIO_BUILD);
     }, function(e)
     {
+      if (selectionSeq != null)
+      {
+        selectionUpdateDone(selectionSeq, selectionCount, false);
+      }
+
       console.log('[model-context] update with image failed', e && e.message);
     });
     updateFixLayoutChip(report);
   });
 }
+
+// --- The user's selection (see get_selection above) ---
+
+// The ids selected after a click with the cursor tool on hitId: the cell is
+// marked or unmarked, so several are selected by clicking each, and a click
+// on the background (null) clears the selection
+function selectionAfterClick(ids, hitId)
+{
+  if (hitId == null)
+  {
+    return [];
+  }
+
+  var index = ids.indexOf(hitId);
+
+  if (index >= 0)
+  {
+    return ids.slice(0, index).concat(ids.slice(index + 1));
+  }
+
+  return ids.concat([hitId]);
+}
+
+// The ids selected after a rubberband: what was selected, and the cells it
+// touched added after them
+function selectionAfterRubberband(ids, hitIds)
+{
+  return ids.concat(hitIds.filter(function(id)
+  {
+    return ids.indexOf(id) < 0;
+  }));
+}
+
+// Two rectangles ({ x, y, width, height }) overlap or touch
+function rectsOverlap(a, b)
+{
+  return a.x <= b.x + b.width && b.x <= a.x + a.width &&
+    a.y <= b.y + b.height && b.y <= a.y + a.height;
+}
+
+// The rectangle a lies wholly inside b, its edges included
+function rectInside(a, b)
+{
+  return b.x <= a.x && b.y <= a.y && a.x + a.width <= b.x + b.width &&
+    a.y + a.height <= b.y + b.height;
+}
+
+// A cell the rubberband takes only whole: a lane or swimlane (also an empty
+// one), a container, or any cell with cells inside (a group, a table), from
+// its computed style and its number of children
+function isContainerCell(style, childCount)
+{
+  return childCount > 0 || (style != null && (style.shape == 'swimlane' || style.container == '1'));
+}
+
+// The line from p to q crosses or touches the rectangle (Liang-Barsky)
+function segmentHitsRect(p, q, r)
+{
+  var t0 = 0;
+  var t1 = 1;
+  var dx = q.x - p.x;
+  var dy = q.y - p.y;
+  var checks = [[-dx, p.x - r.x], [dx, r.x + r.width - p.x], [-dy, p.y - r.y], [dy, r.y + r.height - p.y]];
+
+  for (var i = 0; i < checks.length; i++)
+  {
+    var d = checks[i][0];
+    var n = checks[i][1];
+
+    if (d == 0)
+    {
+      if (n < 0)
+      {
+        return false;
+      }
+    }
+    else
+    {
+      var t = n / d;
+
+      if (d < 0)
+      {
+        t0 = Math.max(t0, t);
+      }
+      else
+      {
+        t1 = Math.min(t1, t);
+      }
+
+      if (t0 > t1)
+      {
+        return false;
+      }
+    }
+  }
+
+  return true;
+}
+
+// The line a curved connector (curved=1) draws through its points, as
+// mxPolyline.paintCurvedLine paints it: quadratic curves bent by the inner
+// points, from the middle between two of them to the next middle, each as
+// short straight pieces
+function curvedLinePoints(points)
+{
+  var n = points.length;
+
+  if (n < 3)
+  {
+    return points.slice();
+  }
+
+  var result = [points[0]];
+  var start = points[0];
+
+  function curve(from, bend, to)
+  {
+    for (var k = 1; k <= 12; k++)
+    {
+      var t = k / 12;
+      var u = 1 - t;
+
+      result.push({ x: u * u * from.x + 2 * u * t * bend.x + t * t * to.x,
+        y: u * u * from.y + 2 * u * t * bend.y + t * t * to.y });
+    }
+  }
+
+  for (var i = 1; i < n - 2; i++)
+  {
+    var middle = { x: (points[i].x + points[i + 1].x) / 2, y: (points[i].y + points[i + 1].y) / 2 };
+
+    curve(start, points[i], middle);
+    start = middle;
+  }
+
+  curve(start, points[n - 2], points[n - 1]);
+
+  return result;
+}
+
+// The corners of a shape turned by degrees about its middle, clockwise as
+// draw.io turns it (rotation in its style), in order around it
+function turnedCorners(x, y, width, height, degrees)
+{
+  var angle = degrees * Math.PI / 180;
+  var cos = Math.cos(angle);
+  var sin = Math.sin(angle);
+  var cx = x + width / 2;
+  var cy = y + height / 2;
+
+  return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(function(k)
+  {
+    var dx = k[0] * width / 2;
+    var dy = k[1] * height / 2;
+
+    return { x: cx + dx * cos - dy * sin, y: cy + dx * sin + dy * cos };
+  });
+}
+
+// The shape with these corners touches the rectangle r: one of its sides
+// crosses r, or r lies inside it
+function cornersTouchRect(corners, r)
+{
+  for (var i = 0; i < corners.length; i++)
+  {
+    if (segmentHitsRect(corners[i], corners[(i + 1) % corners.length], r))
+    {
+      return true;
+    }
+  }
+
+  // r's corner inside the shape, counted by crossings
+  var inside = false;
+
+  for (var j = 0, k = corners.length - 1; j < corners.length; k = j++)
+  {
+    var a = corners[j];
+    var b = corners[k];
+
+    if ((a.y > r.y) != (b.y > r.y) && r.x < (b.x - a.x) * (r.y - a.y) / (b.y - a.y) + a.x)
+    {
+      inside = !inside;
+    }
+  }
+
+  return inside;
+}
+
+// The box around the corners
+function cornersBounds(corners)
+{
+  var xs = corners.map(function(p) { return p.x; });
+  var ys = corners.map(function(p) { return p.y; });
+  var x = Math.min.apply(null, xs);
+  var y = Math.min.apply(null, ys);
+
+  return { x: x, y: y, width: Math.max.apply(null, xs) - x, height: Math.max.apply(null, ys) - y };
+}
+
+// The ids of the cells a rubberband takes, in the order given. A cell is
+// { id, x, y, width, height } for a shape and { id, points } for a line, the
+// points as drawn (curvedLinePoints for a curved one); a turned shape has
+// its corners as drawn in corners (turnedCorners).
+// Shapes and lines are taken when the band touches them, also only partly,
+// and the box of their label ({ x, y, width, height } in label) counts as the
+// cell. container: true marks a lane, a group or another cell with cells
+// inside (isContainerCell): it is taken only when the band holds it whole, so
+// a band drawn inside it or across it takes the cells in it, not the
+// container.
+function cellsInRubberband(cells, band)
+{
+  var ids = [];
+
+  for (var i = 0; i < cells.length; i++)
+  {
+    var cell = cells[i];
+    var hit = false;
+
+    if (cell.container)
+    {
+      hit = rectInside((cell.corners != null) ? cornersBounds(cell.corners) : cell, band);
+    }
+    else if (cell.label != null && rectsOverlap(cell.label, band))
+    {
+      hit = true;
+    }
+    else if (cell.points != null)
+    {
+      for (var j = 1; j < cell.points.length && !hit; j++)
+      {
+        hit = segmentHitsRect(cell.points[j - 1], cell.points[j], band);
+      }
+    }
+    else if (cell.corners != null)
+    {
+      hit = cornersTouchRect(cell.corners, band);
+    }
+    else
+    {
+      hit = rectsOverlap(cell, band);
+    }
+
+    if (hit)
+    {
+      ids.push(cell.id);
+    }
+  }
+
+  return ids;
+}
+
+// The label as the user reads it, in full: HTML labels as their text
+function selectionLabel(graph, cell)
+{
+  var label = null;
+
+  try
+  {
+    label = graph.getLabel(cell);
+  }
+  catch (e)
+  {
+    label = null;
+  }
+
+  var text = (label == null) ? '' : String(label);
+
+  if (graph.isHtmlLabel(cell) && text.indexOf('<') >= 0)
+  {
+    var breaks = ['<br>', '<br/>', '<br />', '<BR>'];
+
+    for (var i = 0; i < breaks.length; i++)
+    {
+      text = text.split(breaks[i]).join(String.fromCharCode(10));
+    }
+
+    try
+    {
+      // DOMParser runs no scripts and loads no images
+      text = new DOMParser().parseFromString(text, 'text/html').body.textContent || '';
+    }
+    catch (e)
+    {
+      // keeps the markup
+    }
+  }
+
+  return text.trim();
+}
+
+// The cell's own XML as draw.io writes it, without its children
+function selectionCellXml(cell)
+{
+  try
+  {
+    var enc = new mxCodec(mxUtils.createXmlDocument());
+
+    return mxUtils.getXml(enc.encode(cell));
+  }
+  catch (e)
+  {
+    return null;
+  }
+}
+
+// The page shown: the first diagram of the file, the only one the viewer shows
+function selectionPage(xml)
+{
+  if (xml !== selectionPageXml)
+  {
+    selectionPageXml = xml;
+    selectionPageValue = { index: 0 };
+
+    try
+    {
+      var doc = new DOMParser().parseFromString(xml, 'text/xml');
+      var diagram = doc.getElementsByTagName('diagram')[0];
+
+      if (diagram != null)
+      {
+        var page = {};
+
+        if (diagram.getAttribute('id'))
+        {
+          page.id = diagram.getAttribute('id');
+        }
+
+        if (diagram.getAttribute('name'))
+        {
+          page.name = diagram.getAttribute('name');
+        }
+
+        page.index = 0;
+        selectionPageValue = page;
+      }
+    }
+    catch (e)
+    {
+      // no page name
+    }
+  }
+
+  return Object.assign({}, selectionPageValue);
+}
+
+// The selection the chat and get_selection get: while a rubberband is
+// dragged, the one from before it, since the band's cells are only drawn
+function chatSelectionIds()
+{
+  return (selectionBandBase != null) ? selectionBandBase : selectedCellIds;
+}
+
+// The selection as get_selection returns it and the model context carries it
+function currentSelectionResult()
+{
+  if (streamGraph == null || currentXml == null)
+  {
+    return { status: 'unavailable', reason: 'no diagram is shown yet', selection: [] };
+  }
+
+  var graph = streamGraph;
+  var model = graph.getModel();
+  var ids = chatSelectionIds();
+  var cells = [];
+
+  for (var i = 0; i < ids.length; i++)
+  {
+    var cell = model.getCell(ids[i]);
+
+    if (cell != null)
+    {
+      cells.push(cell);
+    }
+  }
+
+  var described = describeSelection(model, cells, {
+    label: function(c)
+    {
+      return selectionLabel(graph, c);
+    },
+    xml: selectionCellXml
+  });
+  var result = { status: 'ok', page: selectionPage(currentXml), selection: described.selection };
+
+  if (described.omittedCells != null)
+  {
+    result.omittedCells = described.omittedCells;
+  }
+
+  return fitSelection(result, SELECTION_MAX_CHARS);
+}
+
+// What the model reads with the next message: what the selection means,
+// then the selection as get_selection returns it. count: the cells the user
+// selected, which a selection too long for the model has fewer of
+// (fitSelection)
+function selectionContextText(result, count)
+{
+  var text;
+
+  if (count == 0)
+  {
+    text = 'The user has nothing selected in the draw.io diagram shown in the chat any more: ' +
+      'the cells they had selected before are no longer selected.';
+  }
+  else
+  {
+    text = 'The user has selected ' + ((count == 1) ? 'one cell' : count + ' cells') +
+      ' in the draw.io diagram shown in the chat. When they say "this", "these" or "the selected" shapes, they mean ' +
+      ((count == 1) ? 'it' : 'these cells') + '. Below is the selection as the tool get_selection of the diagram returns it ' +
+      '(selected: false for a cell that is only there because its container is selected); call that tool for the current selection. ' +
+      'To change these cells, keep their ids.';
+
+    if (result.omittedCells > 0)
+    {
+      text += ' The selection is too long to pass on whole: it leaves out ' + result.omittedCells +
+        ((result.omittedCells == 1) ? ' cell' : ' cells') + ' (omittedCells), selected ones or cells inside selected containers.';
+    }
+  }
+
+  return text + '\\n\\n' + JSON.stringify(result);
+}
+
+// The diagram's own context with the selection added: the host keeps only
+// the last update, so the selection can't go out on its own
+function modelContextWithSelection(base, selectionText)
+{
+  var content = (base != null) ? base.slice() : [];
+
+  if (selectionText != null)
+  {
+    content.push({ type: 'text', text: selectionText });
+  }
+
+  return content;
+}
+
+// The selection's block for the next update, or null without a selection
+// and without one sent before
+function selectionContextBlockText()
+{
+  var ids = chatSelectionIds();
+
+  if (ids.length == 0 && !selectionContextSent)
+  {
+    return null;
+  }
+
+  var result = currentSelectionResult();
+
+  return selectionContextText(result, (result.status === 'ok') ? ids.length : 0);
+}
+
+// An update with the selection goes out: the chat may have a selection from
+// now on, and has none only once the host took a clear (selectionUpdateDone)
+function selectionUpdateStarted(count)
+{
+  selectionUpdateSeq++;
+
+  if (count > 0)
+  {
+    selectionContextSent = true;
+  }
+
+  return selectionUpdateSeq;
+}
+
+// The host took the update, or refused it: a refused one goes again, with
+// the selection as it is then, unless a newer one went out meanwhile. The
+// retry of the newest refused update replaces one still pending, which
+// waits for an older update and would send nothing
+function selectionUpdateDone(seq, count, ok)
+{
+  if (seq !== selectionUpdateSeq)
+  {
+    return;
+  }
+
+  if (ok)
+  {
+    selectionRetries = 0;
+
+    if (count == 0)
+    {
+      selectionContextSent = false;
+    }
+  }
+  else if (selectionContextSent && selectionRetries < SELECTION_RETRY_MAX)
+  {
+    if (selectionRetryTimer != null)
+    {
+      clearTimeout(selectionRetryTimer);
+    }
+
+    selectionRetries++;
+    selectionRetryTimer = setTimeout(function()
+    {
+      selectionRetryTimer = null;
+
+      if (seq === selectionUpdateSeq)
+      {
+        scheduleSelectionContext();
+      }
+    }, SELECTION_RETRY_MS);
+  }
+}
+
+// The texts of an update as one, for ChatGPT's widget state
+function modelContextPlainText(content)
+{
+  var texts = [];
+
+  for (var i = 0; i < content.length; i++)
+  {
+    if (content[i].type === 'text')
+    {
+      texts.push(content[i].text);
+    }
+  }
+
+  return texts.join('\\n\\n');
+}
+
+function selectionToolResult(result)
+{
+  return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result };
+}
+
+// Sends the diagram's last update again with the selection as it is now
+function sendSelectionContext()
+{
+  var selectionText = selectionContextBlockText();
+
+  if (selectionText == null)
+  {
+    return;
+  }
+
+  var caps = app.getHostCapabilities();
+  var content = modelContextWithSelection(modelContextBase, selectionText);
+  var count = chatSelectionIds().length;
+
+  if (caps != null && caps.updateModelContext != null)
+  {
+    var seq = selectionUpdateStarted(count);
+
+    modelContextInFlight = app.updateModelContext({ content: content }).then(function()
+    {
+      selectionUpdateDone(seq, count, true);
+      console.log('[selection] context updated', count, selectionText.length);
+      noteViewerChat(count + ' marked, sent');
+    }, function(e)
+    {
+      selectionUpdateDone(seq, count, false);
+      console.log('[selection] context update failed', e && e.message);
+      noteViewerChat(count + ' marked, the host refused it: ' + (e && e.message));
+    });
+  }
+  else if (window.openai != null && typeof window.openai.setWidgetState === 'function')
+  {
+    selectionUpdateDone(selectionUpdateStarted(count), count, true);
+    window.openai.setWidgetState({ modelContent: modelContextPlainText(content) });
+    console.log('[selection] widget state', count, selectionText.length);
+    noteViewerChat(count + ' marked, in the widget state');
+  }
+  else
+  {
+    console.log('[selection] no channel', count);
+    noteViewerChat(count + ' marked, but the host has no way to tell the chat');
+  }
+}
+
+function scheduleSelectionContext()
+{
+  if (selectionContextTimer != null)
+  {
+    clearTimeout(selectionContextTimer);
+  }
+
+  selectionContextTimer = setTimeout(function()
+  {
+    selectionContextTimer = null;
+
+    // An update of the diagram is on its way, with the selection
+    if (modelContextTimer == null)
+    {
+      sendSelectionContext();
+    }
+  }, SELECTION_CONTEXT_DELAY_MS);
+}
+
+function sameIds(a, b)
+{
+  return a.length == b.length && a.every(function(id, i) { return id === b[i]; });
+}
+
+// preview: only drawn, while a rubberband is dragged; the model is told
+// when it ends
+function setSelection(ids, preview)
+{
+  if (sameIds(ids, selectedCellIds))
+  {
+    return;
+  }
+
+  selectedCellIds = ids;
+  refreshSelectionHighlights();
+
+  if (!preview)
+  {
+    selectionRetries = 0;
+    console.log('[selection]', selectedCellIds.length, JSON.stringify(selectedCellIds.slice(0, 10)));
+    scheduleSelectionContext();
+  }
+}
+
+// Draws the selection again on the graph shown, dropping the cells it no
+// longer has (after a change of the diagram)
+function refreshSelectionHighlights()
+{
+  for (var i = 0; i < selectionHighlights.length; i++)
+  {
+    try
+    {
+      selectionHighlights[i].destroy();
+    }
+    catch (e)
+    {
+      // the graph is gone
+    }
+  }
+
+  selectionHighlights = [];
+
+  if (streamGraph == null)
+  {
+    selectedCellIds = [];
+  }
+  else
+  {
+    var graph = streamGraph;
+    var model = graph.getModel();
+
+    selectedCellIds = selectedCellIds.filter(function(id)
+    {
+      return model.getCell(id) != null;
+    });
+
+    if (typeof mxCellHighlight !== 'undefined')
+    {
+      selectedCellIds.forEach(function(id)
+      {
+        var state = graph.view.getState(model.getCell(id));
+
+        if (state != null)
+        {
+          var highlight = new mxCellHighlight(graph, SELECTION_COLOR, 3, false);
+
+          highlight.highlight(state);
+
+          // Clicks go to the shape under it
+          if (highlight.shape != null && highlight.shape.node != null)
+          {
+            highlight.shape.node.style.pointerEvents = 'none';
+          }
+
+          selectionHighlights.push(highlight);
+        }
+      });
+    }
+  }
+
+  updateSelectionBadge();
+  updateExportButtons();
+}
+
+// The badge says how many cells are marked and what they are for: the chat
+// can see them (in its context, or with get_selection). It takes the longest text that needs at
+// most half the diagram's width (SELECTION_BADGE_ENDINGS), measured, and
+// says the rest in its tooltip.
+var SELECTION_BADGE_ENDINGS = [
+  function() { return ' · Ask about your selection'; },
+  function(count) { return (count == 1) ? ' · Ask about it' : ' · Ask about them'; },
+  function() { return ''; }];
+
+function selectionBadgeTitle(count)
+{
+  var them = (count == 1) ? 'it' : 'them';
+
+  return 'The chat can see the ' + ((count == 1) ? 'marked shape' : count + ' marked shapes') +
+    ': ask about ' + them + ', or ask to change ' + them + '.';
+}
+
+function updateSelectionBadge()
+{
+  var count = selectedCellIds.length;
+
+  if (count == 0)
+  {
+    if (selectionBadge != null)
+    {
+      selectionBadge.style.display = 'none';
+    }
+
+    return;
+  }
+
+  if (selectionBadge == null)
+  {
+    // A span: the container's divs are stretched to its size
+    selectionBadge = document.createElement('span');
+    selectionBadge.className = 'selection-badge';
+    selectionBadge.setAttribute('role', 'status');
+
+    // Its presses stop here: a click to read it neither marks nor clears
+    ['pointerdown', 'pointerup', 'pointermove', 'touchstart', 'mousedown', 'dblclick'].forEach(function(name)
+    {
+      selectionBadge.addEventListener(name, function(e)
+      {
+        e.stopPropagation();
+      });
+    });
+  }
+
+  if (selectionBadge.parentNode !== containerEl)
+  {
+    containerEl.appendChild(selectionBadge);
+  }
+
+  selectionBadge.style.display = '';
+  selectionBadge.title = selectionBadgeTitle(count);
+
+  var room = (containerEl.clientWidth - 16) / 2;
+
+  for (var i = 0; i < SELECTION_BADGE_ENDINGS.length; i++)
+  {
+    selectionBadge.textContent = count + ' selected' + SELECTION_BADGE_ENDINGS[i](count);
+
+    if (selectionBadge.offsetWidth <= room)
+    {
+      break;
+    }
+  }
+}
+
+// A narrower or wider frame may take another text
+window.addEventListener('resize', function()
+{
+  if (selectedCellIds.length > 0)
+  {
+    updateSelectionBadge();
+  }
+});
+
+// A cell the user can select: not the root, not a layer
+function isSelectableCell(graph, cell)
+{
+  var model = graph.getModel();
+  var parent = (cell != null) ? model.getParent(cell) : null;
+
+  return parent != null && model.getParent(parent) != null;
+}
+
+// The cell under the pointer: the shape or label the click landed on, else
+// the cell draw.io finds at that point (a line hit beside its stroke)
+function selectableCellAt(graph, target, clientX, clientY)
+{
+  var owners = new Map();
+
+  graph.view.states.visit(function(id, state)
+  {
+    if (state.shape != null && state.shape.node != null)
+    {
+      owners.set(state.shape.node, state.cell);
+    }
+
+    if (state.text != null && state.text.node != null)
+    {
+      owners.set(state.text.node, state.cell);
+    }
+  });
+
+  for (var node = target; node != null && node !== containerEl; node = node.parentNode)
+  {
+    var owner = owners.get(node);
+
+    if (owner != null)
+    {
+      return isSelectableCell(graph, owner) ? owner : null;
+    }
+  }
+
+  var svg = graph.container.querySelector('svg');
+
+  if (svg == null)
+  {
+    return null;
+  }
+
+  var rect = svg.getBoundingClientRect();
+  var vis = readVisibleTransform(svg);
+  var s = (vis != null) ? vis.scale : 1;
+  var tolerance = graph.tolerance;
+  var cell = null;
+
+  try
+  {
+    graph.tolerance = Math.max(tolerance, 6 / s);
+    cell = graph.getCellAt((clientX - rect.left) / s, (clientY - rect.top) / s);
+  }
+  catch (e)
+  {
+    cell = null;
+  }
+  finally
+  {
+    graph.tolerance = tolerance;
+  }
+
+  return isSelectableCell(graph, cell) ? cell : null;
+}
+
+// The viewer is reset (endStreaming): the selection goes, and a chat that
+// may have marks from it is told they are gone, while the graph is still
+// there to say on which page
+function clearSelectionState()
+{
+  if (selectionContextTimer != null)
+  {
+    clearTimeout(selectionContextTimer);
+    selectionContextTimer = null;
+  }
+
+  if (selectionRetryTimer != null)
+  {
+    clearTimeout(selectionRetryTimer);
+    selectionRetryTimer = null;
+  }
+
+  selectedCellIds = [];
+  selectionBandBase = null;
+  selectionRetries = 0;
+  refreshSelectionHighlights();
+  modelContextBase = null;
+
+  if (selectionContextSent)
+  {
+    sendSelectionContext();
+  }
+}
+
+// The cells a rubberband over the given part of the page (client
+// coordinates) touches, in the order of the model
+function cellsUnderRubberband(graph, left, top, right, bottom)
+{
+  var svg = graph.container.querySelector('svg');
+
+  if (svg == null)
+  {
+    return [];
+  }
+
+  var rect = svg.getBoundingClientRect();
+  var vis = readVisibleTransform(svg);
+  var s = (vis != null) ? vis.scale : 1;
+  var band = { x: (left - rect.left) / s, y: (top - rect.top) / s, width: (right - left) / s, height: (bottom - top) / s };
+  var model = graph.getModel();
+  var cells = [];
+
+  (function visit(cell)
+  {
+    var state = graph.view.getState(cell);
+    var count = model.getChildCount(cell);
+
+    if (state != null && isSelectableCell(graph, cell))
+    {
+      var label = (state.text != null && state.text.boundingBox != null) ? state.text.boundingBox : null;
+
+      if (model.isEdge(cell))
+      {
+        var points = (state.absolutePoints || []).filter(function(p)
+        {
+          return p != null;
+        });
+
+        // As mxPolyline paints it
+        if (state.style != null && state.style.curved == 1)
+        {
+          points = curvedLinePoints(points);
+        }
+
+        cells.push({ id: String(cell.id), label: label, points: points });
+      }
+      else
+      {
+        var entry = { id: String(cell.id), label: label, x: state.x, y: state.y, width: state.width,
+          height: state.height, container: isContainerCell(state.style, count) };
+        var rotation = (state.style != null) ? Number(state.style.rotation) || 0 : 0;
+
+        if (rotation % 360 != 0)
+        {
+          entry.corners = turnedCorners(state.x, state.y, state.width, state.height, rotation);
+        }
+
+        cells.push(entry);
+      }
+    }
+
+    for (var i = 0; i < count; i++)
+    {
+      visit(model.getChildAt(cell, i));
+    }
+  })(model.getRoot());
+
+  return cellsInRubberband(cells, band);
+}
+
+// The tools of the finished diagram, the first group of the toolbar: the hand
+// (pan, the default; nothing is selected) and the cursor, which selects. The
+// group shows once the diagram takes presses, and the hand is pressed until
+// the user picks the cursor.
+var toolGroupEl = document.getElementById('tool-group');
+
+document.getElementById('hand-tool-btn').addEventListener('click', function()
+{
+  setViewerTool('hand');
+  noteViewerOutcome('hand tool on');
+});
+
+document.getElementById('select-tool-btn').addEventListener('click', function()
+{
+  setViewerTool('select');
+  noteViewerOutcome('cursor tool on');
+});
+
+function showViewerTools()
+{
+  toolGroupEl.style.display = '';
+  setViewerTool(viewerTool);
+}
+
+function hideViewerTools()
+{
+  toolGroupEl.style.display = 'none';
+}
+
+function setViewerTool(tool)
+{
+  viewerTool = tool;
+  containerEl.classList.toggle('select-tool', tool === 'select');
+  document.getElementById('hand-tool-btn').setAttribute('aria-pressed', String(tool === 'hand'));
+  document.getElementById('select-tool-btn').setAttribute('aria-pressed', String(tool === 'select'));
+}
+
+// The cursor tool on the finished diagram (customViewerInteractive): a press
+// with the mouse, a finger or a pen that moves less than its tap slop is a
+// click, which marks or unmarks the cell under it or, on the background,
+// clears the selection; a longer drag with the mouse or a pen draws a
+// rubberband that adds every cell it touches. A finger only taps: its drag
+// scrolls the chat or pans, as with the hand tool, which leaves touch and pen
+// alone. A finger or a pen moves a little while it taps, more than a mouse
+// does while it clicks, so their slop is wider.
+var TAP_SLOP_PX = { mouse: 4, pen: 10, touch: 10 };
+
+(function()
+{
+  var down = null;
+  var band = null;
+
+  // From the press to the pointer, inside the diagram's frame: the pointer
+  // can leave it (the press captures it), and the cells beyond its edge are
+  // hidden, for instance under the toolbar
+  function bandBounds(press, e)
+  {
+    var rect = containerEl.getBoundingClientRect();
+    var left = rect.left + containerEl.clientLeft;
+    var top = rect.top + containerEl.clientTop;
+    var x = Math.max(left, Math.min(left + containerEl.clientWidth, e.clientX));
+    var y = Math.max(top, Math.min(top + containerEl.clientHeight, e.clientY));
+
+    return { left: Math.min(press.x, x), top: Math.min(press.y, y),
+      right: Math.max(press.x, x), bottom: Math.max(press.y, y) };
+  }
+
+  function drawBand(b)
+  {
+    if (band == null)
+    {
+      band = document.createElement('span');
+      band.className = 'rubberband';
+    }
+
+    if (band.parentNode !== containerEl)
+    {
+      containerEl.appendChild(band);
+    }
+
+    var rect = containerEl.getBoundingClientRect();
+
+    band.style.left = (b.left - rect.left - containerEl.clientLeft) + 'px';
+    band.style.top = (b.top - rect.top - containerEl.clientTop) + 'px';
+    band.style.width = (b.right - b.left) + 'px';
+    band.style.height = (b.bottom - b.top) + 'px';
+    band.hidden = false;
+  }
+
+  function hideBand()
+  {
+    if (band != null)
+    {
+      band.hidden = true;
+    }
+  }
+
+  // The base selection and what the band touches now
+  function bandSelection(press, e)
+  {
+    var b = bandBounds(press, e);
+
+    drawBand(b);
+
+    return selectionAfterRubberband(press.base, cellsUnderRubberband(streamGraph, b.left, b.top, b.right, b.bottom));
+  }
+
+  // The press ends: the band goes, and the chat gets the selection again
+  function endPress()
+  {
+    down = null;
+    selectionBandBase = null;
+    hideBand();
+  }
+
+  // Whether the event belongs to the press under way
+  function isPress(e)
+  {
+    return down != null && e.pointerId === down.pointerId;
+  }
+
+  containerEl.addEventListener('pointerdown', function(e)
+  {
+    // Another pointer while one is pressed, such as a finger during a drag
+    // with the mouse or a pen, leaves that press alone
+    if (down != null && e.pointerId !== down.pointerId)
+    {
+      noteViewerOutcome('ignored: another pointer is pressed');
+      return;
+    }
+
+    endPress();
+
+    if (!customViewerInteractive || streamGraph == null)
+    {
+      noteViewerOutcome('ignored: the diagram is not ready');
+      return;
+    }
+
+    if (viewerTool !== 'select')
+    {
+      noteViewerOutcome('hand tool: it pans, the cursor tool marks');
+      return;
+    }
+
+    if (!e.isPrimary || (e.pointerType === 'mouse' && e.button !== 0))
+    {
+      noteViewerOutcome('ignored: ' + ((!e.isPrimary) ? 'not the first finger' : 'mouse button ' + e.button));
+      return;
+    }
+
+    down = { pointerId: e.pointerId, x: e.clientX, y: e.clientY, target: e.target, type: e.pointerType,
+      slop: TAP_SLOP_PX[e.pointerType] || TAP_SLOP_PX.touch, base: selectedCellIds.slice(), moved: false };
+
+    if (e.pointerType !== 'touch')
+    {
+      try { containerEl.setPointerCapture(e.pointerId); } catch (_) {}
+    }
+  });
+
+  containerEl.addEventListener('pointermove', function(e)
+  {
+    if (!isPress(e) || streamGraph == null)
+    {
+      return;
+    }
+
+    if (!down.moved && Math.abs(e.clientX - down.x) < down.slop && Math.abs(e.clientY - down.y) < down.slop)
+    {
+      return;
+    }
+
+    down.moved = true;
+
+    if (down.type !== 'touch')
+    {
+      selectionBandBase = down.base;
+      setSelection(bandSelection(down, e), true);
+    }
+  });
+
+  containerEl.addEventListener('pointerup', function(e)
+  {
+    if (!isPress(e))
+    {
+      return;
+    }
+
+    var press = down;
+
+    try { containerEl.releasePointerCapture(e.pointerId); } catch (_) {}
+    endPress();
+
+    if (streamGraph == null || !customViewerInteractive)
+    {
+      noteViewerOutcome('ignored: the diagram was reset during the press');
+      return;
+    }
+
+    if (press.moved)
+    {
+      if (press.type !== 'touch')
+      {
+        var ids = bandSelection(press, e);
+
+        hideBand();
+        setSelection(ids, true);
+        noteViewerOutcome('rubberband: ' + ids.length + ' marked');
+
+        if (!sameIds(ids, press.base))
+        {
+          console.log('[selection] rubberband', ids.length, JSON.stringify(ids.slice(0, 10)));
+          scheduleSelectionContext();
+        }
+      }
+      else
+      {
+        noteViewerOutcome('finger drag: it scrolls, a tap marks');
+      }
+
+      return;
+    }
+
+    var cell = selectableCellAt(streamGraph, press.target, press.x, press.y);
+    var hitId = (cell != null) ? String(cell.id) : null;
+    var before = selectedCellIds.length;
+
+    setSelection(selectionAfterClick(selectedCellIds, hitId));
+    noteViewerOutcome((hitId == null) ? ((before > 0) ? 'background: cleared' : 'background: nothing there') :
+      ((selectedCellIds.indexOf(hitId) >= 0) ? 'marked ' : 'unmarked ') + hitId);
+  });
+
+  containerEl.addEventListener('pointercancel', function(e)
+  {
+    if (!isPress(e))
+    {
+      return;
+    }
+
+    var press = down;
+
+    noteViewerOutcome((press.type === 'touch') ? 'finger drag: it scrolls, a tap marks' :
+      'cancelled: the browser or the host took the press');
+    endPress();
+
+    // The band's cells were only drawn
+    if (press.moved && press.type !== 'touch')
+    {
+      setSelection(press.base, true);
+    }
+  });
+
+  document.addEventListener('keydown', function(e)
+  {
+    if (e.key === 'Escape' && openMenuBtn == null && (selectedCellIds.length > 0 || down != null))
+    {
+      // A band under way ends too, so the selection from before it isn't
+      // what the chat gets
+      endPress();
+      setSelection([]);
+    }
+  });
+
+  // A pen draws bands, also inline, where a finger's swipe scrolls the chat
+  // (touch-action: pan-y): while a pen is over the diagram with the cursor
+  // tool its touch-action is none (.pen-near), and the touchmoves of a pen
+  // that the browser decided on before that (an Apple Pencil without hover,
+  // a pen pressed) are kept from scrolling, so the browser doesn't cancel
+  // the press
+  function penNear(near)
+  {
+    containerEl.classList.toggle('pen-near', near);
+  }
+
+  ['pointerover', 'pointermove', 'pointerdown'].forEach(function(name)
+  {
+    containerEl.addEventListener(name, function(e)
+    {
+      if (e.pointerType === 'pen')
+      {
+        penNear(viewerTool === 'select');
+      }
+    });
+  });
+
+  containerEl.addEventListener('pointerleave', function(e)
+  {
+    if (e.pointerType === 'pen')
+    {
+      penNear(false);
+    }
+  });
+
+  containerEl.addEventListener('touchmove', function(e)
+  {
+    if (viewerTool !== 'select' || !e.cancelable)
+    {
+      return;
+    }
+
+    var stylus = false;
+
+    for (var i = 0; i < e.touches.length; i++)
+    {
+      stylus = stylus || e.touches[i].touchType === 'stylus';
+    }
+
+    if (stylus || (down != null && down.type === 'pen'))
+    {
+      e.preventDefault();
+    }
+  }, { passive: false });
+})();
 
 /**
  * Serialize the current graph model to draw.io XML. Used after a post-
@@ -7442,6 +9003,15 @@ function endStreaming()
     deferredAnimTimer = null;
   }
 
+  // Before the graph goes: the highlights are drawn on it
+  clearSelectionState();
+  hideViewerTools();
+
+  if (customViewerInteractive)
+  {
+    viewerDiag.resets++;
+  }
+
   if (streamGraph != null)
   {
     streamGraph.destroy();
@@ -7454,6 +9024,7 @@ function endStreaming()
   containerEl.style.height = '';
   streamingInitialized = false;
   customViewerInteractive = false;
+  refreshViewerDiag();
   mermaidEarlyFinalizeFired = false;
   mermaidClassDefFitFired = false;
   lastMergedMermaidText = null;
@@ -7811,8 +9382,10 @@ function initStreamGraphFromXml(xml)
  */
 function enableViewerInteractivity(graph)
 {
+  showViewerTools();
   if (customViewerInteractive) return;
   customViewerInteractive = true;
+  refreshViewerDiag();
   containerEl.classList.add("custom-viewer");
 
   var dragging = false, dragMoved = false;
@@ -7830,6 +9403,9 @@ function enableViewerInteractivity(graph)
     // scroll); pen and other pointer types are ignored.
     if (e.pointerType !== 'mouse') return;
     if (e.button !== 0) return;
+    // The cursor tool selects instead: a click marks, a drag draws a
+    // rubberband, and a double-click doesn't zoom
+    if (viewerTool === 'select') return;
 
     // Manual double-click detection — the browser's dblclick event
     // fires unreliably once we call setPointerCapture, and we want
@@ -8436,11 +10012,207 @@ function resizeContainerToFit()
 }
 
 /**
- * Compute the (scale, tx, ty) that fits the whole diagram centered in
- * the current container. Mirrors the math in streamFollowNewCells for
- * the empty-recent-queue case.
+ * The part of the card the user sees: the last report of an
+ * IntersectionObserver on the container, { top, bottom, left, right } in
+ * px from the top left of its border box with the box's size then, or
+ * null before the first report and while none of it shows. With the
+ * implicit root the report is clipped by every frame and scrolling
+ * element around the card, also across origins. Inline, the host's chat
+ * scrolls the card, and Claude.ai leaves the chat at its end after
+ * fullscreen, so the top of a tall card is above what the chat shows:
+ * Fit and 1:1 placed the diagram in the whole card, with its title and
+ * first shapes out of sight and the visible part empty at the bottom.
  */
-function computeFitWholeTransform()
+var containerSeen = null;
+var containerSeenTimer = null;
+
+// Thresholds every half percent, so a report comes every few px of
+// scrolling (4 px on an 800 px card)
+var CONTAINER_SEEN_STEPS = 200;
+
+// A visible part smaller than this is too small to fit into: Fit and
+// 1:1 use the whole card then, as before
+var VISIBLE_AREA_MIN = 160;
+
+// The observer, and what waits for its next report (withVisibleContainerArea)
+var containerSeenObserver = null;
+var containerSeenWaiting = [];
+var containerSeenAskedAt = 0;
+var containerSeenWaitTimer = null;
+
+// How long Fit and 1:1 wait for that report before they use the whole card
+var CONTAINER_SEEN_WAIT_MS = 200;
+
+function watchContainerVisibility()
+{
+  if (typeof IntersectionObserver !== 'function') return;
+
+  var thresholds = [];
+
+  for (var i = 0; i <= CONTAINER_SEEN_STEPS; i++)
+  {
+    thresholds.push(i / CONTAINER_SEEN_STEPS);
+  }
+
+  try
+  {
+    var observer = new IntersectionObserver(function(entries)
+    {
+      var e = entries[entries.length - 1];
+      var b = e.boundingClientRect;
+      var r = e.intersectionRect;
+
+      containerSeen = (e.isIntersecting) ? { top: r.top - b.top, bottom: r.bottom - b.top,
+        left: r.left - b.left, right: r.right - b.left, w: b.width, h: b.height } : null;
+
+      if (containerSeenWaitTimer != null && e.time >= containerSeenAskedAt)
+      {
+        runContainerSeenWaiting(true);
+      }
+
+      // The fit button says "Fit to view" again once the fitted part
+      // scrolls; at most every 100 ms while it does
+      if (containerSeenTimer == null)
+      {
+        containerSeenTimer = setTimeout(function()
+        {
+          containerSeenTimer = null;
+          updateZoomFitButtonUi();
+        }, 100);
+      }
+    }, { threshold: thresholds });
+
+    observer.observe(containerEl);
+    containerSeenObserver = observer;
+
+    // Reports come only when the visible share crosses a threshold, so a
+    // card that changes size is observed anew for a fresh first report
+    if (typeof ResizeObserver === 'function')
+    {
+      new ResizeObserver(function()
+      {
+        observer.unobserve(containerEl);
+        observer.observe(containerEl);
+      }).observe(containerEl);
+    }
+  }
+  catch (e)
+  {
+    console.log('[fit] no visibility observer: ' + e.message);
+  }
+}
+
+watchContainerVisibility();
+
+/**
+ * Calls fn with the part of the card the user sees now, as
+ * visibleContainerArea gives it, for Fit and 1:1. A report comes only when
+ * the visible share crosses a threshold: while a card taller than the
+ * chat's view scrolls with both of its edges out of view, the share stays
+ * the same and the last report goes stale, and Fit put the diagram in a
+ * part the user had scrolled away from. Observing the card anew brings a
+ * report of the moment with the next frame. Without one in time (a frame
+ * the host doesn't paint), fn gets null: the whole card, as before.
+ */
+function withVisibleContainerArea(fn)
+{
+  if (containerSeenObserver == null)
+  {
+    fn(visibleContainerArea());
+    return;
+  }
+
+  containerSeenWaiting.push(fn);
+
+  if (containerSeenWaitTimer == null)
+  {
+    containerSeenAskedAt = performance.now();
+    containerSeenWaitTimer = setTimeout(function()
+    {
+      console.log('[fit] no report of the visible part in time, the whole card');
+      runContainerSeenWaiting(false);
+    }, CONTAINER_SEEN_WAIT_MS);
+
+    try
+    {
+      containerSeenObserver.unobserve(containerEl);
+      containerSeenObserver.observe(containerEl);
+    }
+    catch (e)
+    {
+      runContainerSeenWaiting(false);
+    }
+  }
+}
+
+// fresh: a report came after the request; otherwise the whole card
+function runContainerSeenWaiting(fresh)
+{
+  if (containerSeenWaitTimer != null)
+  {
+    clearTimeout(containerSeenWaitTimer);
+    containerSeenWaitTimer = null;
+  }
+
+  var waiting = containerSeenWaiting;
+  var area = (fresh) ? visibleContainerArea() : null;
+
+  containerSeenWaiting = [];
+
+  for (var i = 0; i < waiting.length; i++)
+  {
+    try
+    {
+      waiting[i](area);
+    }
+    catch (e)
+    {
+      console.log('[fit] ' + e.message);
+    }
+  }
+}
+
+/**
+ * The part of the container the user sees, { x, y, w, h } in px of its
+ * padding box (the camera's frame), for Fit and 1:1. Null when all of it
+ * shows, when there is no report for its current size, and when the part
+ * is too small to fit into: the whole container then.
+ */
+function visibleContainerArea()
+{
+  var seen = containerSeen;
+  var cw = containerEl.clientWidth;
+  var ch = containerEl.clientHeight;
+
+  if (seen == null || cw <= 0 || ch <= 0 ||
+      Math.abs(seen.w - containerEl.offsetWidth) > 1 ||
+      Math.abs(seen.h - containerEl.offsetHeight) > 1)
+  {
+    return null;
+  }
+
+  var top = Math.max(0, seen.top - containerEl.clientTop);
+  var bottom = Math.min(ch, seen.bottom - containerEl.clientTop);
+  var left = Math.max(0, seen.left - containerEl.clientLeft);
+  var right = Math.min(cw, seen.right - containerEl.clientLeft);
+
+  if ((top < 1 && bottom > ch - 1 && left < 1 && right > cw - 1) ||
+      bottom - top < Math.min(ch, VISIBLE_AREA_MIN) ||
+      right - left < Math.min(cw, VISIBLE_AREA_MIN))
+  {
+    return null;
+  }
+
+  return { x: left, y: top, w: right - left, h: bottom - top };
+}
+
+/**
+ * Compute the (scale, tx, ty) that fits the whole diagram centered in
+ * the current container, or in the part of it given as area ({ x, y,
+ * w, h } in container px, from visibleContainerArea). Mirrors the math
+ * in streamFollowNewCells for the empty-recent-queue case.
+ */
+function computeFitWholeTransform(area)
 {
   if (streamGraph == null) return null;
   var bbox = computeWholeBBox(streamGraph.getModel());
@@ -8448,17 +10220,18 @@ function computeFitWholeTransform()
   var cw = containerEl.clientWidth;
   var ch = containerEl.clientHeight;
   if (cw <= 0 || ch <= 0) return null;
+  if (area == null) area = { x: 0, y: 0, w: cw, h: ch };
   var wholeW = Math.max(bbox.maxX - bbox.minX, 1);
   var wholeH = Math.max(bbox.maxY - bbox.minY, 1);
-  var availW = Math.max(cw - STREAM_VIEWPORT_PADDING * 2, 1);
-  var availH = Math.max(ch - STREAM_VIEWPORT_PADDING * 2 -
+  var availW = Math.max(area.w - STREAM_VIEWPORT_PADDING * 2, 1);
+  var availH = Math.max(area.h - STREAM_VIEWPORT_PADDING * 2 -
                         STREAM_BOTTOM_GUTTER, 1);
   var s = Math.min(availW / wholeW, availH / wholeH, 1);
   s = Math.max(s, STREAM_MIN_SCALE);
   var cx = (bbox.minX + bbox.maxX) / 2;
   var cy = (bbox.minY + bbox.maxY) / 2;
-  var tx = (cw / s) / 2 - cx;
-  var ty = (ch / s) / 2 - cy - (STREAM_BOTTOM_GUTTER / 2) / s;
+  var tx = (area.x + area.w / 2) / s - cx;
+  var ty = (area.y + area.h / 2) / s - cy - (STREAM_BOTTOM_GUTTER / 2) / s;
   return { s: s, tx: tx, ty: ty };
 }
 
@@ -8516,14 +10289,17 @@ function defaultFitView()
 
 /**
  * True when the live camera already shows the fit-whole view (same
- * ~1 px / 0.3% tolerance as animateCameraTo's no-op check). A null fit
- * target (no graph, hidden container) counts as fitted. Lets the fit
+ * ~1 px / 0.3% tolerance as animateCameraTo's no-op check), in the part
+ * of the container the user sees, as the Fit button places it. A null
+ * fit target (no graph, hidden container) counts as fitted. Lets the fit
  * button track the CAMERA rather than just the zoom toggle — a mouse
- * pan or an interrupted ease must flip it back to "Fit to view".
+ * pan, an interrupted ease or a scroll of the chat must flip it back to
+ * "Fit to view". area: the part of the container the user sees, when the
+ * caller has it (withVisibleContainerArea); the last report otherwise.
  */
-function cameraAtFitWhole()
+function cameraAtFitWhole(area)
 {
-  var t = computeFitWholeTransform();
+  var t = computeFitWholeTransform((area !== undefined) ? area : visibleContainerArea());
   if (t == null) return true;
   var s = Math.max(viewTransform.scale, t.s);
   return Math.abs(viewTransform.scale - t.s) < 0.003 &&
@@ -8585,21 +10361,23 @@ function zoomInTargetScale()
 /**
  * Compute (s, tx, ty) that places the diagram at targetScale,
  * horizontally centered, with the top of the bbox anchored to the
- * top of the container (with STREAM_VIEWPORT_PADDING). Used by the
- * toolbar zoom-in button so tall diagrams reveal their top first
- * instead of jumping to the middle.
+ * top of the container (with STREAM_VIEWPORT_PADDING), or of the part
+ * of it given as area ({ x, y, w, h }, from visibleContainerArea).
+ * Used by the toolbar zoom-in button so tall diagrams reveal their top
+ * first instead of jumping to the middle.
  */
-function computeTopAnchoredTransform(targetScale)
+function computeTopAnchoredTransform(targetScale, area)
 {
   if (streamGraph == null) return null;
   var bbox = computeWholeBBox(streamGraph.getModel());
   if (bbox == null) return null;
   var cw = containerEl.clientWidth;
   if (cw <= 0) return null;
+  if (area == null) area = { x: 0, y: 0, w: cw };
   var s = Math.max(STREAM_MIN_SCALE, Math.min(4, targetScale));
   var midX = (bbox.minX + bbox.maxX) / 2;
-  var tx = (cw / s) / 2 - midX;
-  var ty = STREAM_VIEWPORT_PADDING / s - bbox.minY;
+  var tx = (area.x + area.w / 2) / s - midX;
+  var ty = (area.y + STREAM_VIEWPORT_PADDING) / s - bbox.minY;
   return { s: s, tx: tx, ty: ty };
 }
 
@@ -8841,7 +10619,8 @@ function applyLayoutChange(targetState)
 // Sync the zoom/fit toolbar button's icon + title with the view state:
 // "Fit to view" whenever the user zoomed in (dblclickZoomedIn) OR the
 // camera sits anywhere off the fit-whole view (pan, interrupted ease);
-// "zoom in" (1:1) only when the diagram is actually fitted.
+// "Zoom in from the top" (1:1) only when the diagram is actually fitted:
+// not "Zoom in", which is the + button's and does something else.
 function updateZoomFitButtonUi()
 {
   var iconZoomIn = document.getElementById('zoom-fit-icon-zoomin');
@@ -8859,8 +10638,8 @@ function updateZoomFitButtonUi()
   {
     if (iconZoomIn) iconZoomIn.style.display = '';
     if (iconFit) iconFit.style.display = 'none';
-    btn.setAttribute('title', 'Zoom in');
-    btn.setAttribute('aria-label', 'Zoom in');
+    btn.setAttribute('title', 'Zoom in from the top');
+    btn.setAttribute('aria-label', 'Zoom in from the top');
   }
 
   updateMoreBelowCue();
@@ -8891,7 +10670,9 @@ function updateMoreBelowCue()
   containerEl.classList.toggle('more-below', more);
 }
 
-function customFitView()
+// area: the part of the container the user sees, from
+// withVisibleContainerArea; without it, asked for here
+function customFitView(area)
 {
   if (streamGraph == null) return;
   recentVertexQueue = [];
@@ -8901,10 +10682,26 @@ function customFitView()
   // zoom-out, or display-mode change).
   dblclickZoomedIn = false;
   updateZoomFitButtonUi();
+
+  if (area === undefined)
+  {
+    withVisibleContainerArea(fitViewInto);
+  }
+  else
+  {
+    fitViewInto(area);
+  }
+}
+
+function fitViewInto(area)
+{
+  if (streamGraph == null) return;
   // Animate to fit-whole via the affine-fixed-point rAF helper so the
   // path is a clean zoom (no CSS-decomposition curve). Bypasses
-  // streamFollowNewCells, which uses a CSS transition.
-  var t = computeFitWholeTransform();
+  // streamFollowNewCells, which uses a CSS transition. Fits into the
+  // part of the card the user sees, which is all of it unless the
+  // host's chat has scrolled some of it away.
+  var t = computeFitWholeTransform(area);
   if (t != null)
   {
     animateCameraTo(t.s, t.tx, t.ty, 380);
@@ -10070,13 +11867,245 @@ openDrawioBtn.addEventListener("click", function()
   }
 });
 
-// The Copy button, and the default entry of its menu
+// --- Copy and Export of the marked cells ---
+
+// The cells Copy and Export take while cells are marked (ids), in the
+// order they are drawn, or null while nothing is marked: each marked cell
+// with its contents (a container or lane brings what is inside it), and
+// nothing else, so a line comes only when it is marked, even when both its
+// ends are. A marked line to a shape that isn't taken keeps that end where
+// it is drawn. A shape marked inside a container that isn't comes without
+// it, where it is drawn.
+function selectionExportCells(graph, ids)
+{
+  var model = graph.getModel();
+  var inside = Object.create(null);
+  var cells = [];
+
+  function take(cell)
+  {
+    inside[cell.getId()] = true;
+
+    for (var i = 0; i < model.getChildCount(cell); i++)
+    {
+      take(model.getChildAt(cell, i));
+    }
+  }
+
+  for (var i = 0; i < ids.length; i++)
+  {
+    var cell = model.getCell(ids[i]);
+
+    if (cell != null && !inside[cell.getId()])
+    {
+      cells.push(cell);
+    }
+
+    if (cell != null)
+    {
+      take(cell);
+    }
+  }
+
+  if (cells.length == 0)
+  {
+    return null;
+  }
+
+  return mxUtils.sortCells(model.getTopmostCells(cells), true);
+}
+
+// The taken cells (cells, from selectionExportCells) as a diagram of their
+// own, with the page settings of the shown one (pageXml): copies of the cells
+// as draw.io copies them (Graph.encodeCells), at the place they are drawn, on
+// one layer, but with the ids they have in the diagram, so the model and
+// the user can tell them apart. A line whose end isn't taken keeps that end
+// where it is drawn.
+function selectionDiagramXml(graph, cells, pageXml)
+{
+  var model = graph.getModel();
+  var view = graph.view;
+  var mapping = {};
+  var clones = graph.cloneCells(cells, true, mapping, false);
+  var top = new mxDictionary();
+
+  for (var i = 0; i < cells.length; i++)
+  {
+    top.put(cells[i], true);
+  }
+
+  // cloneCells sets the loose ends of the lines it was given; this does so
+  // for the lines inside a taken container (in its coordinates)
+  function looseEnds(cell, clone)
+  {
+    var state = view.getState(cell);
+    var pstate = view.getState(model.getParent(cell));
+    var geo = clone.getGeometry();
+    var pts = (state != null) ? state.absolutePoints : null;
+
+    if (geo == null || pstate == null || pts == null || pts.length == 0)
+    {
+      return;
+    }
+
+    [true, false].forEach(function(source)
+    {
+      var pt = pts[source ? 0 : pts.length - 1];
+
+      if (model.getTerminal(cell, source) != null && clone.getTerminal(source) == null && pt != null)
+      {
+        geo.setTerminalPoint(new mxPoint(
+          Math.round(pt.x / view.scale - view.translate.x - pstate.origin.x),
+          Math.round(pt.y / view.scale - view.translate.y - pstate.origin.y)), source);
+      }
+    });
+  }
+
+  function keepIds(cell)
+  {
+    var clone = mapping[mxObjectIdentity.get(cell)];
+
+    if (clone == null)
+    {
+      return;
+    }
+
+    clone.setId(cell.getId());
+
+    if (model.isEdge(cell) && !top.get(cell))
+    {
+      looseEnds(cell, clone);
+    }
+
+    for (var i = 0; i < model.getChildCount(cell); i++)
+    {
+      keepIds(model.getChildAt(cell, i));
+    }
+  }
+
+  var target = new mxGraphModel();
+  var layer = target.getChildAt(target.getRoot(), 0);
+
+  for (var i = 0; i < cells.length; i++)
+  {
+    if (clones[i] == null)
+    {
+      continue;
+    }
+
+    keepIds(cells[i]);
+
+    // A label or shape placed relative to a line or shape that isn't taken
+    // goes where it is drawn
+    var state = view.getState(cells[i]);
+    var geo = clones[i].getGeometry();
+
+    if (state != null && geo != null && geo.relative && !model.isEdge(cells[i]))
+    {
+      geo.offset = null;
+      geo.relative = false;
+      geo.x = state.x / view.scale - view.translate.x;
+      geo.y = state.y / view.scale - view.translate.y;
+
+      if (typeof graph.updateInheritedLabelValues === 'function')
+      {
+        clones[i].setStyle(graph.updateInheritedLabelValues(cells[i], clones[i].getStyle()));
+      }
+    }
+
+    target.add(layer, clones[i]);
+  }
+
+  var node = new mxCodec().encode(target);
+
+  copyModelAttributes(pageXml, node);
+
+  return mxUtils.getXml(node);
+}
+
+// What Copy and Export take: while cells are marked, those cells
+// (selectionExportCells) as a diagram of their own named selection; else
+// the whole diagram as the viewer shows it (currentXml, so a Mermaid diagram
+// keeps its source), named diagram. Null when there is nothing to take, or
+// when the marked cells can't be taken: then nothing is copied or saved,
+// rather than the whole diagram while the button says the selection.
+function exportSubject()
+{
+  if (!currentXml)
+  {
+    return null;
+  }
+
+  if (streamGraph == null || selectedCellIds.length == 0)
+  {
+    return { cells: null, xml: currentXml, name: 'diagram' };
+  }
+
+  try
+  {
+    var cells = selectionExportCells(streamGraph, selectedCellIds);
+
+    if (cells == null)
+    {
+      return { cells: null, xml: currentXml, name: 'diagram' };
+    }
+
+    return { cells: cells, xml: selectionDiagramXml(streamGraph, cells, currentXml), name: 'selection' };
+  }
+  catch (e)
+  {
+    console.log('[export] the selection could not be taken', e && e.message);
+
+    return null;
+  }
+}
+
+// The tooltips, accessible names and color of Copy and Export follow the
+// selection (exportButtonTitles): they say whether the whole diagram goes or
+// only the marked cells. Run whenever the selection changes.
+function updateExportButtons()
+{
+  var count = selectedCellIds.length;
+  var titles = exportButtonTitles(count);
+
+  for (var id in titles)
+  {
+    var btn = document.getElementById(id);
+
+    if (btn != null)
+    {
+      btn.setAttribute('title', titles[id].title);
+      btn.setAttribute('aria-label', titles[id].label);
+    }
+  }
+
+  ['copy-split', 'export-split'].forEach(function(id)
+  {
+    var split = document.getElementById(id);
+
+    if (split != null)
+    {
+      split.classList.toggle('for-selection', count > 0);
+    }
+  });
+
+  // An open menu lists the entries of when it was opened
+  if (openMenuBtn != null)
+  {
+    closeToolbarMenu();
+  }
+}
+
+// The Copy button, and the default entry of its menu: the diagram's XML, or
+// the marked cells' (exportSubject)
 function copyXml()
 {
-  if (!currentXml) return;
+  var subject = exportSubject();
+
+  if (subject == null) return;
 
   var ta = document.createElement("textarea");
-  ta.value = currentXml;
+  ta.value = subject.xml;
   ta.style.position = "fixed";
   ta.style.left = "-9999px";
   document.body.appendChild(ta);
@@ -10105,24 +12134,27 @@ function saveFile(request)
 {
   app.downloadFile(request).then(function(result)
   {
-    console.log('[download] result', JSON.stringify(result));
+    console.log('[export] result', JSON.stringify(result));
   }, function(e)
   {
-    console.log('[download] failed', e && e.message);
+    console.log('[export] failed', e && e.message);
   });
 }
 
-// The Download button, and the default entry of its menu
-function downloadDrawio()
+// The Export button, and the default entry of its menu: the diagram, or
+// the marked cells (exportSubject)
+function exportDrawio()
 {
-  if (!currentXml) return;
+  var subject = exportSubject();
 
-  saveFile(drawioFileRequest(currentXml));
+  if (subject == null) return;
+
+  saveFile(drawioFileRequest(subject.xml, subject.name));
 }
 
-downloadBtn.addEventListener("click", downloadDrawio);
+exportBtn.addEventListener("click", exportDrawio);
 
-// --- Image export (Download and Copy menus) ---
+// --- Image export (Export and Copy menus) ---
 
 // The exports run draw.io's own code from the viewer bundle (Graph.getSvg,
 // Editor.exportToCanvas). The Editor lends only its export methods: its
@@ -10218,20 +12250,45 @@ function svgExportBackground(page)
   return (page.background == null && page.adaptiveColors == 'none') ? '#ffffff' : page.background;
 }
 
+// With cells (selectionExportCells), the images show only those cells, with
+// their contents, cropped to them: draw.io's export (Graph.getSvg) crops to
+// the bounds of the graph's selection when it is given cells, so it draws a
+// stand-in of the graph whose selection is those cells, and the viewer's
+// own selection model is left alone. Without cells, the graph itself and
+// the whole diagram.
+function exportGraphFor(graph, cells)
+{
+  if (cells == null)
+  {
+    return graph;
+  }
+
+  var stand = Object.create(graph);
+
+  stand.getSelectionCells = function()
+  {
+    return cells.slice();
+  };
+
+  return stand;
+}
+
 // The page settings (page, see diagramPage) are passed in: the viewer's
-// graph has none of them.
-function exportPngCanvas(graph, page, callback, error)
+// graph has none of them. With cells, only those (exportGraphFor).
+function exportPngCanvas(graph, page, callback, error, cells)
 {
   whenFontsReady(function()
   {
-    exportEditor(graph).exportToCanvas(callback, null, null, page.background, error, null, true,
-      PNG_EXPORT_SCALE, false, page.shadow, exportImageConverter(), graph, EXPORT_BORDER,
-      null, false, exportTheme(page, viewerTheme()), 'diagram');
+    var source = exportGraphFor(graph, cells);
+
+    exportEditor(source).exportToCanvas(callback, null, null, page.background, error, null, true,
+      PNG_EXPORT_SCALE, false, page.shadow, exportImageConverter(), source, EXPORT_BORDER,
+      null, false, exportTheme(page, viewerTheme()), (cells != null) ? null : 'diagram', cells);
   }, 2000);
 }
 
 // The PNG carries the .drawio file in a tEXt chunk, as draw.io writes it.
-function exportPng(graph, page, xml, callback, error)
+function exportPng(graph, page, xml, callback, error, cells)
 {
   exportPngCanvas(graph, page, function(canvas)
   {
@@ -10244,20 +12301,23 @@ function exportPng(graph, page, xml, callback, error)
     {
       error(e);
     }
-  }, error);
+  }, error, cells);
 }
 
 // The SVG carries the .drawio file in its content attribute and, unless its
 // colors don't adapt, follows the light or dark mode of wherever it is
 // shown, as draw.io's SVG export does. What draw.io has its own copy of is
-// embedded, the rest is linked as the viewer links it.
-function exportSvg(graph, page, xml, callback, error)
+// embedded, the rest is linked as the viewer links it. With cells, only
+// those (exportGraphFor).
+function exportSvg(graph, page, xml, callback, error, cells)
 {
   try
   {
+    graph = exportGraphFor(graph, cells);
+
     var editor = exportEditor(graph);
     var svgRoot = graph.getSvg(svgExportBackground(page), 1, EXPORT_BORDER, null, null, true,
-      null, null, null, page.shadow, null, exportTheme(page, 'auto'), 'diagram');
+      null, null, null, page.shadow, null, exportTheme(page, 'auto'), (cells != null) ? null : 'diagram', cells);
 
     if (page.shadow)
     {
@@ -10300,35 +12360,42 @@ function exportSvg(graph, page, xml, callback, error)
   }
 }
 
-function downloadImage(format)
+// The Export menu's PNG and SVG: of the diagram, or of the marked cells
+// (exportSubject)
+function exportImageFile(format)
 {
-  if (streamGraph == null || !currentXml) return;
+  var subject = (streamGraph != null) ? exportSubject() : null;
+
+  if (subject == null) return;
 
   var save = function(data)
   {
-    saveFile(imageFileRequest(format, data));
+    saveFile(imageFileRequest(format, data, subject.name));
   };
 
   var fail = function(e)
   {
-    console.log('[download] ' + format + ' export failed', e && e.message);
+    console.log('[export] ' + format + ' failed', e && e.message);
   };
 
   if (format === 'png')
   {
-    exportPng(streamGraph, currentPage, currentXml, save, fail);
+    exportPng(streamGraph, currentPage, subject.xml, save, fail, subject.cells);
   }
   else
   {
-    exportSvg(streamGraph, currentPage, currentXml, save, fail);
+    exportSvg(streamGraph, currentPage, subject.xml, save, fail, subject.cells);
   }
 }
 
 // Runs in the click on the menu entry: the clipboard needs that user
-// gesture, so the PNG is handed over as a promise while it renders.
+// gesture, so the PNG is handed over as a promise while it renders. Of the
+// diagram, or of the marked cells (exportSubject).
 function copyPng()
 {
-  if (streamGraph == null) return;
+  var subject = (streamGraph != null) ? exportSubject() : null;
+
+  if (subject == null) return;
 
   var graph = streamGraph;
   var page = currentPage;
@@ -10347,7 +12414,7 @@ function copyPng()
           reject(new Error('Empty PNG'));
         }
       }, 'image/png');
-    }, reject);
+    }, reject, subject.cells);
   });
 
   navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]).then(function()
@@ -10360,19 +12427,22 @@ function copyPng()
 }
 
 // Runs in the click on the menu entry, as copyPng. The SVG is the one
-// Download SVG saves: it carries the .drawio file and follows light or dark
-// mode wherever it is pasted.
+// Export as SVG saves: it carries the .drawio file and follows light or dark
+// mode wherever it is pasted. Of the diagram, or of the marked cells
+// (exportSubject).
 function copySvg()
 {
-  if (streamGraph == null || !currentXml) return;
+  var subject = (streamGraph != null) ? exportSubject() : null;
+
+  if (subject == null) return;
 
   var svgType = typeof ClipboardItem.supports === 'function' && ClipboardItem.supports('image/svg+xml');
   var svg = new Promise(function(resolve, reject)
   {
-    exportSvg(streamGraph, currentPage, currentXml, function(markup)
+    exportSvg(streamGraph, currentPage, subject.xml, function(markup)
     {
       resolve(svgClipboardTexts(markup, Editor.createSvgDataUri(markup), svgType));
-    }, reject);
+    }, reject, subject.cells);
   });
   var data = {};
 
@@ -10397,10 +12467,10 @@ var openMenuBtn = null;
 
 // What each menu entry (toolbarMenuEntries) runs
 var MENU_ACTIONS = {
-  download: {
-    drawio: downloadDrawio,
-    png: function() { downloadImage('png'); },
-    svg: function() { downloadImage('svg'); }
+  export: {
+    drawio: exportDrawio,
+    png: function() { exportImageFile('png'); },
+    svg: function() { exportImageFile('svg'); }
   },
   copy: {
     xml: copyXml,
@@ -10411,7 +12481,8 @@ var MENU_ACTIONS = {
 
 function menuEntries()
 {
-  return toolbarMenuEntries(toolbarMenuFormats(app.getHostCapabilities(), browserExportFeatures()));
+  return toolbarMenuEntries(toolbarMenuFormats(app.getHostCapabilities(), browserExportFeatures()),
+    selectedCellIds.length > 0);
 }
 
 // Shows each arrow only when its menu has entries. Run on connect and when
@@ -10420,7 +12491,7 @@ function menuEntries()
 function updateToolbarMenus()
 {
   var entries = menuEntries();
-  var arrows = [[copyMenuBtn, entries.copy], [downloadMenuBtn, entries.download]];
+  var arrows = [[copyMenuBtn, entries.copy], [exportMenuBtn, entries.export]];
 
   for (var i = 0; i < arrows.length; i++)
   {
@@ -10453,6 +12524,17 @@ function openToolbarMenu(btn, entries, actions)
   {
     (function(entry)
     {
+      // A line of text, such as the help button's (viewerDiagLines)
+      if (entry.info != null)
+      {
+        var info = document.createElement('div');
+        info.className = 'menu-info';
+        info.textContent = entry.info;
+        toolbarMenuEl.appendChild(info);
+
+        return;
+      }
+
       var item = document.createElement('button');
       item.setAttribute('role', 'menuitem');
       item.textContent = entry.label;
@@ -10498,10 +12580,10 @@ function toggleToolbarMenu(btn, entries, actions)
   }
 }
 
-downloadMenuBtn.addEventListener('click', function(e)
+exportMenuBtn.addEventListener('click', function(e)
 {
   e.stopPropagation();
-  toggleToolbarMenu(downloadMenuBtn, menuEntries().download, MENU_ACTIONS.download);
+  toggleToolbarMenu(exportMenuBtn, menuEntries().export, MENU_ACTIONS.export);
 });
 
 copyMenuBtn.addEventListener('click', function(e)
@@ -10590,21 +12672,27 @@ document.getElementById('zoom-out-btn').addEventListener('click', function()
 document.getElementById('zoom-fit-btn').addEventListener('click', function()
 {
   if (streamGraph == null) return;
-  // Fit whenever the camera is off the fitted view — regardless of how
-  // it got there (zoom toggle, mouse pan, interrupted ease). Only when
-  // the diagram is already fitted does the button zoom in.
-  if (dblclickZoomedIn || !cameraAtFitWhole())
+  // In the part of the card the user sees now, also when the chat has
+  // scrolled it since the last report
+  withVisibleContainerArea(function(area)
   {
-    customFitView();
-    return;
-  }
-  var t = computeTopAnchoredTransform(zoomInTargetScale());
-  if (t != null)
-  {
-    animateCameraTo(t.s, t.tx, t.ty, 320);
-  }
-  dblclickZoomedIn = true;
-  updateZoomFitButtonUi();
+    if (streamGraph == null) return;
+    // Fit whenever the camera is off the fitted view — regardless of how
+    // it got there (zoom toggle, mouse pan, interrupted ease). Only when
+    // the diagram is already fitted does the button zoom in.
+    if (dblclickZoomedIn || !cameraAtFitWhole(area))
+    {
+      customFitView(area);
+      return;
+    }
+    var t = computeTopAnchoredTransform(zoomInTargetScale(), area);
+    if (t != null)
+    {
+      animateCameraTo(t.s, t.tx, t.ty, 320);
+    }
+    dblclickZoomedIn = true;
+    updateZoomFitButtonUi();
+  });
 });
 
 // Layout toggle: as-authored ↔ alternative (horizontal or vertical,
@@ -10615,13 +12703,409 @@ layoutBtn.addEventListener('click', function()
   applyLayoutChange(next);
 });
 
-// Help → opens the diagram viewer page of the drawio.com docs through the
-// host (openUrl), because the iframe sandbox lacks allow-popups, so
-// window.open / target=_blank don't work.
-document.getElementById('help-btn').addEventListener('click', function()
+var helpBtn = document.getElementById('help-btn');
+
+function openViewerHelp()
 {
   openUrl("https://www.drawio.com/docs/manual/generate/ai-assistants/diagram-viewer/");
+}
+
+// Help → a menu with the help, which opens the diagram viewer page of the
+// drawio.com docs through the host (openUrl, because the iframe sandbox lacks
+// allow-popups, so window.open / target=_blank don't work), and the lines of
+// the tooltip. A click opens it with every pointer, the mouse too (prototype):
+// a tooltip shows in no screenshot, and a finger or a pen shows none at all.
+helpBtn.addEventListener('click', function(e)
+{
+  e.stopPropagation();
+  toggleToolbarMenu(helpBtn, [{ label: 'Viewer help', action: 'help', isDefault: true }].concat(
+    viewerDiagLines(true).map(function(line)
+    {
+      return { info: line };
+    })), { help: openViewerHelp });
 });
+
+// Which host draws the frame, and in which browser: Claude Desktop, the
+// claude.ai page in a browser and the apps handle a frame each in their own way
+function viewerHostLine()
+{
+  var host = null;
+  var ctx = null;
+
+  try
+  {
+    host = (app.getHostVersion != null) ? app.getHostVersion() : null;
+    ctx = (app.getHostContext != null) ? app.getHostContext() : null;
+  }
+  catch (e)
+  {
+    // Not connected yet
+  }
+
+  // The first that the user agent names: Electron is Claude Desktop's, and
+  // Version/… Safari a Safari's (no backslashes: this is in a template)
+  var ua = navigator.userAgent || '';
+  var engines = ['Electron/[0-9.]+', 'Edg/[0-9.]+', 'Chrome/[0-9.]+', 'Firefox/[0-9.]+',
+    'Version/[0-9.]+.*Safari', 'AppleWebKit/[0-9.]+'];
+  var engine = null;
+
+  for (var i = 0; i < engines.length && engine == null; i++)
+  {
+    engine = new RegExp(engines[i]).exec(ua);
+  }
+
+  var parts = [(host != null) ? host.name + ' ' + host.version : 'not known yet'];
+
+  if (ctx != null && ctx.platform != null)
+  {
+    parts.push(ctx.platform);
+  }
+
+  if (ctx != null && ctx.displayMode != null)
+  {
+    parts.push(ctx.displayMode);
+  }
+
+  parts.push((engine != null) ? engine[0].replace(/ .*Safari$/, ' Safari') : 'browser not known');
+
+  return parts.join(' · ');
+}
+
+function viewerDiagAgo(t)
+{
+  var s = Math.max(0, Math.round((Date.now() - t) / 1000));
+
+  return (s < 120) ? s + ' s ago' : Math.round(s / 60) + ' min ago';
+}
+
+// What the viewer saw last (viewerDiag): the tool and whether the diagram
+// takes presses, the last press and where it landed, what the cursor tool
+// made of it, what the chat was told, the last error in the frame, and how
+// long ago the frame was loaded (a host that loads it again resets the tool),
+// and the build where no line above names it (withBuild)
+function viewerDiagLines(withBuild)
+{
+  var lines = [];
+  var shown = toolGroupEl.style.display !== 'none' && toolbarEl.style.display !== 'none';
+
+  if (shown)
+  {
+    var rect = toolGroupEl.getBoundingClientRect();
+
+    if (rect.width == 0 || rect.bottom > window.innerHeight || rect.right > window.innerWidth)
+    {
+      shown = 'outside the frame';
+    }
+  }
+
+  lines.push('Tool: ' + ((viewerTool === 'select') ? 'cursor' : 'hand') +
+    ' · diagram ' + ((customViewerInteractive && streamGraph != null) ? 'ready' : 'not ready') +
+    ' · tools ' + ((shown === true) ? 'shown' : (shown || 'hidden')) +
+    ' · ' + selectedCellIds.length + ' marked');
+
+  var p = viewerDiag.pointer;
+
+  lines.push('Last pointer: ' + ((p == null) ? 'none yet' : p.type + ', ' + p.pointerType +
+    ((p.pointerType === 'mouse' && p.button > 0) ? ' button ' + p.button : '') +
+    ', on ' + p.place + ', ' + viewerDiagAgo(p.at) + ' (' + viewerDiag.presses + ' presses, ' +
+    viewerDiag.moves + ' moves in the last)'));
+
+  var o = viewerDiag.outcome;
+
+  lines.push('Last result: ' + ((o == null) ? 'none yet' : o.text + ', ' + viewerDiagAgo(o.at)));
+
+  var c = viewerDiag.chat;
+
+  lines.push('Chat told: ' + ((c == null) ? 'nothing yet' : c.text + ', ' + viewerDiagAgo(c.at)));
+
+  var err = window.__DRAWIO_LAST_ERROR;
+
+  lines.push('Last error: ' + ((err == null) ? 'none' : err.message + ', ' + viewerDiagAgo(err.at)));
+  lines.push('Host: ' + viewerHostLine());
+  lines.push('Frame ' + window.innerWidth + '×' + window.innerHeight + ', loaded ' +
+    viewerDiagAgo(viewerDiag.started) + ((viewerDiag.resets > 0) ? ', diagram reset ' +
+    viewerDiag.resets + '×' : '') + ((withBuild) ? ', viewer ' + window.__DRAWIO_BUILD : ''));
+
+  return lines;
+}
+
+// Its tooltip names the viewer's build: a host can keep an app's HTML from an
+// earlier deploy, which the tool result's _buildId doesn't show
+function refreshViewerDiag()
+{
+  // Not yet set while the script runs
+  if (helpBtn == null)
+  {
+    return;
+  }
+
+  helpBtn.title = 'Viewer help (viewer ' + window.__DRAWIO_BUILD + ')\\n' + viewerDiagLines().join('\\n');
+}
+
+function noteViewerOutcome(text)
+{
+  viewerDiag.outcome = { text: text, at: Date.now() };
+  console.log('[diag]', text);
+  refreshViewerDiag();
+}
+
+function noteViewerChat(text)
+{
+  viewerDiag.chat = { text: text, at: Date.now() };
+  refreshViewerDiag();
+}
+
+function viewerDiagPlace(target)
+{
+  var el = (target != null && target.nodeType !== 1) ? target.parentNode : target;
+
+  if (el == null || typeof el.closest !== 'function')
+  {
+    return 'the frame';
+  }
+
+  var toolBtn = el.closest('#tool-group button');
+
+  if (toolBtn != null)
+  {
+    return (toolBtn.id === 'select-tool-btn') ? 'the cursor tool' : 'the hand tool';
+  }
+
+  if (el.closest('#help-btn') != null)
+  {
+    return 'help';
+  }
+
+  if (el.closest('#toolbar-menu') != null)
+  {
+    return 'menu';
+  }
+
+  if (el.closest('.selection-badge') != null)
+  {
+    return 'the selection badge';
+  }
+
+  if (el.closest('#toolbar') != null)
+  {
+    return 'the toolbar';
+  }
+
+  return (containerEl.contains(el)) ? 'the diagram' : el.tagName.toLowerCase();
+}
+
+// Every press, seen first (on the window, capturing), before a handler
+// can stop it; those on the help button and its menu are left out, so
+// that they show the press before
+['pointerdown', 'pointerup', 'pointercancel'].forEach(function(name)
+{
+  window.addEventListener(name, function(e)
+  {
+    var place = viewerDiagPlace(e.target);
+
+    if (place === 'help' || place === 'menu')
+    {
+      return;
+    }
+
+    if (name === 'pointerdown')
+    {
+      viewerDiag.presses++;
+      viewerDiag.moves = 0;
+    }
+
+    viewerDiag.pointer = { type: name, pointerType: e.pointerType || 'unknown', button: e.button,
+      place: place, at: Date.now() };
+    refreshViewerDiag();
+  }, true);
+});
+
+window.addEventListener('pointermove', function(e)
+{
+  if (e.buttons !== 0)
+  {
+    viewerDiag.moves++;
+  }
+}, true);
+
+helpBtn.addEventListener('pointerenter', refreshViewerDiag);
+helpBtn.addEventListener('focus', refreshViewerDiag);
+refreshViewerDiag();
+
+// The tooltips of the toolbar's buttons and of the selection badge, drawn in
+// the page. The browser's own tooltip (the title) shows only once a real mouse
+// has rested on the button for a while, and in no screenshot, so whoever moves
+// the mouse through the DevTools protocol (Claude in Chrome, a test) never
+// sees it. While the mouse is on such an element its title moves into the
+// tip, so the browser's tooltip doesn't show as well, and comes back when the
+// mouse leaves: the code that sets the titles stays as it is, and a title set
+// meanwhile (the help button's lines) goes into the tip.
+var viewerTipEl = document.getElementById('viewer-tip');
+// The element under the mouse whose title the tip holds
+var viewerTipHost = null;
+var viewerTipTimer = null;
+// When the last tip went away: along the toolbar the next shows at once
+var viewerTipHiddenAt = 0;
+var VIEWER_TIP_DELAY = 500;
+
+var viewerTipObserver = new MutationObserver(function()
+{
+  if (viewerTipHost != null && viewerTipHost.hasAttribute('title'))
+  {
+    holdViewerTip(viewerTipHost);
+
+    if (viewerTipEl.classList.contains('shown'))
+    {
+      showViewerTip();
+    }
+  }
+});
+
+function viewerTipHostOf(el)
+{
+  var host = (el != null && el.closest != null) ? el.closest('[title], [data-viewer-tip]') : null;
+
+  return (host != null && (host.closest('#toolbar') != null ||
+    host.classList.contains('selection-badge'))) ? host : null;
+}
+
+function holdViewerTip(host)
+{
+  var text = host.getAttribute('title');
+
+  if (text != null)
+  {
+    host.setAttribute('data-viewer-tip', text);
+    host.removeAttribute('title');
+  }
+}
+
+function hideViewerTip()
+{
+  clearTimeout(viewerTipTimer);
+
+  if (viewerTipEl.classList.contains('shown'))
+  {
+    viewerTipEl.classList.remove('shown');
+    viewerTipHiddenAt = Date.now();
+  }
+}
+
+// The mouse left: the title goes back where it was
+function releaseViewerTip()
+{
+  hideViewerTip();
+  viewerTipObserver.disconnect();
+
+  if (viewerTipHost != null)
+  {
+    var text = viewerTipHost.getAttribute('data-viewer-tip');
+
+    viewerTipHost.removeAttribute('data-viewer-tip');
+    viewerTipHost.removeAttribute('aria-describedby');
+
+    if (text != null && !viewerTipHost.hasAttribute('title'))
+    {
+      viewerTipHost.setAttribute('title', text);
+    }
+
+    viewerTipHost = null;
+  }
+}
+
+function showViewerTip()
+{
+  var host = viewerTipHost;
+  var text = (host != null) ? host.getAttribute('data-viewer-tip') : null;
+  var r = (host != null && host.isConnected) ? host.getBoundingClientRect() : null;
+
+  // Hidden meanwhile, as the badge when the selection is cleared
+  if (text == null || text === '' || r == null || r.width === 0)
+  {
+    hideViewerTip();
+
+    return;
+  }
+
+  // Measured at the left edge, where nothing narrows it
+  viewerTipEl.style.left = '0px';
+  viewerTipEl.style.top = '0px';
+  viewerTipEl.textContent = text;
+
+  var gap = 6;
+  var w = viewerTipEl.offsetWidth;
+  var h = viewerTipEl.offsetHeight;
+  var vw = document.documentElement.clientWidth;
+  var vh = document.documentElement.clientHeight;
+  var x = Math.max(gap, Math.min(r.left + r.width / 2 - w / 2, vw - w - gap));
+  var y = r.top - h - gap;
+
+  if (y < gap)
+  {
+    y = Math.max(gap, Math.min(r.bottom + gap, vh - h - gap));
+  }
+
+  viewerTipEl.style.left = Math.round(x) + 'px';
+  viewerTipEl.style.top = Math.round(y) + 'px';
+  host.setAttribute('aria-describedby', 'viewer-tip');
+  viewerTipEl.classList.add('shown');
+}
+
+// A mouse or a pen that hovers; a finger shows no tooltip
+document.addEventListener('pointerover', function(e)
+{
+  if (e.pointerType !== 'mouse' && e.pointerType !== 'pen')
+  {
+    return;
+  }
+
+  var host = viewerTipHostOf(e.target);
+
+  if (host === viewerTipHost)
+  {
+    return;
+  }
+
+  releaseViewerTip();
+
+  if (host != null && host.getAttribute('title'))
+  {
+    viewerTipHost = host;
+    holdViewerTip(host);
+    viewerTipObserver.observe(host, { attributes: true, attributeFilter: ['title'] });
+    viewerTipTimer = setTimeout(showViewerTip,
+      (Date.now() - viewerTipHiddenAt < 600) ? 0 : VIEWER_TIP_DELAY);
+  }
+}, true);
+
+document.addEventListener('pointerout', function(e)
+{
+  if (viewerTipHost != null && (e.relatedTarget == null ||
+    !viewerTipHost.contains(e.relatedTarget)))
+  {
+    releaseViewerTip();
+  }
+}, true);
+
+// A press, the wheel or a key hides it until the mouse comes back, as the
+// browser's own does; the title stays in the tip meanwhile, so the browser
+// doesn't show its own instead
+['pointerdown', 'wheel', 'keydown'].forEach(function(name)
+{
+  window.addEventListener(name, function()
+  {
+    clearTimeout(viewerTipTimer);
+
+    if (viewerTipEl.classList.contains('shown'))
+    {
+      viewerTipEl.classList.remove('shown');
+      // Not along the toolbar: the next waits again
+      viewerTipHiddenAt = 0;
+    }
+  }, true);
+});
+
+window.addEventListener('blur', releaseViewerTip);
 
 // When the tab becomes visible, re-notify our size so the host can
 // re-measure the iframe. Don't call customFitView here — that would
@@ -10685,9 +13169,36 @@ function toolbarLabelsTight()
   return false;
 }
 
+// The toolbar's groups, each a pill: one with no button shown is left out,
+// so no empty frame is drawn. A class, not a style: the MutationObserver
+// below watches the styles.
+var toolbarGroups = Array.prototype.slice.call(toolbarEl.querySelectorAll('.group'));
+
+function toolbarGroupShown(group)
+{
+  for (var i = 0; i < group.children.length; i++)
+  {
+    if (group.children[i].style.display !== 'none')
+    {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+function updateToolbarGroups()
+{
+  toolbarGroups.forEach(function(group)
+  {
+    group.classList.toggle('empty', group.style.display === 'none' || !toolbarGroupShown(group));
+  });
+}
+
 function fitToolbarLabels()
 {
   var heightBefore = toolbarEl.offsetHeight;
+  updateToolbarGroups();
   toolbarEl.classList.remove('compact', 'chip-compact');
   var tight = toolbarLabelsTight();
 
@@ -10725,11 +13236,11 @@ app.connect().then(function()
 
   var caps = app.getHostCapabilities();
 
-  console.log('[download] host capabilities', JSON.stringify(caps));
+  console.log('[export] host capabilities', JSON.stringify(caps));
 
   if (caps != null && caps.downloadFile != null)
   {
-    downloadSplit.style.display = '';
+    exportSplit.style.display = '';
   }
 
   updateToolbarMenus();

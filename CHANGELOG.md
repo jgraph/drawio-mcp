@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased: MCP App Server, the release after 1.11.0
+
+- The viewer's Download button and its menu are called Export, as in draw.io's File menu: Export as .drawio, Export as PNG, Export as SVG. File names and the host interface (`ui/download-file`) stay the same.
+- Mark shapes in the inline diagram (prototype): the arrow tool in the toolbar marks shapes with a click or a dragged rectangle, and the chat can see the marked shapes, so you can ask about them or ask to change them.
+- While shapes are marked, Copy and Export take exactly the marked shapes and lines (Copy selection, Export selection as .drawio, PNG or SVG), with what is inside a marked container; a line that isn't marked stays out, even between two marked shapes.
+
 ## MCP App Server 1.11.0 (23 November 2026)
 
 Mermaid, PlantUML and CSV become editable draw.io diagrams. Blog post: [Mermaid, PlantUML and CSV become editable draw.io diagrams in your AI assistant](https://www.drawio.com/blog/mcp-mermaid-plantuml-csv/).

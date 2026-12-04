@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-// The viewer's Download button asks the host (ui/download-file) to save the
+// The viewer's Export button asks the host (ui/download-file) to save the
 // diagram as a .drawio file, its menu as a .drawio file, PNG or SVG; the Copy
 // menu offers Copy as XML (what the button does), Copy as Image and Copy as
 // SVG. Their code runs in the app's HTML, so it is taken from the source of
@@ -21,13 +21,14 @@ function templateFunction(name)
 }
 
 const { drawioFileRequest, imageFileRequest, toolbarMenuFormats, toolbarMenuEntries, svgClipboardTexts,
-  diagramPage, exportTheme, svgExportBackground } = new Function(
+  diagramPage, exportTheme, svgExportBackground, exportButtonTitles } = new Function(
   templateFunction("drawioFileText") + templateFunction("drawioFileRequest") +
   templateFunction("imageFileRequest") + templateFunction("toolbarMenuFormats") +
   templateFunction("toolbarMenuEntries") + templateFunction("svgClipboardTexts") +
   templateFunction("diagramPage") + templateFunction("exportTheme") + templateFunction("svgExportBackground") +
+  templateFunction("exportButtonTitles") +
   "\nreturn { drawioFileRequest, imageFileRequest, toolbarMenuFormats, toolbarMenuEntries, svgClipboardTexts, " +
-  "diagramPage, exportTheme, svgExportBackground };")();
+  "diagramPage, exportTheme, svgExportBackground, exportButtonTitles };")();
 
 const model = '<mxGraphModel adaptiveColors="auto"><root><mxCell id="0"/><mxCell id="1" parent="0"/>' +
   '<mxCell id="a" value="R&amp;D" style="rounded=1;html=1;" vertex="1" parent="1">' +
@@ -71,35 +72,35 @@ test("an SVG downloads as text, a PNG as the base64 of its data URI, both named 
 // Each host as it declares itself; the menus follow what is declared, never
 // the host's name.
 const browser = { canvasExport: true, clipboardItems: true };
-const download = { downloadFile: {} };
+const fileHost = { downloadFile: {} };
 const clipboard = { sandbox: { permissions: { clipboardWrite: {} } } };
 
-test("a host with downloadFile gets PNG and SVG in the Download menu", function()
+test("a host with downloadFile gets PNG and SVG in the Export menu", function()
 {
-  assert.deepEqual(toolbarMenuFormats(download, browser), { download: ["png", "svg"], copy: [] });
+  assert.deepEqual(toolbarMenuFormats(fileHost, browser), { export: ["png", "svg"], copy: [] });
 });
 
-test("a host without downloadFile gets no Download menu", function()
+test("a host without downloadFile gets no Export menu", function()
 {
-  assert.deepEqual(toolbarMenuFormats({ openLinks: {} }, browser), { download: [], copy: [] });
-  assert.deepEqual(toolbarMenuFormats(undefined, browser), { download: [], copy: [] });
+  assert.deepEqual(toolbarMenuFormats({ openLinks: {} }, browser), { export: [], copy: [] });
+  assert.deepEqual(toolbarMenuFormats(undefined, browser), { export: [], copy: [] });
 });
 
 test("Copy as Image and Copy as SVG need the host's clipboardWrite grant and a browser that writes ClipboardItems", function()
 {
-  assert.deepEqual(toolbarMenuFormats(Object.assign({}, download, clipboard), browser),
-    { download: ["png", "svg"], copy: ["png", "svg"] });
-  assert.deepEqual(toolbarMenuFormats(clipboard, browser), { download: [], copy: ["png", "svg"] });
+  assert.deepEqual(toolbarMenuFormats(Object.assign({}, fileHost, clipboard), browser),
+    { export: ["png", "svg"], copy: ["png", "svg"] });
+  assert.deepEqual(toolbarMenuFormats(clipboard, browser), { export: [], copy: ["png", "svg"] });
   assert.deepEqual(toolbarMenuFormats({ sandbox: { permissions: { camera: {} } } }, browser),
-    { download: [], copy: [] });
+    { export: [], copy: [] });
   assert.deepEqual(toolbarMenuFormats(clipboard, { canvasExport: true, clipboardItems: false }),
-    { download: [], copy: [] });
+    { export: [], copy: [] });
 });
 
 test("without a usable canvas there is no PNG, only SVG", function()
 {
-  assert.deepEqual(toolbarMenuFormats(Object.assign({}, download, clipboard),
-    { canvasExport: false, clipboardItems: true }), { download: ["svg"], copy: ["svg"] });
+  assert.deepEqual(toolbarMenuFormats(Object.assign({}, fileHost, clipboard),
+    { canvasExport: false, clipboardItems: true }), { export: ["svg"], copy: ["svg"] });
 });
 
 // What the menus list, in draw.io's words: first the button's own action,
@@ -114,29 +115,80 @@ function labelsOf(entries)
 
 test("each menu starts with what its button does, marked as the default", function()
 {
-  const entries = toolbarMenuEntries(toolbarMenuFormats(Object.assign({}, download, clipboard), browser));
+  const entries = toolbarMenuEntries(toolbarMenuFormats(Object.assign({}, fileHost, clipboard), browser));
 
-  assert.deepEqual(labelsOf(entries.download), ["* Download .drawio", "Download PNG", "Download SVG"]);
+  assert.deepEqual(labelsOf(entries.export), ["* Export as .drawio", "Export as PNG", "Export as SVG"]);
   assert.deepEqual(labelsOf(entries.copy), ["* Copy as XML", "Copy as Image", "Copy as SVG"]);
-  assert.deepEqual(entries.download.map(function(entry) { return entry.action; }), ["drawio", "png", "svg"]);
+  assert.deepEqual(entries.export.map(function(entry) { return entry.action; }), ["drawio", "png", "svg"]);
   assert.deepEqual(entries.copy.map(function(entry) { return entry.action; }), ["xml", "png", "svg"]);
 });
 
 test("a menu without an image format stays empty, so its arrow is hidden", function()
 {
-  assert.deepEqual(toolbarMenuEntries(toolbarMenuFormats(download, browser)).copy, []);
-  assert.deepEqual(toolbarMenuEntries(toolbarMenuFormats(clipboard, browser)).download, []);
+  assert.deepEqual(toolbarMenuEntries(toolbarMenuFormats(fileHost, browser)).copy, []);
+  assert.deepEqual(toolbarMenuEntries(toolbarMenuFormats(clipboard, browser)).export, []);
   assert.deepEqual(toolbarMenuEntries(toolbarMenuFormats({ openLinks: {} }, browser)),
-    { download: [], copy: [] });
+    { export: [], copy: [] });
 });
 
 test("without a usable canvas both menus keep their default and SVG", function()
 {
-  const entries = toolbarMenuEntries(toolbarMenuFormats(Object.assign({}, download, clipboard),
+  const entries = toolbarMenuEntries(toolbarMenuFormats(Object.assign({}, fileHost, clipboard),
     { canvasExport: false, clipboardItems: true }));
 
-  assert.deepEqual(labelsOf(entries.download), ["* Download .drawio", "Download SVG"]);
+  assert.deepEqual(labelsOf(entries.export), ["* Export as .drawio", "Export as SVG"]);
   assert.deepEqual(labelsOf(entries.copy), ["* Copy as XML", "Copy as SVG"]);
+});
+
+// While cells are marked, Copy and Export take only them, and every
+// label, tooltip and file name says so; with nothing marked all stays as it was.
+test("while cells are marked every menu entry says it takes the selection", function()
+{
+  const formats = toolbarMenuFormats(Object.assign({}, fileHost, clipboard), browser);
+  const entries = toolbarMenuEntries(formats, true);
+
+  assert.deepEqual(labelsOf(entries.export),
+    ["* Export selection as .drawio", "Export selection as PNG", "Export selection as SVG"]);
+  assert.deepEqual(labelsOf(entries.copy),
+    ["* Copy selection as XML", "Copy selection as Image", "Copy selection as SVG"]);
+  assert.deepEqual(entries.export.map(function(entry) { return entry.action; }), ["drawio", "png", "svg"]);
+  assert.deepEqual(entries.copy.map(function(entry) { return entry.action; }), ["xml", "png", "svg"]);
+  assert.deepEqual(toolbarMenuEntries(formats, false), toolbarMenuEntries(formats));
+  assert.deepEqual(toolbarMenuEntries(toolbarMenuFormats(fileHost, browser), true).copy, []);
+});
+
+test("the tooltips of Copy and Export say when only the marked cells go, and how many", function()
+{
+  const none = exportButtonTitles(0);
+
+  // As the toolbar's HTML has them
+  for (const id of Object.keys(none))
+  {
+    const button = source.match(new RegExp('<button id="' + id + '"[^>]*>'));
+
+    assert.ok(button, id + " not found in the toolbar");
+    assert.match(button[0], new RegExp(' title="' + none[id].title + '"'));
+    assert.match(button[0], new RegExp(' aria-label="' + none[id].label + '"'));
+  }
+
+  assert.equal(exportButtonTitles(1)["copy-xml-btn"].title, "Copy selection (1 shape) as XML");
+  assert.equal(exportButtonTitles(3)["copy-xml-btn"].title, "Copy selection (3 shapes) as XML");
+  assert.equal(exportButtonTitles(3)["copy-xml-btn"].label, "Copy selection as XML");
+  assert.equal(exportButtonTitles(3)["export-btn"].title, "Export selection (3 shapes) as a draw.io file");
+  assert.equal(exportButtonTitles(3)["export-btn"].label, "Export selection");
+  assert.equal(exportButtonTitles(2)["copy-menu-btn"].title, "More ways to copy the selection");
+  assert.equal(exportButtonTitles(2)["export-menu-btn"].title, "More ways to export the selection");
+});
+
+test("the marked cells download as selection.drawio, .drawio.png and .drawio.svg", function()
+{
+  assert.equal(drawioFileRequest(model, "selection").contents[0].resource.uri, "file:///selection.drawio");
+  assert.equal(drawioFileRequest(model, "selection").contents[0].resource.text,
+    '<mxfile><diagram name="Page-1" id="page-1">' + model + "</diagram></mxfile>");
+  assert.equal(imageFileRequest("png", "data:image/png;base64,iVBORw0KGgo=", "selection").contents[0].resource.uri,
+    "file:///selection.drawio.png");
+  assert.equal(imageFileRequest("svg", "<svg/>", "selection").contents[0].resource.uri, "file:///selection.drawio.svg");
+  assert.equal(drawioFileRequest(model).contents[0].resource.uri, "file:///diagram.drawio");
 });
 
 // Copy as SVG writes what draw.io's Copy as SVG writes, plus the markup as text
@@ -174,9 +226,9 @@ test("every menu entry has an action in the viewer", function()
 
   assert.ok(actions, "MENU_ACTIONS not found in src/shared.js");
 
-  const entries = toolbarMenuEntries(toolbarMenuFormats(Object.assign({}, download, clipboard), browser));
+  const entries = toolbarMenuEntries(toolbarMenuFormats(Object.assign({}, fileHost, clipboard), browser));
 
-  for (const menu of ["download", "copy"])
+  for (const menu of ["export", "copy"])
   {
     const block = actions[0].match(new RegExp("\\n  " + menu + ": \\{([\\s\\S]*?)\\n  \\}"));
 
