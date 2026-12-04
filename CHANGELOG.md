@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased: @drawio/mcp, the release after 1.13.2
+## @drawio/mcp 1.14.0 (4 December 2026)
 
-- New tool `create_drawio_file`: saves a diagram as a new local `.drawio` file instead of opening it in the browser, for diagrams that belong with a project (`docs/architecture.drawio`). It takes the same XML and the same `postLayout` / `routing` options as `open_drawio_xml`, runs the same repairs, and never replaces an existing file; `get_page` and `set_page` change the file later.
+- New tool `create_drawio_file`: saves a diagram as a new local `.drawio` file instead of opening it in the browser, for diagrams that belong with a project (`docs/architecture.drawio`). It takes the same XML and the same `postLayout` / `routing` options as `open_drawio_xml`, runs the same repairs, and never replaces an existing file; `get_page` and `set_page` change the file later ([#140](https://github.com/jgraph/drawio-mcp/pull/140)).
 
 ## MCP App Server 1.12.0 (4 December 2026)
 
