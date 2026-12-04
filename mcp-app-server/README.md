@@ -26,9 +26,9 @@ The rendered diagram includes:
 - Interactive zoom, pan, and navigation
 - Layer toggling and lightbox mode
 - "Open in draw.io" button to edit the diagram in the full editor
-- Copy the diagram XML; export it as a `.drawio` file, PNG or SVG and copy it as a PNG or SVG where the host allows it
+- Copy the diagram as XML, PNG or SVG, and export it as a `.drawio` file, PNG or SVG, where the host allows it (with shapes marked, only those)
 - Fullscreen mode
-- Marking shapes for the chat (prototype, below)
+- Marking shapes to ask about them in the chat, or to copy and export only them (prototype, below)
 
 The toolbar under the diagram has its buttons in groups, each in a rounded pill of its own, from the left: the hand and the arrow, zoom (−, +, fit), the diagram (Open in draw.io, Copy, Export), the layout (its toggle and the "Fix N issues" chip, when shown), the frame (fullscreen, expand) and help. Where the chat is narrow, "Open in draw.io" and "Copy" show only their icons, and on a phone whole pills wrap to a second row.
 
@@ -39,8 +39,8 @@ The user can point the chat at parts of the diagram:
 - **The hand** (the first button, pressed from the start) drags the diagram around; with it, nothing gets marked.
 - **The arrow** (next to it) marks shapes: a click marks a shape or a line, a click on another marks that one too, a second click on a marked one unmarks it, and a drag draws a rectangle that marks every shape and line it touches (a container or lane only when it holds it whole). On a touch screen a tap marks, as a click does, and a pen draws the rectangle. A click on the background or Escape clears the marks; going back to the hand keeps them.
 - Marked shapes are outlined in blue, and a badge at the top left says "3 selected · Ask about your selection" (shorter where the diagram is narrow; its tooltip says the chat can see the marked shapes).
-- **Copy and Export take the marked shapes**: while something is marked, Copy and Export (and every entry of their menus: XML, .drawio, PNG, SVG) take only the marked shapes and lines, with what is inside a marked container, and keep their ids: a line that isn't marked stays out, even between two marked shapes. The two buttons turn blue and their tooltips say "Copy selection" and "Export selection"; files are named `selection.drawio`, `selection.drawio.png` and `selection.drawio.svg`. With nothing marked they take the whole diagram, as before.
-- **The AI can see the marked shapes**: their ids, labels, styles and XML, with the shapes inside a marked container. The user can then write "this" or "these" instead of naming them: "What does this step do?", "Explain these three services", "Rename these", "Make these red", "Add an error path after this decision". The viewer puts them in the model's context, and the app gives the model a `get_selection` tool. In Claude.ai the model looks when the user asks: through the diagram's state on screen, or with `get_selection`, shown as "Selected shapes", which runs only after the user allows it.
+- **Copy and Export take exactly the marked shapes**: while something is marked, Copy and Export and every entry of their menus (Copy selection as XML, as Image or as SVG; Export selection as .drawio, as PNG or as SVG) take only the marked shapes and lines, with what is inside a marked container, and keep their ids. A line comes only when it is marked, even between two marked shapes, and a marked line whose other end isn't marked keeps that end where it is drawn. The two buttons turn blue and their tooltips say how many shapes they take; files are named `selection.drawio`, `selection.drawio.png` and `selection.drawio.svg`. With nothing marked they take the whole diagram, as before.
+- **Ask the chat about the marked shapes**: the AI can see them (their ids, labels, styles and XML, and the shapes inside a marked container). The user can then write "this" or "these" instead of naming them: "What does this step do?", "Explain these three services", "Rename these", "Make these red", "Add an error path after this decision". The viewer puts them in the model's context, and the app gives the model a `get_selection` tool. In Claude.ai the model looks when the user asks: through the diagram's state on screen, or with `get_selection`, shown as "Selected shapes", which runs only after the user allows it.
 
 Nothing is sent until the user picks the arrow and marks something, and the selection goes only to the chat the diagram is in. How it works: `AGENTS.md`, "The user's selection, for the model".
 
