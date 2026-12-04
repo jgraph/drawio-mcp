@@ -9618,11 +9618,124 @@ function resizeContainerToFit()
 }
 
 /**
- * Compute the (scale, tx, ty) that fits the whole diagram centered in
- * the current container. Mirrors the math in streamFollowNewCells for
- * the empty-recent-queue case.
+ * The part of the card the user sees: the last report of an
+ * IntersectionObserver on the container, { top, bottom, left, right } in
+ * px from the top left of its border box with the box's size then, or
+ * null before the first report and while none of it shows. With the
+ * implicit root the report is clipped by every frame and scrolling
+ * element around the card, also across origins. Inline, the host's chat
+ * scrolls the card, and Claude.ai leaves the chat at its end after
+ * fullscreen, so the top of a tall card is above what the chat shows:
+ * Fit and 1:1 placed the diagram in the whole card, with its title and
+ * first shapes out of sight and the visible part empty at the bottom.
  */
-function computeFitWholeTransform()
+var containerSeen = null;
+var containerSeenTimer = null;
+
+// Thresholds every half percent, so a report comes every few px of
+// scrolling (4 px on an 800 px card)
+var CONTAINER_SEEN_STEPS = 200;
+
+// A visible part smaller than this is too small to fit into: Fit and
+// 1:1 use the whole card then, as before
+var VISIBLE_AREA_MIN = 160;
+
+function watchContainerVisibility()
+{
+  if (typeof IntersectionObserver !== 'function') return;
+
+  var thresholds = [];
+
+  for (var i = 0; i <= CONTAINER_SEEN_STEPS; i++)
+  {
+    thresholds.push(i / CONTAINER_SEEN_STEPS);
+  }
+
+  try
+  {
+    var observer = new IntersectionObserver(function(entries)
+    {
+      var e = entries[entries.length - 1];
+      var b = e.boundingClientRect;
+      var r = e.intersectionRect;
+
+      containerSeen = (e.isIntersecting) ? { top: r.top - b.top, bottom: r.bottom - b.top,
+        left: r.left - b.left, right: r.right - b.left, w: b.width, h: b.height } : null;
+
+      // The fit button says "Fit to view" again once the fitted part
+      // scrolls; at most every 100 ms while it does
+      if (containerSeenTimer == null)
+      {
+        containerSeenTimer = setTimeout(function()
+        {
+          containerSeenTimer = null;
+          updateZoomFitButtonUi();
+        }, 100);
+      }
+    }, { threshold: thresholds });
+
+    observer.observe(containerEl);
+
+    // Reports come only when the visible share crosses a threshold, so a
+    // card that changes size is observed anew for a fresh first report
+    if (typeof ResizeObserver === 'function')
+    {
+      new ResizeObserver(function()
+      {
+        observer.unobserve(containerEl);
+        observer.observe(containerEl);
+      }).observe(containerEl);
+    }
+  }
+  catch (e)
+  {
+    console.log('[fit] no visibility observer: ' + e.message);
+  }
+}
+
+watchContainerVisibility();
+
+/**
+ * The part of the container the user sees, { x, y, w, h } in px of its
+ * padding box (the camera's frame), for Fit and 1:1. Null when all of it
+ * shows, when there is no report for its current size, and when the part
+ * is too small to fit into: the whole container then.
+ */
+function visibleContainerArea()
+{
+  var seen = containerSeen;
+  var cw = containerEl.clientWidth;
+  var ch = containerEl.clientHeight;
+
+  if (seen == null || cw <= 0 || ch <= 0 ||
+      Math.abs(seen.w - containerEl.offsetWidth) > 1 ||
+      Math.abs(seen.h - containerEl.offsetHeight) > 1)
+  {
+    return null;
+  }
+
+  var top = Math.max(0, seen.top - containerEl.clientTop);
+  var bottom = Math.min(ch, seen.bottom - containerEl.clientTop);
+  var left = Math.max(0, seen.left - containerEl.clientLeft);
+  var right = Math.min(cw, seen.right - containerEl.clientLeft);
+
+  if ((top < 1 && bottom > ch - 1 && left < 1 && right > cw - 1) ||
+      bottom - top < Math.min(ch, VISIBLE_AREA_MIN) ||
+      right - left < Math.min(cw, VISIBLE_AREA_MIN))
+  {
+    return null;
+  }
+
+  return { x: left, y: top, w: right - left, h: bottom - top };
+}
+
+/**
+ * Compute the (scale, tx, ty) that fits the whole diagram centered in
+ * the current container, or in the part of it given as area ({ x, y,
+ * w, h } in container px, from visibleContainerArea). Mirrors the math
+ * in streamFollowNewCells for the empty-recent-queue case.
+ */
+function computeFitWholeTransform(area)
 {
   if (streamGraph == null) return null;
   var bbox = computeWholeBBox(streamGraph.getModel());
@@ -9630,17 +9743,18 @@ function computeFitWholeTransform()
   var cw = containerEl.clientWidth;
   var ch = containerEl.clientHeight;
   if (cw <= 0 || ch <= 0) return null;
+  if (area == null) area = { x: 0, y: 0, w: cw, h: ch };
   var wholeW = Math.max(bbox.maxX - bbox.minX, 1);
   var wholeH = Math.max(bbox.maxY - bbox.minY, 1);
-  var availW = Math.max(cw - STREAM_VIEWPORT_PADDING * 2, 1);
-  var availH = Math.max(ch - STREAM_VIEWPORT_PADDING * 2 -
+  var availW = Math.max(area.w - STREAM_VIEWPORT_PADDING * 2, 1);
+  var availH = Math.max(area.h - STREAM_VIEWPORT_PADDING * 2 -
                         STREAM_BOTTOM_GUTTER, 1);
   var s = Math.min(availW / wholeW, availH / wholeH, 1);
   s = Math.max(s, STREAM_MIN_SCALE);
   var cx = (bbox.minX + bbox.maxX) / 2;
   var cy = (bbox.minY + bbox.maxY) / 2;
-  var tx = (cw / s) / 2 - cx;
-  var ty = (ch / s) / 2 - cy - (STREAM_BOTTOM_GUTTER / 2) / s;
+  var tx = (area.x + area.w / 2) / s - cx;
+  var ty = (area.y + area.h / 2) / s - cy - (STREAM_BOTTOM_GUTTER / 2) / s;
   return { s: s, tx: tx, ty: ty };
 }
 
@@ -9698,14 +9812,16 @@ function defaultFitView()
 
 /**
  * True when the live camera already shows the fit-whole view (same
- * ~1 px / 0.3% tolerance as animateCameraTo's no-op check). A null fit
- * target (no graph, hidden container) counts as fitted. Lets the fit
+ * ~1 px / 0.3% tolerance as animateCameraTo's no-op check), in the part
+ * of the container the user sees, as the Fit button places it. A null
+ * fit target (no graph, hidden container) counts as fitted. Lets the fit
  * button track the CAMERA rather than just the zoom toggle — a mouse
- * pan or an interrupted ease must flip it back to "Fit to view".
+ * pan, an interrupted ease or a scroll of the chat must flip it back to
+ * "Fit to view".
  */
 function cameraAtFitWhole()
 {
-  var t = computeFitWholeTransform();
+  var t = computeFitWholeTransform(visibleContainerArea());
   if (t == null) return true;
   var s = Math.max(viewTransform.scale, t.s);
   return Math.abs(viewTransform.scale - t.s) < 0.003 &&
@@ -9767,21 +9883,23 @@ function zoomInTargetScale()
 /**
  * Compute (s, tx, ty) that places the diagram at targetScale,
  * horizontally centered, with the top of the bbox anchored to the
- * top of the container (with STREAM_VIEWPORT_PADDING). Used by the
- * toolbar zoom-in button so tall diagrams reveal their top first
- * instead of jumping to the middle.
+ * top of the container (with STREAM_VIEWPORT_PADDING), or of the part
+ * of it given as area ({ x, y, w, h }, from visibleContainerArea).
+ * Used by the toolbar zoom-in button so tall diagrams reveal their top
+ * first instead of jumping to the middle.
  */
-function computeTopAnchoredTransform(targetScale)
+function computeTopAnchoredTransform(targetScale, area)
 {
   if (streamGraph == null) return null;
   var bbox = computeWholeBBox(streamGraph.getModel());
   if (bbox == null) return null;
   var cw = containerEl.clientWidth;
   if (cw <= 0) return null;
+  if (area == null) area = { x: 0, y: 0, w: cw };
   var s = Math.max(STREAM_MIN_SCALE, Math.min(4, targetScale));
   var midX = (bbox.minX + bbox.maxX) / 2;
-  var tx = (cw / s) / 2 - midX;
-  var ty = STREAM_VIEWPORT_PADDING / s - bbox.minY;
+  var tx = (area.x + area.w / 2) / s - midX;
+  var ty = (area.y + STREAM_VIEWPORT_PADDING) / s - bbox.minY;
   return { s: s, tx: tx, ty: ty };
 }
 
@@ -10086,8 +10204,10 @@ function customFitView()
   updateZoomFitButtonUi();
   // Animate to fit-whole via the affine-fixed-point rAF helper so the
   // path is a clean zoom (no CSS-decomposition curve). Bypasses
-  // streamFollowNewCells, which uses a CSS transition.
-  var t = computeFitWholeTransform();
+  // streamFollowNewCells, which uses a CSS transition. Fits into the
+  // part of the card the user sees, which is all of it unless the
+  // host's chat has scrolled some of it away.
+  var t = computeFitWholeTransform(visibleContainerArea());
   if (t != null)
   {
     animateCameraTo(t.s, t.tx, t.ty, 380);
@@ -11792,7 +11912,8 @@ document.getElementById('zoom-fit-btn').addEventListener('click', function()
     customFitView();
     return;
   }
-  var t = computeTopAnchoredTransform(zoomInTargetScale());
+  var t = computeTopAnchoredTransform(zoomInTargetScale(),
+                                      visibleContainerArea());
   if (t != null)
   {
     animateCameraTo(t.s, t.tx, t.ty, 320);
