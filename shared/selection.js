@@ -195,8 +195,11 @@ export function describeSelection(model, cells, options)
 /**
  * Makes a selection result fit into maxChars of JSON: drops the XML of the
  * cells that are only there because their container is selected, then the
- * XML of every cell (xmlOmitted: true), then cells from the end, unselected
- * ones first (counted in omittedCells). Changes and returns the result.
+ * XML of every cell (xmlOmitted: true), then the styles longer than 1,000
+ * characters, the longest first (styleOmitted: true on the cell; an image's
+ * style can hold a data URI longer than the whole budget), then cells from
+ * the end, unselected ones first (counted in omittedCells). Changes and
+ * returns the result.
  *
  * @param {{selection: Array, omittedCells?: number}} result
  * @param {number} maxChars
@@ -223,6 +226,25 @@ export function fitSelection(result, maxChars)
     }
   }
 
+  function dropLongStyles()
+  {
+    var long = result.selection.filter(function(entry)
+    {
+      return entry.style != null && entry.style.length > 1000;
+    });
+
+    long.sort(function(a, b)
+    {
+      return b.style.length - a.style.length;
+    });
+
+    for (var i = 0; i < long.length && !fits(); i++)
+    {
+      delete long[i].style;
+      long[i].styleOmitted = true;
+    }
+  }
+
   function dropCells(selected)
   {
     for (var i = result.selection.length - 1; i >= 0 && !fits(); i--)
@@ -245,6 +267,7 @@ export function fitSelection(result, maxChars)
     dropXml(true);
   }
 
+  dropLongStyles();
   dropCells(false);
   dropCells(true);
 

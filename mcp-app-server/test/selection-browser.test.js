@@ -75,6 +75,33 @@ const EXPORT_XML = XML.replace("</root>",
   '<mxCell id="e3" value="retry" style="edgeStyle=orthogonalEdgeStyle;html=1;exitX=0.5;exitY=0;entryX=0.5;entryY=0;" edge="1" parent="1" source="b" target="a">' +
   '<mxGeometry relative="1" as="geometry"/></mxCell></root>');
 
+// An image whose style holds a data URI longer than the 20,000 characters
+// the selection may take
+const BIG_IMAGE = "data:image/svg+xml," + Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="60" height="60">' +
+  '<rect width="60" height="60" fill="#f08705"/><!--' + "x".repeat(24000) + "--></svg>").toString("base64");
+
+// Cart -> Payment and the big image in a row, a box turned by 45 degrees
+// under them, and a curved line under that from one box to another, bent by
+// a point far below them (runFindings)
+const FIX_XML = '<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>' +
+  '<mxCell id="a" value="Cart" style="rounded=1;whiteSpace=wrap;html=1;" vertex="1" parent="1">' +
+  '<mxGeometry x="40" y="40" width="120" height="60" as="geometry"/></mxCell>' +
+  '<mxCell id="b" value="Payment" style="rounded=1;whiteSpace=wrap;html=1;" vertex="1" parent="1">' +
+  '<mxGeometry x="260" y="40" width="120" height="60" as="geometry"/></mxCell>' +
+  '<mxCell id="e1" style="edgeStyle=orthogonalEdgeStyle;html=1;" edge="1" parent="1" source="a" target="b">' +
+  '<mxGeometry relative="1" as="geometry"/></mxCell>' +
+  '<mxCell id="img" style="shape=image;html=1;image=' + BIG_IMAGE + ';" vertex="1" parent="1">' +
+  '<mxGeometry x="480" y="40" width="60" height="60" as="geometry"/></mxCell>' +
+  '<mxCell id="rot" value="Turned" style="whiteSpace=wrap;html=1;rotation=45;" vertex="1" parent="1">' +
+  '<mxGeometry x="40" y="160" width="200" height="40" as="geometry"/></mxCell>' +
+  '<mxCell id="p" value="From" style="whiteSpace=wrap;html=1;" vertex="1" parent="1">' +
+  '<mxGeometry x="40" y="300" width="80" height="40" as="geometry"/></mxCell>' +
+  '<mxCell id="r" value="To" style="whiteSpace=wrap;html=1;" vertex="1" parent="1">' +
+  '<mxGeometry x="520" y="300" width="80" height="40" as="geometry"/></mxCell>' +
+  '<mxCell id="cv" style="curved=1;html=1;endArrow=none;" edge="1" parent="1" source="p" target="r">' +
+  '<mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="320" y="480"/></Array></mxGeometry></mxCell>' +
+  '</root></mxGraphModel>';
+
 async function openPage(cdp, url)
 {
   var target = await cdp.send("Target.createTarget", { url: url });
@@ -243,13 +270,24 @@ async function openPage(cdp, url)
     await new Promise(function(resolve) { setTimeout(resolve, 600); });
   }
 
+  // One event of the mouse ("mouse") or a pen ("pen"), with no wait after
+  // it: type is mouseMoved, mousePressed or mouseReleased; buttons 1 while
+  // the button or the pen's tip is down
+  async function pointer(kind, type, x, y, buttons)
+  {
+    await cdp.send("Input.dispatchMouseEvent", { type: type, x: x, y: y, pointerType: kind,
+      button: (type === "mouseMoved" && !buttons) ? "none" : "left", buttons: buttons || 0,
+      clickCount: (type === "mouseMoved") ? 0 : 1, modifiers: 0 }, session);
+  }
+
   return { evaluate: evaluate, click: click, drag: drag, tap: tap, swipe: swipe, enableTouch: enableTouch, key: key,
-    screenshot: screenshot, resize: resize, hover: hover };
+    screenshot: screenshot, resize: resize, hover: hover, pointer: pointer };
 }
 
 // Runs in the page: draws the diagram as a tool call does and waits until it
-// can be clicked and has stopped moving
-function render(xml)
+// can be clicked and has stopped moving; inputOnly: from the tool's input
+// alone, before its result
+function render(xml, inputOnly)
 {
   return new Promise(function(resolve)
   {
@@ -271,7 +309,11 @@ function render(xml)
       {
         sent = true;
         app.ontoolinput({ arguments: { xml: xml } });
-        app.ontoolresult({ content: [{ type: "text", text: JSON.stringify({ xml: xml }) }] });
+
+        if (!inputOnly)
+        {
+          app.ontoolresult({ content: [{ type: "text", text: JSON.stringify({ xml: xml }) }] });
+        }
       }
 
       var state = (sent && customViewerInteractive && streamGraph != null) ?
@@ -722,6 +764,342 @@ async function runExports(cdp, htmlFile, shots)
   return exp;
 }
 
+// Runs in the page: the selection as the viewer holds it, as the last
+// update the host took tells the chat, and as get_selection answers; the
+// band of the rubberband, whether it shows; the container's touch-action
+function chatState()
+{
+  var ctx = window.__ctx || [];
+  var last = (ctx.length > 0) ? ctx[ctx.length - 1].content : [];
+  var block = last[last.length - 1];
+  var text = (block != null && block.type === "text" && block.text.indexOf("The user has") === 0) ? block.text : null;
+  var tool = app.tools.get_selection.cb({}).structuredContent;
+  var band = document.querySelector("#diagram-container .rubberband");
+
+  function selected(result)
+  {
+    return result.selection.filter(function(entry) { return entry.selected; }).map(function(entry) { return entry.id; });
+  }
+
+  return {
+    local: selectedCellIds.slice(),
+    text: (text != null) ? text.substring(0, text.indexOf("\n\n")) : null,
+    chat: (text != null) ? selected(JSON.parse(text.substring(text.indexOf("\n\n") + 2))) : null,
+    tool: selected(tool),
+    band: band != null && !band.hidden,
+    touchAction: getComputedStyle(document.getElementById("diagram-container")).touchAction
+  };
+}
+
+// Runs in the page: where to press and drag for each check of runFindings,
+// in the page's coordinates
+function fixTargets()
+{
+  var graph = streamGraph;
+  var svg = graph.container.querySelector("svg");
+  var rect = svg.getBoundingClientRect();
+  var vis = readVisibleTransform(svg);
+  var s = (vis != null) ? vis.scale : 1;
+
+  function client(x, y)
+  {
+    return { x: rect.left + x * s, y: rect.top + y * s };
+  }
+
+  function state(id)
+  {
+    return graph.view.getState(graph.getModel().getCell(id));
+  }
+
+  // Diagram units at the view's scale, as the states have them
+  var u = graph.view.scale;
+  var a = state("a");
+  var b = state("b");
+  var img = state("img");
+  var rot = state("rot");
+  var angle = Number(rot.style.rotation) * Math.PI / 180;
+  var cx = rot.x + rot.width / 2;
+  var cy = rot.y + rot.height / 2;
+  // Near the turned box's corner that sticks out under its unturned bounds
+  var lx = rot.width * 0.44;
+  var ly = rot.height * 0.45;
+  var pts = state("cv").absolutePoints;
+  var ctl = pts[1];
+
+  return {
+    // under the row, beside Payment: the page
+    gap: client(b.x + b.width + 30 * u, b.y + b.height + 15 * u),
+    // right of Payment, under it: from there a band over Payment alone
+    besideB: client(b.x + b.width + 30 * u, b.y + b.height + 8 * u),
+    b: client(b.x + b.width / 2, b.y + b.height / 2),
+    // right of Cart, under the line to Payment: a band to Cart's middle
+    // has Cart and the line
+    besideA: client(a.x + a.width + 30 * u, a.y + a.height + 8 * u),
+    a: client(a.x + a.width / 2, a.y + a.height / 2),
+    img: client(img.x + img.width / 2, img.y + img.height / 2),
+    // the page right of the image, under the row
+    farRight: client(img.x + img.width + 20 * u, img.y + img.height + 30 * u),
+    // in the turned box, outside its unturned bounds
+    rotCorner: client(cx + lx * Math.cos(angle) - ly * Math.sin(angle), cy + lx * Math.sin(angle) + ly * Math.cos(angle)),
+    // in the unturned bounds, outside the turned box
+    rotOutside: client(rot.x + rot.width * 0.03, rot.y + rot.height * 0.1),
+    // the top of the curve the line draws, and the point that bends it,
+    // which only the straight segments go through
+    apex: client(0.25 * pts[0].x + 0.5 * ctl.x + 0.25 * pts[2].x, 0.25 * pts[0].y + 0.5 * ctl.y + 0.25 * pts[2].y),
+    bend: client(ctl.x, ctl.y),
+    points: pts.length,
+    container: document.getElementById("diagram-container").getBoundingClientRect().toJSON(),
+    // the top of the box "p", and the bottom of the container's inside
+    pTop: client(state("p").x, state("p").y).y,
+    bottom: (function()
+    {
+      var container = document.getElementById("diagram-container");
+
+      return container.getBoundingClientRect().top + container.clientTop + container.clientHeight;
+    })()
+  };
+}
+
+// Runs in the page: moves the diagram down by dy px, as a pan does, and says
+// where the box "p" is then and where to press under the container's
+// bottom edge, on the page, above it
+function panDown(dy)
+{
+  applyViewTransform(streamGraph, viewTransform.scale, viewTransform.tx, viewTransform.ty + dy / viewTransform.scale, true);
+
+  var box = streamGraph.view.getState(streamGraph.getModel().getCell("p")).shape.node.getBoundingClientRect();
+  var container = document.getElementById("diagram-container");
+  var cr = container.getBoundingClientRect();
+  var bottom = cr.top + container.clientTop + container.clientHeight;
+
+  return { p: box.toJSON(), bottom: bottom, press: { x: box.left + box.width / 2, y: bottom - 3 },
+    // what a band from there to the bottom edge touches
+    visible: cellsUnderRubberband(streamGraph, box.left + box.width / 2 - 1, bottom - 4, box.left + box.width / 2 + 7, bottom),
+    height: innerHeight };
+}
+
+// Runs in the page: a second pointer (a finger) presses and lifts at x, y
+function secondPointer(x, y)
+{
+  var target = document.elementFromPoint(x, y);
+  var init = { pointerId: 9, pointerType: "touch", isPrimary: true, clientX: x, clientY: y, bubbles: true,
+    cancelable: true, button: 0, buttons: 1 };
+
+  target.dispatchEvent(new PointerEvent("pointerdown", init));
+  target.dispatchEvent(new PointerEvent("pointerup", Object.assign({}, init, { buttons: 0 })));
+}
+
+// Runs in the page: a touchmove of a pen (Apple Pencil on an iPad, touchType
+// "stylus") and one of a finger ("direct") at x, y; whether the viewer kept
+// each from scrolling the chat
+function touchMoves(x, y)
+{
+  var target = document.elementFromPoint(x, y);
+
+  function move(type)
+  {
+    var touch = { identifier: 41, target: target, clientX: x, clientY: y, touchType: type };
+    var ev = new Event("touchmove", { cancelable: true, bubbles: true });
+
+    ["touches", "targetTouches", "changedTouches"].forEach(function(name)
+    {
+      Object.defineProperty(ev, name, { value: [touch] });
+    });
+    target.dispatchEvent(ev);
+
+    return ev.defaultPrevented;
+  }
+
+  return { stylus: move("stylus"), finger: move("direct") };
+}
+
+// Runs in the page: the host refuses the next update that clears the
+// selection
+function refuseNextClear()
+{
+  var take = app.updateModelContext;
+
+  window.__refused = [];
+  app.updateModelContext = function(params)
+  {
+    var clear = params.content.some(function(block)
+    {
+      return block.type === "text" && block.text.indexOf("The user has nothing selected") === 0;
+    });
+
+    if (clear && window.__refused.length == 0)
+    {
+      window.__refused.push(params);
+
+      return Promise.reject(new Error("refused for the test"));
+    }
+
+    return take.call(this, params);
+  };
+}
+
+function wait(ms)
+{
+  return new Promise(function(resolve) { setTimeout(resolve, ms); });
+}
+
+// The findings of the review, on a page of their own: a pen over the cursor
+// tool, the chat while a band is dragged, a second pointer during a band, a
+// selected cell too long for the model, a clear the host refuses, a turned
+// box and a curved line under the band, cells under the toolbar
+async function runFindings(cdp, htmlFile)
+{
+  var page = await openPage(cdp, pathToFileURL(htmlFile).href);
+
+  if (await page.evaluate(render, FIX_XML) !== true)
+  {
+    return null;
+  }
+
+  var cursor = await page.evaluate(function()
+  {
+    var r = document.getElementById("select-tool-btn").getBoundingClientRect();
+
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  });
+  var fx = await page.evaluate(fixTargets);
+  var f = { targets: fx };
+
+  await page.click(cursor.x, cursor.y);
+
+  // A pen over the diagram with the cursor tool, then gone again; the
+  // touchmoves of a pen and a finger; a finger's while the pen is down
+  f.pen = { before: (await page.evaluate(chatState)).touchAction };
+  await page.pointer("pen", "mouseMoved", fx.gap.x, fx.gap.y);
+  await wait(100);
+  f.pen.over = (await page.evaluate(chatState)).touchAction;
+  await page.pointer("pen", "mouseMoved", fx.gap.x, fx.container.bottom + 60);
+  await wait(100);
+  f.pen.gone = (await page.evaluate(chatState)).touchAction;
+  f.pen.moves = await page.evaluate(touchMoves, fx.gap.x, fx.gap.y);
+  await page.pointer("pen", "mouseMoved", fx.gap.x, fx.gap.y);
+  await page.pointer("pen", "mousePressed", fx.gap.x, fx.gap.y, 1);
+  f.pen.down = await page.evaluate(touchMoves, fx.gap.x, fx.gap.y);
+  await page.pointer("pen", "mouseReleased", fx.gap.x, fx.gap.y);
+  await page.pointer("mouse", "mouseMoved", fx.gap.x, fx.gap.y);
+  await wait(600);
+
+  // A click on Cart and at once a band over Payment, held past the 400 ms
+  // after which the click goes to the chat, then let go
+  await page.pointer("mouse", "mouseMoved", fx.a.x, fx.a.y);
+  await page.pointer("mouse", "mousePressed", fx.a.x, fx.a.y, 1);
+  await page.pointer("mouse", "mouseReleased", fx.a.x, fx.a.y);
+  await page.pointer("mouse", "mouseMoved", fx.besideB.x, fx.besideB.y);
+  await page.pointer("mouse", "mousePressed", fx.besideB.x, fx.besideB.y, 1);
+
+  for (var i = 1; i <= 5; i++)
+  {
+    await page.pointer("mouse", "mouseMoved", fx.besideB.x + (fx.b.x - fx.besideB.x) * i / 5,
+      fx.besideB.y + (fx.b.y - fx.besideB.y) * i / 5, 1);
+  }
+
+  await wait(900);
+  f.held = await page.evaluate(chatState);
+  await page.pointer("mouse", "mouseReleased", fx.b.x, fx.b.y);
+  await wait(900);
+  f.released = await page.evaluate(chatState);
+
+  // A band from beside Cart to its middle; meanwhile a finger taps the
+  // page; then the mouse lets go
+  await page.pointer("mouse", "mouseMoved", fx.besideA.x, fx.besideA.y);
+  await page.pointer("mouse", "mousePressed", fx.besideA.x, fx.besideA.y, 1);
+
+  for (var j = 1; j <= 5; j++)
+  {
+    await page.pointer("mouse", "mouseMoved", fx.besideA.x + (fx.a.x - fx.besideA.x) * j / 5,
+      fx.besideA.y + (fx.a.y - fx.besideA.y) * j / 5, 1);
+  }
+
+  await page.evaluate(secondPointer, fx.farRight.x, fx.farRight.y);
+  await page.pointer("mouse", "mouseMoved", fx.a.x + 2, fx.a.y, 1);
+  f.secondDuring = await page.evaluate(chatState);
+  await page.pointer("mouse", "mouseReleased", fx.a.x + 2, fx.a.y);
+  await wait(900);
+  f.secondAfter = await page.evaluate(chatState);
+
+  // The image whose style is longer than the selection may be
+  await page.key("Escape");
+  await page.click(fx.img.x, fx.img.y);
+  await wait(300);
+  f.image = await page.evaluate(chatState);
+
+  // The host refuses the clear of a plain cell that the chat has
+  await page.key("Escape");
+  await page.click(fx.a.x, fx.a.y);
+  await wait(900);
+  f.beforeRefused = await page.evaluate(chatState);
+  await page.evaluate(refuseNextClear);
+  await page.key("Escape");
+  await wait(2500);
+  f.refused = await page.evaluate(chatState);
+  f.refused.count = await page.evaluate(function() { return window.__refused.length; });
+
+  // Bands at the turned box and at the curved line
+  f.bands = {};
+
+  for (var name of ["rotCorner", "rotOutside", "apex", "bend"])
+  {
+    var p = fx[name];
+
+    await page.drag(p.x - 5, p.y - 5, p.x + 5, p.y + 5);
+    f.bands[name] = (await page.evaluate(chatState)).local;
+    await page.key("Escape");
+  }
+
+  // The box "p" moved under the container's bottom edge, behind the
+  // toolbar; a band from the page above the edge down over it
+  f.clipped = await page.evaluate(panDown, fx.bottom - fx.pTop + 12);
+
+  var c = f.clipped;
+
+  await page.pointer("mouse", "mouseMoved", c.press.x, c.press.y);
+  await page.pointer("mouse", "mousePressed", c.press.x, c.press.y, 1);
+
+  for (var k = 1; k <= 5; k++)
+  {
+    await page.pointer("mouse", "mouseMoved", c.press.x + 6 * k / 5,
+      c.press.y + (c.p.top + c.p.height / 2 - c.press.y) * k / 5, 1);
+  }
+
+  await page.pointer("mouse", "mouseReleased", c.press.x + 6, c.p.top + c.p.height / 2);
+  await wait(900);
+  f.clipped.after = await page.evaluate(chatState);
+
+  return f;
+}
+
+// A diagram the viewer drew from the tool's input, before its result, with
+// a cell marked; then the result is an error, which resets the viewer
+async function runReset(cdp, htmlFile)
+{
+  var page = await openPage(cdp, pathToFileURL(htmlFile).href);
+
+  if (await page.evaluate(render, XML, true) !== true)
+  {
+    return null;
+  }
+
+  var at = await page.evaluate(targets);
+  var r = {};
+
+  await page.click(at.cursor.x, at.cursor.y);
+  await page.click(at.a.x, at.a.y);
+  r.marked = await page.evaluate(chatState);
+  await page.evaluate(function()
+  {
+    app.ontoolresult({ isError: true, content: [{ type: "text", text: "failed for the test" }] });
+  });
+  await wait(1200);
+  r.reset = await page.evaluate(chatState);
+
+  return r;
+}
+
 async function run()
 {
   if (/^(off|0|false|none)$/i.test(process.env.DRAWIO_TEST_BROWSER || ""))
@@ -932,7 +1310,8 @@ async function run()
     await page.resize(340, 800);
     await step("phone");
 
-    return { steps: steps, tips: tips, exports: await runExports(cdp, exportFile, shots) };
+    return { steps: steps, tips: tips, exports: await runExports(cdp, exportFile, shots),
+      findings: await runFindings(cdp, htmlFile), reset: await runReset(cdp, htmlFile) };
   }
   finally
   {
@@ -1433,4 +1812,95 @@ test("without marks again, Copy takes the whole diagram; a lane comes with its c
     "the line's start is not where it is drawn: " + JSON.stringify(e2.sourcePoint));
   assert.ok(e2.targetPoint != null && Math.abs(e2.targetPoint[0] - 480) <= 2 && Math.abs(e2.targetPoint[1] - 70) <= 2,
     "the line's end is not where it is drawn: " + JSON.stringify(e2.targetPoint));
+});
+
+// The findings of the review (runFindings, runReset)
+const findingsSkip = skip || ((results.findings == null) ? "the viewer could not be loaded for the findings" : false);
+const resetSkip = skip || ((results.reset == null) ? "the viewer could not be loaded for the reset" : false);
+
+test("inline, a pen over the diagram with the cursor tool draws a band in any direction, while a finger still scrolls the chat", { skip: findingsSkip }, function()
+{
+  const pen = results.findings.pen;
+
+  assert.equal(pen.before, "pan-y", "a finger's swipe scrolls the chat");
+  assert.equal(pen.over, "none", "a pen over the diagram: the browser must not take its drag for a scroll");
+  assert.equal(pen.gone, "pan-y", "the pen gone: a finger scrolls the chat again");
+  assert.deepEqual(pen.moves, { stylus: true, finger: false }, "an Apple Pencil's touchmove is kept from scrolling, a finger's isn't");
+  assert.equal(pen.down.finger, true, "while the pen is down, the touchmoves are kept from scrolling");
+});
+
+test("while a band is dragged, the chat and get_selection keep the selection from before it until it is let go", { skip: findingsSkip }, function()
+{
+  const f = results.findings;
+
+  assert.deepEqual(f.held.local, ["a", "b"], "the band shows Payment marked");
+  assert.deepEqual(f.held.chat, ["a"], "the chat got Cart, not the band's Payment");
+  assert.deepEqual(f.held.tool, ["a"]);
+  assert.deepEqual(f.released.local, ["a", "b"]);
+  assert.deepEqual(f.released.chat, ["a", "b"]);
+  assert.deepEqual(f.released.tool, ["a", "b"]);
+});
+
+test("a second pointer during a band leaves it alone: it ends with the mouse, hidden, its cells marked and sent", { skip: findingsSkip }, function()
+{
+  const f = results.findings;
+
+  assert.equal(f.secondDuring.band, true);
+  assert.deepEqual(f.secondDuring.local, ["a", "b", "e1"]);
+  assert.equal(f.secondAfter.band, false, "the band stays on the diagram");
+  assert.deepEqual(f.secondAfter.local, ["a", "b", "e1"]);
+  assert.deepEqual(f.secondAfter.chat, ["a", "b", "e1"]);
+});
+
+test("a selected cell longer than the selection may be stays selected for the model, without its style", { skip: findingsSkip }, function()
+{
+  const image = results.findings.image;
+
+  assert.deepEqual(image.local, ["img"]);
+  assert.match(image.text, /^The user has selected one cell /);
+  assert.deepEqual(image.chat, ["img"]);
+  assert.deepEqual(image.tool, ["img"]);
+});
+
+test("a clear the host refuses is sent again", { skip: findingsSkip }, function()
+{
+  const refused = results.findings.refused;
+
+  assert.deepEqual(results.findings.beforeRefused.chat, ["a"], "the chat had a before the clear");
+  assert.equal(refused.count, 1, "the host refused the clear");
+  assert.deepEqual(refused.local, []);
+  assert.match(refused.text || "", /^The user has nothing selected/);
+  assert.deepEqual(refused.chat, []);
+});
+
+test("a band takes a turned box where it is drawn, and a curved line where its curve is drawn", { skip: findingsSkip }, function()
+{
+  const bands = results.findings.bands;
+
+  assert.equal(results.findings.targets.points, 3);
+  assert.deepEqual(bands.rotCorner, ["rot"], "the corner of the turned box, outside its unturned bounds");
+  assert.deepEqual(bands.rotOutside, [], "inside its unturned bounds, outside the box");
+  assert.deepEqual(bands.apex, ["cv"], "the top of the curve");
+  assert.deepEqual(bands.bend, [], "the point that bends the curve, which the curve doesn't go through");
+});
+
+test("a band dragged out of the diagram over the toolbar takes no cell hidden there", { skip: findingsSkip }, function()
+{
+  const c = results.findings.clipped;
+
+  assert.ok(c.p.top > c.bottom, "the box is under the container's bottom edge");
+  assert.ok(c.p.top + c.p.height / 2 < c.height, "the box's middle is in the page");
+  assert.deepEqual(c.visible, [], "the band's part in the diagram touches nothing");
+  assert.deepEqual(c.after.local, []);
+  assert.deepEqual(c.after.chat, []);
+});
+
+test("when the viewer is reset after the user marked cells, the chat is told they are no longer marked", { skip: resetSkip }, function()
+{
+  const r = results.reset;
+
+  assert.deepEqual(r.marked.chat, ["a"]);
+  assert.deepEqual(r.reset.local, []);
+  assert.match(r.reset.text || "", /^The user has nothing selected/);
+  assert.deepEqual(r.reset.chat, []);
 });

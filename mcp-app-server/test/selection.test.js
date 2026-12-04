@@ -197,6 +197,24 @@ test("a selection too long for the model drops the XML inside containers first, 
   assert.ok(JSON.stringify(fewer).length <= 250);
 });
 
+test("a selected cell whose style alone is over the budget stays, without its style", function()
+{
+  const d = diagram();
+
+  // An image with a data URI longer than the selection may be
+  d.a.style = "shape=image;image=data:image/png," + "A".repeat(25000) + ";";
+
+  const fitted = fitSelection(describeSelection(d.model, [d.a, d.b], { xml: xmlOf }), 20000);
+
+  assert.deepEqual(fitted.selection.map(function(e) { return e.id; }), ["a", "b"]);
+  assert.equal(fitted.selection[0].style, undefined);
+  assert.equal(fitted.selection[0].styleOmitted, true);
+  assert.equal(fitted.selection[1].style, "rounded=1;fillColor=#dae8fc;", "the short style stays");
+  assert.equal(fitted.selection[1].styleOmitted, undefined);
+  assert.equal(fitted.omittedCells, undefined);
+  assert.ok(JSON.stringify(fitted).length <= 20000);
+});
+
 // --- The viewer ---
 //
 // Its code runs in the app's HTML, so the functions are taken from the HTML
@@ -297,21 +315,44 @@ test("the model is told what the selection means, with the selection as get_sele
   const selectionContextText = viewerFunction("selectionContextText");
   const d = diagram();
   const result = Object.assign({ status: "ok", page: { index: 0 } }, describeSelection(d.model, [d.lane, d.a]));
-  const text = selectionContextText(result);
+  const text = selectionContextText(result, 2);
 
   assert.match(text, /^The user has selected 2 cells in the draw\.io diagram shown in the chat\./);
   assert.match(text, /"this", "these"/);
   assert.match(text, /get_selection/);
   assert.deepEqual(JSON.parse(text.substring(text.indexOf("\n\n") + 2)), result);
 
-  const one = selectionContextText(Object.assign({ status: "ok", page: { index: 0 } }, describeSelection(d.model, [d.a])));
+  const one = selectionContextText(Object.assign({ status: "ok", page: { index: 0 } }, describeSelection(d.model, [d.a])), 1);
 
   assert.match(one, /^The user has selected one cell /);
 
-  const none = selectionContextText({ status: "ok", page: { index: 0 }, selection: [] });
+  const none = selectionContextText({ status: "ok", page: { index: 0 }, selection: [] }, 0);
 
   assert.match(none, /^The user has nothing selected in the draw\.io diagram shown in the chat any more/);
   assert.deepEqual(JSON.parse(none.substring(none.indexOf("\n\n") + 2)).selection, []);
+});
+
+test("the model is told how many cells the user selected, also when the selection is too long to pass on whole", function()
+{
+  const selectionContextText = viewerFunction("selectionContextText");
+  const d = diagram();
+  const big = function(cell) { return '<mxCell id="' + cell.id + '" value="' + "x".repeat(400) + '"/>'; };
+  const fitted = fitSelection(Object.assign({ status: "ok", page: { index: 0 } },
+    describeSelection(d.model, [d.a, d.b, d.c], { xml: big })), 200);
+
+  assert.ok(fitted.selection.length < 3 && fitted.omittedCells > 0, "the test needs a selection that doesn't fit");
+
+  const text = selectionContextText(fitted, 3);
+
+  assert.match(text, /^The user has selected 3 cells /);
+  assert.match(text, new RegExp("leaves out " + fitted.omittedCells + " "));
+  assert.match(text, /omittedCells/);
+
+  // Not even one fits: still selected, not cleared
+  const none = selectionContextText({ status: "ok", page: { index: 0 }, selection: [], omittedCells: 1 }, 1);
+
+  assert.match(none, /^The user has selected one cell /);
+  assert.doesNotMatch(none, /nothing selected/);
 });
 
 test("the selection is added to the diagram's own context, which the host would otherwise replace", function()

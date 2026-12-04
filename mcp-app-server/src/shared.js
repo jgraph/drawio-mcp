@@ -335,6 +335,11 @@ export function buildHtml(appWithDepsJs, pakoDeflateJs, mermaidJs, options)
       #diagram-container.custom-viewer.select-tool {
         cursor: default;
       }
+      /* A pen over the diagram with the cursor tool draws a band in any
+         direction, inline too, where a finger's swipe scrolls the chat */
+      #diagram-container.custom-viewer.select-tool.pen-near {
+        touch-action: none;
+      }
       /* The rubberband of the cursor tool */
       #diagram-container .rubberband {
         display: block;
@@ -1522,14 +1527,28 @@ var app = new App({ name: "draw.io Diagram Viewer", version: "1.0.0" });
 // only the last one), and from get_selection, a tool of this app that the host
 // can offer the model. Nothing changes until the user marks a cell.
 var SELECTION_CONTEXT_DELAY_MS = 400;
-// The selection's JSON, at most: XML first, then cells are left out
+// The selection's JSON, at most: XML first, then long styles, then cells are
+// left out
 var SELECTION_MAX_CHARS = 20000;
+// An update with the selection that the host refused goes again after this,
+// at most this often in a row
+var SELECTION_RETRY_MS = 1000;
+var SELECTION_RETRY_MAX = 3;
 var SELECTION_COLOR = '#00a8ff';
 var selectedCellIds = [];
 var selectionHighlights = [];
 var selectionContextTimer = null;
-// The last update carried a selection, so clearing it is sent too
+// The chat may have a selection from this viewer: an update with one went out,
+// and no clear the host took since, so clearing it is sent too
 var selectionContextSent = false;
+// The updates with the selection sent so far, and the refused ones sent again
+// in a row (selectionUpdateStarted, selectionUpdateDone)
+var selectionUpdateSeq = 0;
+var selectionRetries = 0;
+var selectionRetryTimer = null;
+// While a rubberband is dragged, the selection from before it: the band's
+// cells are only drawn until it is let go (chatSelectionIds)
+var selectionBandBase = null;
 // What the last update for the diagram had, which the selection is added to
 var modelContextBase = null;
 var selectionBadge = null;
@@ -4047,16 +4066,30 @@ function sendModelContext(xml, mermaidText, layoutState, routed, described, layo
   var content = modelContextWithSelection(modelContextBase, selectionText);
   var length = modelContextPlainText(content).length;
 
+  var selectionCount = chatSelectionIds().length;
+
   if (caps != null && caps.updateModelContext != null)
   {
     modelContextSent = modelContextSent || xmlText != null;
-    selectionContextSent = selectedCellIds.length > 0;
+
+    var selectionSeq = (selectionText != null) ? selectionUpdateStarted(selectionCount) : null;
+
     // Set before the chip shows, so a click waits for this update
     modelContextInFlight = app.updateModelContext({ content: content }).then(function()
     {
+      if (selectionSeq != null)
+      {
+        selectionUpdateDone(selectionSeq, selectionCount, true);
+      }
+
       console.log('[model-context] updated', length);
     }, function(e)
     {
+      if (selectionSeq != null)
+      {
+        selectionUpdateDone(selectionSeq, selectionCount, false);
+      }
+
       console.log('[model-context] update failed', e && e.message);
     });
   }
@@ -4064,7 +4097,12 @@ function sendModelContext(xml, mermaidText, layoutState, routed, described, layo
   else if (window.openai != null && typeof window.openai.setWidgetState === 'function')
   {
     modelContextSent = modelContextSent || xmlText != null;
-    selectionContextSent = selectedCellIds.length > 0;
+
+    if (selectionText != null)
+    {
+      selectionUpdateDone(selectionUpdateStarted(selectionCount), selectionCount, true);
+    }
+
     window.openai.setWidgetState({ modelContent: modelContextPlainText(content) });
     console.log('[model-context] widget state', length);
   }
@@ -4152,16 +4190,28 @@ function sendModelContextWithImage(xml, mermaidText, layoutState, routed, descri
 
     content = modelContextWithSelection(content, selectionText);
     modelContextSent = modelContextSent || text != null;
-    selectionContextSent = selectedCellIds.length > 0;
+
+    var selectionCount = chatSelectionIds().length;
+    var selectionSeq = (selectionText != null) ? selectionUpdateStarted(selectionCount) : null;
 
     // Set before the chip shows, so a click waits for this update
     modelContextInFlight = app.updateModelContext({ content: content }).then(function()
     {
+      if (selectionSeq != null)
+      {
+        selectionUpdateDone(selectionSeq, selectionCount, true);
+      }
+
       console.log('[model-context] updated with image', img != null ? (img.width + 'x' + img.height +
         ' ' + img.data.length + ' b64 chars ' + img.ms + ' ms') : 'none', 'text', text != null ? text.length : 0,
         'viewer', window.__DRAWIO_BUILD);
     }, function(e)
     {
+      if (selectionSeq != null)
+      {
+        selectionUpdateDone(selectionSeq, selectionCount, false);
+      }
+
       console.log('[model-context] update with image failed', e && e.message);
     });
     updateFixLayoutChip(report);
@@ -4266,8 +4316,110 @@ function segmentHitsRect(p, q, r)
   return true;
 }
 
+// The line a curved connector (curved=1) draws through its points, as
+// mxPolyline.paintCurvedLine paints it: quadratic curves bent by the inner
+// points, from the middle between two of them to the next middle, each as
+// short straight pieces
+function curvedLinePoints(points)
+{
+  var n = points.length;
+
+  if (n < 3)
+  {
+    return points.slice();
+  }
+
+  var result = [points[0]];
+  var start = points[0];
+
+  function curve(from, bend, to)
+  {
+    for (var k = 1; k <= 12; k++)
+    {
+      var t = k / 12;
+      var u = 1 - t;
+
+      result.push({ x: u * u * from.x + 2 * u * t * bend.x + t * t * to.x,
+        y: u * u * from.y + 2 * u * t * bend.y + t * t * to.y });
+    }
+  }
+
+  for (var i = 1; i < n - 2; i++)
+  {
+    var middle = { x: (points[i].x + points[i + 1].x) / 2, y: (points[i].y + points[i + 1].y) / 2 };
+
+    curve(start, points[i], middle);
+    start = middle;
+  }
+
+  curve(start, points[n - 2], points[n - 1]);
+
+  return result;
+}
+
+// The corners of a shape turned by degrees about its middle, clockwise as
+// draw.io turns it (rotation in its style), in order around it
+function turnedCorners(x, y, width, height, degrees)
+{
+  var angle = degrees * Math.PI / 180;
+  var cos = Math.cos(angle);
+  var sin = Math.sin(angle);
+  var cx = x + width / 2;
+  var cy = y + height / 2;
+
+  return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(function(k)
+  {
+    var dx = k[0] * width / 2;
+    var dy = k[1] * height / 2;
+
+    return { x: cx + dx * cos - dy * sin, y: cy + dx * sin + dy * cos };
+  });
+}
+
+// The shape with these corners touches the rectangle r: one of its sides
+// crosses r, or r lies inside it
+function cornersTouchRect(corners, r)
+{
+  for (var i = 0; i < corners.length; i++)
+  {
+    if (segmentHitsRect(corners[i], corners[(i + 1) % corners.length], r))
+    {
+      return true;
+    }
+  }
+
+  // r's corner inside the shape, counted by crossings
+  var inside = false;
+
+  for (var j = 0, k = corners.length - 1; j < corners.length; k = j++)
+  {
+    var a = corners[j];
+    var b = corners[k];
+
+    if ((a.y > r.y) != (b.y > r.y) && r.x < (b.x - a.x) * (r.y - a.y) / (b.y - a.y) + a.x)
+    {
+      inside = !inside;
+    }
+  }
+
+  return inside;
+}
+
+// The box around the corners
+function cornersBounds(corners)
+{
+  var xs = corners.map(function(p) { return p.x; });
+  var ys = corners.map(function(p) { return p.y; });
+  var x = Math.min.apply(null, xs);
+  var y = Math.min.apply(null, ys);
+
+  return { x: x, y: y, width: Math.max.apply(null, xs) - x, height: Math.max.apply(null, ys) - y };
+}
+
 // The ids of the cells a rubberband takes, in the order given. A cell is
-// { id, x, y, width, height } for a shape and { id, points } for a line.
+// { id, x, y, width, height } for a shape and { id, points } for a line, the
+// points as drawn (curvedLinePoints for a curved one); a turned shape has
+// its corners as drawn in corners (turnedCorners).
 // Shapes and lines are taken when the band touches them, also only partly,
 // and the box of their label ({ x, y, width, height } in label) counts as the
 // cell. container: true marks a lane, a group or another cell with cells
@@ -4285,7 +4437,7 @@ function cellsInRubberband(cells, band)
 
     if (cell.container)
     {
-      hit = rectInside(cell, band);
+      hit = rectInside((cell.corners != null) ? cornersBounds(cell.corners) : cell, band);
     }
     else if (cell.label != null && rectsOverlap(cell.label, band))
     {
@@ -4297,6 +4449,10 @@ function cellsInRubberband(cells, band)
       {
         hit = segmentHitsRect(cell.points[j - 1], cell.points[j], band);
       }
+    }
+    else if (cell.corners != null)
+    {
+      hit = cornersTouchRect(cell.corners, band);
     }
     else
     {
@@ -4406,6 +4562,13 @@ function selectionPage(xml)
   return Object.assign({}, selectionPageValue);
 }
 
+// The selection the chat and get_selection get: while a rubberband is
+// dragged, the one from before it, since the band's cells are only drawn
+function chatSelectionIds()
+{
+  return (selectionBandBase != null) ? selectionBandBase : selectedCellIds;
+}
+
 // The selection as get_selection returns it and the model context carries it
 function currentSelectionResult()
 {
@@ -4416,11 +4579,12 @@ function currentSelectionResult()
 
   var graph = streamGraph;
   var model = graph.getModel();
+  var ids = chatSelectionIds();
   var cells = [];
 
-  for (var i = 0; i < selectedCellIds.length; i++)
+  for (var i = 0; i < ids.length; i++)
   {
-    var cell = model.getCell(selectedCellIds[i]);
+    var cell = model.getCell(ids[i]);
 
     if (cell != null)
     {
@@ -4446,19 +4610,11 @@ function currentSelectionResult()
 }
 
 // What the model reads with the next message: what the selection means,
-// then the selection as get_selection returns it
-function selectionContextText(result)
+// then the selection as get_selection returns it. count: the cells the user
+// selected, which a selection too long for the model has fewer of
+// (fitSelection)
+function selectionContextText(result, count)
 {
-  var count = 0;
-
-  for (var i = 0; i < result.selection.length; i++)
-  {
-    if (result.selection[i].selected)
-    {
-      count++;
-    }
-  }
-
   var text;
 
   if (count == 0)
@@ -4473,6 +4629,12 @@ function selectionContextText(result)
       ((count == 1) ? 'it' : 'these cells') + '. Below is the selection as the tool get_selection of the diagram returns it ' +
       '(selected: false for a cell that is only there because its container is selected); call that tool for the current selection. ' +
       'To change these cells, keep their ids.';
+
+    if (result.omittedCells > 0)
+    {
+      text += ' The selection is too long to pass on whole: it leaves out ' + result.omittedCells +
+        ((result.omittedCells == 1) ? ' cell' : ' cells') + ' (omittedCells), selected ones or cells inside selected containers.';
+    }
   }
 
   return text + '\\n\\n' + JSON.stringify(result);
@@ -4496,12 +4658,63 @@ function modelContextWithSelection(base, selectionText)
 // and without one sent before
 function selectionContextBlockText()
 {
-  if (selectedCellIds.length == 0 && !selectionContextSent)
+  var ids = chatSelectionIds();
+
+  if (ids.length == 0 && !selectionContextSent)
   {
     return null;
   }
 
-  return selectionContextText(currentSelectionResult());
+  var result = currentSelectionResult();
+
+  return selectionContextText(result, (result.status === 'ok') ? ids.length : 0);
+}
+
+// An update with the selection goes out: the chat may have a selection from
+// now on, and has none only once the host took a clear (selectionUpdateDone)
+function selectionUpdateStarted(count)
+{
+  selectionUpdateSeq++;
+
+  if (count > 0)
+  {
+    selectionContextSent = true;
+  }
+
+  return selectionUpdateSeq;
+}
+
+// The host took the update, or refused it: a refused one goes again, with
+// the selection as it is then, unless a newer one went out meanwhile
+function selectionUpdateDone(seq, count, ok)
+{
+  if (seq !== selectionUpdateSeq)
+  {
+    return;
+  }
+
+  if (ok)
+  {
+    selectionRetries = 0;
+
+    if (count == 0)
+    {
+      selectionContextSent = false;
+    }
+  }
+  else if (selectionContextSent && selectionRetries < SELECTION_RETRY_MAX && selectionRetryTimer == null)
+  {
+    selectionRetries++;
+    selectionRetryTimer = setTimeout(function()
+    {
+      selectionRetryTimer = null;
+
+      if (seq === selectionUpdateSeq)
+      {
+        scheduleSelectionContext();
+      }
+    }, SELECTION_RETRY_MS);
+  }
 }
 
 // The texts of an update as one, for ChatGPT's widget state
@@ -4537,24 +4750,27 @@ function sendSelectionContext()
 
   var caps = app.getHostCapabilities();
   var content = modelContextWithSelection(modelContextBase, selectionText);
-  var count = selectedCellIds.length;
+  var count = chatSelectionIds().length;
 
   if (caps != null && caps.updateModelContext != null)
   {
-    selectionContextSent = count > 0;
+    var seq = selectionUpdateStarted(count);
+
     modelContextInFlight = app.updateModelContext({ content: content }).then(function()
     {
+      selectionUpdateDone(seq, count, true);
       console.log('[selection] context updated', count, selectionText.length);
       noteViewerChat(count + ' marked, sent');
     }, function(e)
     {
+      selectionUpdateDone(seq, count, false);
       console.log('[selection] context update failed', e && e.message);
       noteViewerChat(count + ' marked, the host refused it: ' + (e && e.message));
     });
   }
   else if (window.openai != null && typeof window.openai.setWidgetState === 'function')
   {
-    selectionContextSent = count > 0;
+    selectionUpdateDone(selectionUpdateStarted(count), count, true);
     window.openai.setWidgetState({ modelContent: modelContextPlainText(content) });
     console.log('[selection] widget state', count, selectionText.length);
     noteViewerChat(count + ' marked, in the widget state');
@@ -4604,6 +4820,7 @@ function setSelection(ids, preview)
 
   if (!preview)
   {
+    selectionRetries = 0;
     console.log('[selection]', selectedCellIds.length, JSON.stringify(selectedCellIds.slice(0, 10)));
     scheduleSelectionContext();
   }
@@ -4815,6 +5032,9 @@ function selectableCellAt(graph, target, clientX, clientY)
   return isSelectableCell(graph, cell) ? cell : null;
 }
 
+// The viewer is reset (endStreaming): the selection goes, and a chat that
+// may have marks from it is told they are gone, while the graph is still
+// there to say on which page
 function clearSelectionState()
 {
   if (selectionContextTimer != null)
@@ -4823,10 +5043,22 @@ function clearSelectionState()
     selectionContextTimer = null;
   }
 
+  if (selectionRetryTimer != null)
+  {
+    clearTimeout(selectionRetryTimer);
+    selectionRetryTimer = null;
+  }
+
   selectedCellIds = [];
+  selectionBandBase = null;
+  selectionRetries = 0;
   refreshSelectionHighlights();
-  selectionContextSent = false;
   modelContextBase = null;
+
+  if (selectionContextSent)
+  {
+    sendSelectionContext();
+  }
 }
 
 // The cells a rubberband over the given part of the page (client
@@ -4858,15 +5090,31 @@ function cellsUnderRubberband(graph, left, top, right, bottom)
 
       if (model.isEdge(cell))
       {
-        cells.push({ id: String(cell.id), label: label, points: (state.absolutePoints || []).filter(function(p)
+        var points = (state.absolutePoints || []).filter(function(p)
         {
           return p != null;
-        }) });
+        });
+
+        // As mxPolyline paints it
+        if (state.style != null && state.style.curved == 1)
+        {
+          points = curvedLinePoints(points);
+        }
+
+        cells.push({ id: String(cell.id), label: label, points: points });
       }
       else
       {
-        cells.push({ id: String(cell.id), label: label, x: state.x, y: state.y, width: state.width,
-          height: state.height, container: isContainerCell(state.style, count) });
+        var entry = { id: String(cell.id), label: label, x: state.x, y: state.y, width: state.width,
+          height: state.height, container: isContainerCell(state.style, count) };
+        var rotation = (state.style != null) ? Number(state.style.rotation) || 0 : 0;
+
+        if (rotation % 360 != 0)
+        {
+          entry.corners = turnedCorners(state.x, state.y, state.width, state.height, rotation);
+        }
+
+        cells.push(entry);
       }
     }
 
@@ -4931,10 +5179,19 @@ var TAP_SLOP_PX = { mouse: 4, pen: 10, touch: 10 };
   var down = null;
   var band = null;
 
+  // From the press to the pointer, inside the diagram's frame: the pointer
+  // can leave it (the press captures it), and the cells beyond its edge are
+  // hidden, for instance under the toolbar
   function bandBounds(press, e)
   {
-    return { left: Math.min(press.x, e.clientX), top: Math.min(press.y, e.clientY),
-      right: Math.max(press.x, e.clientX), bottom: Math.max(press.y, e.clientY) };
+    var rect = containerEl.getBoundingClientRect();
+    var left = rect.left + containerEl.clientLeft;
+    var top = rect.top + containerEl.clientTop;
+    var x = Math.max(left, Math.min(left + containerEl.clientWidth, e.clientX));
+    var y = Math.max(top, Math.min(top + containerEl.clientHeight, e.clientY));
+
+    return { left: Math.min(press.x, x), top: Math.min(press.y, y),
+      right: Math.max(press.x, x), bottom: Math.max(press.y, y) };
   }
 
   function drawBand(b)
@@ -4977,9 +5234,31 @@ var TAP_SLOP_PX = { mouse: 4, pen: 10, touch: 10 };
     return selectionAfterRubberband(press.base, cellsUnderRubberband(streamGraph, b.left, b.top, b.right, b.bottom));
   }
 
-  containerEl.addEventListener('pointerdown', function(e)
+  // The press ends: the band goes, and the chat gets the selection again
+  function endPress()
   {
     down = null;
+    selectionBandBase = null;
+    hideBand();
+  }
+
+  // Whether the event belongs to the press under way
+  function isPress(e)
+  {
+    return down != null && e.pointerId === down.pointerId;
+  }
+
+  containerEl.addEventListener('pointerdown', function(e)
+  {
+    // Another pointer while one is pressed, such as a finger during a drag
+    // with the mouse or a pen, leaves that press alone
+    if (down != null && e.pointerId !== down.pointerId)
+    {
+      noteViewerOutcome('ignored: another pointer is pressed');
+      return;
+    }
+
+    endPress();
 
     if (!customViewerInteractive || streamGraph == null)
     {
@@ -4999,7 +5278,7 @@ var TAP_SLOP_PX = { mouse: 4, pen: 10, touch: 10 };
       return;
     }
 
-    down = { x: e.clientX, y: e.clientY, target: e.target, type: e.pointerType,
+    down = { pointerId: e.pointerId, x: e.clientX, y: e.clientY, target: e.target, type: e.pointerType,
       slop: TAP_SLOP_PX[e.pointerType] || TAP_SLOP_PX.touch, base: selectedCellIds.slice(), moved: false };
 
     if (e.pointerType !== 'touch')
@@ -5010,7 +5289,7 @@ var TAP_SLOP_PX = { mouse: 4, pen: 10, touch: 10 };
 
   containerEl.addEventListener('pointermove', function(e)
   {
-    if (down == null || streamGraph == null)
+    if (!isPress(e) || streamGraph == null)
     {
       return;
     }
@@ -5024,23 +5303,22 @@ var TAP_SLOP_PX = { mouse: 4, pen: 10, touch: 10 };
 
     if (down.type !== 'touch')
     {
+      selectionBandBase = down.base;
       setSelection(bandSelection(down, e), true);
     }
   });
 
   containerEl.addEventListener('pointerup', function(e)
   {
-    var press = down;
-
-    down = null;
-
-    if (press == null)
+    if (!isPress(e))
     {
       return;
     }
 
+    var press = down;
+
     try { containerEl.releasePointerCapture(e.pointerId); } catch (_) {}
-    hideBand();
+    endPress();
 
     if (streamGraph == null || !customViewerInteractive)
     {
@@ -5081,31 +5359,86 @@ var TAP_SLOP_PX = { mouse: 4, pen: 10, touch: 10 };
       ((selectedCellIds.indexOf(hitId) >= 0) ? 'marked ' : 'unmarked ') + hitId);
   });
 
-  containerEl.addEventListener('pointercancel', function()
+  containerEl.addEventListener('pointercancel', function(e)
   {
-    if (down != null)
+    if (!isPress(e))
     {
-      noteViewerOutcome((down.type === 'touch') ? 'finger drag: it scrolls, a tap marks' :
-        'cancelled: the browser or the host took the press');
+      return;
     }
+
+    var press = down;
+
+    noteViewerOutcome((press.type === 'touch') ? 'finger drag: it scrolls, a tap marks' :
+      'cancelled: the browser or the host took the press');
+    endPress();
 
     // The band's cells were only drawn
-    if (down != null && down.moved && down.type !== 'touch')
+    if (press.moved && press.type !== 'touch')
     {
-      setSelection(down.base, true);
+      setSelection(press.base, true);
     }
-
-    down = null;
-    hideBand();
   });
 
   document.addEventListener('keydown', function(e)
   {
-    if (e.key === 'Escape' && selectedCellIds.length > 0 && openMenuBtn == null)
+    if (e.key === 'Escape' && openMenuBtn == null && (selectedCellIds.length > 0 || down != null))
     {
+      // A band under way ends too, so the selection from before it isn't
+      // what the chat gets
+      endPress();
       setSelection([]);
     }
   });
+
+  // A pen draws bands, also inline, where a finger's swipe scrolls the chat
+  // (touch-action: pan-y): while a pen is over the diagram with the cursor
+  // tool its touch-action is none (.pen-near), and the touchmoves of a pen
+  // that the browser decided on before that (an Apple Pencil without hover,
+  // a pen pressed) are kept from scrolling, so the browser doesn't cancel
+  // the press
+  function penNear(near)
+  {
+    containerEl.classList.toggle('pen-near', near);
+  }
+
+  ['pointerover', 'pointermove', 'pointerdown'].forEach(function(name)
+  {
+    containerEl.addEventListener(name, function(e)
+    {
+      if (e.pointerType === 'pen')
+      {
+        penNear(viewerTool === 'select');
+      }
+    });
+  });
+
+  containerEl.addEventListener('pointerleave', function(e)
+  {
+    if (e.pointerType === 'pen')
+    {
+      penNear(false);
+    }
+  });
+
+  containerEl.addEventListener('touchmove', function(e)
+  {
+    if (viewerTool !== 'select' || !e.cancelable)
+    {
+      return;
+    }
+
+    var stylus = false;
+
+    for (var i = 0; i < e.touches.length; i++)
+    {
+      stylus = stylus || e.touches[i].touchType === 'stylus';
+    }
+
+    if (stylus || (down != null && down.type === 'pen'))
+    {
+      e.preventDefault();
+    }
+  }, { passive: false });
 })();
 
 /**
