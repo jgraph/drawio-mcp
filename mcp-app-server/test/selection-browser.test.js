@@ -68,6 +68,13 @@ const XML = '<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>' +
   '<mxGeometry x="40" y="340" width="560" height="80" as="geometry"/></mxCell>' +
   '</root></mxGraphModel>';
 
+// The same with a line back from Payment to Cart over the top, as a loop
+// back to a decision: Copy and Export (runExports) mark both boxes and the
+// line from Cart to Payment, but not this one
+const EXPORT_XML = XML.replace("</root>",
+  '<mxCell id="e3" value="retry" style="edgeStyle=orthogonalEdgeStyle;html=1;exitX=0.5;exitY=0;entryX=0.5;entryY=0;" edge="1" parent="1" source="b" target="a">' +
+  '<mxGeometry relative="1" as="geometry"/></mxCell></root>');
+
 async function openPage(cdp, url)
 {
   var target = await cdp.send("Target.createTarget", { url: url });
@@ -610,13 +617,14 @@ function svgOf(markup)
 }
 
 // Copy and Export on a page of their own, whose host saves files: with
-// nothing marked, then with Cart and Payment marked, then with the lane and
-// the line from Payment to Receipt
+// nothing marked, then with Cart, Payment and the line from Cart to Payment
+// marked (not the line back), then with the lane and the line from Payment
+// to Receipt
 async function runExports(cdp, htmlFile, shots)
 {
   var page = await openPage(cdp, pathToFileURL(htmlFile).href);
 
-  if (await page.evaluate(render, XML) !== true)
+  if (await page.evaluate(render, EXPORT_XML) !== true)
   {
     return null;
   }
@@ -648,10 +656,12 @@ async function runExports(cdp, htmlFile, shots)
   exp.noneImages = await page.evaluate(exportImages);
   exp.noneDone = await page.evaluate(exportState);
 
-  // Cart and Payment marked: the line between them comes along
+  // Cart, Payment and the line from Cart to Payment marked: the line back
+  // from Payment to Cart stays out
   await press("select-tool-btn");
   await page.click(at.a.x, at.a.y);
   await page.click(at.b.x, at.b.y);
+  await page.click(at.e1.x, at.e1.y);
   exp.marked = await page.evaluate(exportState);
 
   var copyAt = await center("copy-xml-btn");
@@ -1335,6 +1345,7 @@ test("with nothing marked, Copy and Export take the whole diagram, as before", {
   assert.equal(svgOf(files[2].text).file, fileOf(done.currentXml));
   assert.match(files[2].text, /Receipt/);
   assert.match(files[2].text, /Triage/);
+  assert.match(files[2].text, /retry/, "the whole diagram's SVG has no line back from Payment to Cart");
 });
 
 test("with cells marked, Copy and Export say they take the selection, in their tooltips, menus and color", { skip: exportSkip }, function()
@@ -1342,11 +1353,11 @@ test("with cells marked, Copy and Export say they take the selection, in their t
   const exp = results.exports;
   const marked = exp.marked;
 
-  assert.deepEqual(marked.ids, ["a", "b"]);
+  assert.deepEqual(marked.ids, ["a", "b", "e1"]);
   assert.deepEqual(marked.forSelection, ["copy-split", "export-split"]);
-  assert.equal(marked.copy.title, "Copy selection (2 shapes) as XML");
+  assert.equal(marked.copy.title, "Copy selection (3 shapes) as XML");
   assert.equal(marked.copy.label, "Copy selection as XML");
-  assert.equal(marked.export.title, "Export selection (2 shapes) as a draw.io file");
+  assert.equal(marked.export.title, "Export selection (3 shapes) as a draw.io file");
   assert.equal(marked.export.label, "Export selection");
   assert.equal(marked.exportMenu.title, "More ways to export the selection");
   assert.equal(marked.open.title, exp.none.open.title, "Open in draw.io still opens the whole diagram");
@@ -1355,14 +1366,14 @@ test("with cells marked, Copy and Export say they take the selection, in their t
   assert.ok(["rgb(0, 134, 204)", "rgb(77, 184, 255)"].indexOf(marked.export.color) >= 0);
   assert.notEqual(exp.none.copy.color, marked.copy.color);
   assert.equal(exp.copyTip.shown, true);
-  assert.equal(exp.copyTip.text, "Copy selection (2 shapes) as XML");
+  assert.equal(exp.copyTip.text, "Copy selection (3 shapes) as XML");
   assert.equal(exp.menu.menu[0], "Export selection as .drawio");
   assert.ok(exp.menu.menu.length >= 2 && exp.menu.menu.every(function(label) { return label.indexOf("Export selection as ") == 0; }),
     "a menu entry doesn't say it takes the selection: " + exp.menu.menu.join(", "));
-  assert.deepEqual(exp.markedDone.ids, ["a", "b"], "Copy or Export changed the selection");
+  assert.deepEqual(exp.markedDone.ids, ["a", "b", "e1"], "Copy or Export changed the selection");
 });
 
-test("Copy and Export take the marked cells and the line between them, with their ids, cropped to them", { skip: exportSkip }, function()
+test("Copy and Export take only the marked cells, not a line between them that isn't marked, with their ids, cropped to them", { skip: exportSkip }, function()
 {
   const exp = results.exports;
   const done = exp.markedDone;
@@ -1371,7 +1382,7 @@ test("Copy and Export take the marked cells and the line between them, with thei
 
   assert.equal(done.copied.length, 2);
   assert.deepEqual(cells.map(function(c) { return c.id; }), ["0", "1", "a", "b", "e1"],
-    "not the marked cells and the line between them");
+    "not just the marked cells: the line back from Payment to Cart isn't marked");
   assert.deepEqual(cells.filter(function(c) { return c.id == "e1"; }).map(function(c) { return [c.source, c.target]; }), [["a", "b"]]);
   assert.deepEqual(cells.filter(function(c) { return c.id == "a" || c.id == "b"; }).map(function(c) { return [c.x, c.y, c.parent]; }),
     [[40, 40, "1"], [260, 40, "1"]]);
@@ -1389,7 +1400,8 @@ test("Copy and Export take the marked cells and the line between them, with thei
   assert.equal(png.file, fileOf(xml));
   assert.equal(svg.file, fileOf(xml));
   assert.match(files[2].text, /Payment/);
-  assert.doesNotMatch(files[2].text, /Receipt|Triage|Support/, "the SVG shows cells that aren't marked");
+  assert.doesNotMatch(files[2].text, /Receipt|Triage|Support|retry/, "the SVG shows cells that aren't marked");
+  assert.doesNotMatch(xml, /id="e3"/, "the copy has the line back from Payment to Cart, which isn't marked");
   assert.ok(svg.width < svgOf(whole[2].text).width - 150, "the SVG is not cropped to the marked cells: " + svg.width);
   assert.ok(svg.height < svgOf(whole[2].text).height / 2, "the SVG is not cropped to the marked cells: " + svg.height);
   assert.ok(png.width < pngOf(whole[1].blob).width - 300, "the PNG is not cropped to the marked cells: " + png.width);

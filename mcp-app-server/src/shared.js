@@ -11429,29 +11429,13 @@ openDrawioBtn.addEventListener("click", function()
 
 // --- Copy and Export of the marked cells ---
 
-// Whether a cell is on a shown layer and not hidden itself
-function isShownInModel(model, cell)
-{
-  while (cell != null && cell != model.getRoot())
-  {
-    if (!model.isVisible(cell))
-    {
-      return false;
-    }
-
-    cell = model.getParent(cell);
-  }
-
-  return true;
-}
-
 // The cells Copy and Export take while cells are marked (ids), in the
 // order they are drawn, or null while nothing is marked: each marked cell
-// with its contents (a container or lane brings what is inside it), and each
-// line that runs between them (both its ends inside what is taken), marked
-// or not. A line to a shape that isn't taken comes only when it is marked,
-// and keeps that end where it is drawn. A shape marked inside a container
-// that isn't comes without it, where it is drawn.
+// with its contents (a container or lane brings what is inside it), and
+// nothing else, so a line comes only when it is marked, even when both its
+// ends are. A marked line to a shape that isn't taken keeps that end where
+// it is drawn. A shape marked inside a container that isn't comes without
+// it, where it is drawn.
 function selectionExportCells(graph, ids)
 {
   var model = graph.getModel();
@@ -11486,23 +11470,6 @@ function selectionExportCells(graph, ids)
   if (cells.length == 0)
   {
     return null;
-  }
-
-  var edges = model.filterDescendants(function(cell)
-  {
-    return model.isEdge(cell);
-  });
-
-  for (var i = 0; i < edges.length; i++)
-  {
-    var source = model.getTerminal(edges[i], true);
-    var target = model.getTerminal(edges[i], false);
-
-    if (!inside[edges[i].getId()] && source != null && target != null &&
-      inside[source.getId()] && inside[target.getId()] && isShownInModel(model, edges[i]))
-    {
-      cells.push(edges[i]);
-    }
   }
 
   return mxUtils.sortCells(model.getTopmostCells(cells), true);
