@@ -14,11 +14,10 @@ single `mxGraphModel`. The local converters cover Mermaid flowcharts, ER and
 sequence diagrams, and draw.io CSV. The layout and routing options below
 also apply to the converted model.
 
-The file extension selects editable SVG, editable PNG, or plain XML
-(`.drawio.svg`, `.drawio.png`, or `.drawio`). A path without an extension
-uses editable SVG. Creation fails if the destination already exists. The
-standalone executable's page tools read and update both editable image
-formats, regenerating the first-page image when a page is updated.
+The tool saves a `.drawio` file and adds the extension if omitted. Creation
+fails if the destination already exists. Open the file in VS Code Draw.io
+and use **Draw.io: Convert To…** for editable SVG or PNG. This converts the
+source file in place, so use a copy to keep the XML file for further MCP edits.
 
 ## `open_drawio_xml`
 
@@ -89,7 +88,9 @@ Page-level access to a local multi-page `.drawio` file, so a large file doesn't 
 - **`set_page`**: `{ path: string, page: string, content: string }` → replaces that page's content with new `mxGraphModel` XML (a single `<mxGraphModel>` element, no `<diagram>` tags), leaving all other pages untouched
 
 Paths must end in `.drawio` or `.xml`. The standalone executable also
-supports `.drawio.svg` and `.drawio.png`. For diagrams in cloud storage,
+supports `.drawio.svg` and `.drawio.png` for `list_pages` and `get_page`.
+Use **Draw.io: Export To…** in VS Code to save a `.drawio` copy of an editable
+image for `set_page`. For diagrams in cloud storage,
 the tool server README documents editing through _Edit Diagram_ in the
 open draw.io tab. [Issue #94](https://github.com/jgraph/drawio-mcp/issues/94)
 

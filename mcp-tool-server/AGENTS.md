@@ -29,10 +29,11 @@ The original draw.io MCP server. Opens diagrams directly in the draw.io editor v
 
 `standalone/build.js` compiles the stdio server with Bun. The executable
 embeds the references, shape index, ELK and libavoid, and supplies the
-shared Mermaid/CSV converters and the headless SVG and PNG renderers.
+shared Mermaid/CSV converters.
 `create_drawio_file` runs the XML passes used by the link tool and saves a
-new `.drawio.svg`, `.drawio.png` or `.drawio` in the project. Its page tools
-unwrap the embedded XML and regenerate the first-page image on edits.
+new `.drawio` in the project. `list_pages` and `get_page` also read the
+embedded XML in editable SVG and PNG diagrams. The VS Code Draw.io
+extension converts the XML files to editable images and renders previews.
 `standalone/smoke.js` checks the compiled server over stdio in the CentOS
 7 container with networking disabled. Build and setup commands are in the README.
 
@@ -109,7 +110,7 @@ Local-file, page-level access for large multi-page `.drawio` files, so an LLM do
 
 Draw.io stores each `<diagram>` body as either plain `mxGraphModel` XML or a base64(`pako.deflateRaw`) blob, independently per page — `src/pages.js` detects which per page (body starts with `<` vs. not) rather than trusting the outer `<mxfile compressed="...">` attribute, since files can mix compression states across pages. Duplicate page names are resolved by erroring with the ambiguous indices rather than guessing (use the index or `id` instead; a page whose name is all digits is parsed as an index, so address it by `id`).
 
-These are the only tools whose arguments touch the local filesystem, so they are deliberately constrained: paths must end in `.drawio` or `.xml` (checked before existence, so arbitrary paths aren't probed); `set_page` content must be a single `<mxGraphModel>` element and is rejected if it contains raw `<diagram>` tags (which would escape the page body and rewrite the file's page structure); decompression is capped at 64 MB against deflate bombs; writes go through a temp file + rename so a crash can't truncate the target. Self-closing `<diagram/>` pages (empty pages) are handled on both read and write.
+Page tools accept `.drawio` or `.xml` paths and check the extension before probing existence. The standalone executable also reads `.drawio.svg` and `.drawio.png`. `set_page` accepts a single `<mxGraphModel>` element and rejects raw `<diagram>` tags, which could change the file's page structure. Decompression is capped at 64 MB. Writes use a temp file and rename, and self-closing `<diagram/>` pages work on both read and write.
 
 ## URL Generation
 

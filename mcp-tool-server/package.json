@@ -49,6 +49,9 @@
     "hono": "^4.13.23",
     "pako": "^2.1.0"
   },
+  "devDependencies": {
+    "saxes": "6.0.0"
+  },
   "files": [
     "src",
     "vendor",

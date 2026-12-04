@@ -765,8 +765,7 @@ if (standalone != null)
     name: "create_drawio_file",
     description:
       "Create an editable diagram in the local project. Use this tool when the user asks for a diagram file. " +
-      "An extensionless path defaults to .drawio.svg. Use .drawio.png for a bitmap or .drawio for plain XML. " +
-      "SVG and PNG are ready to view and carry the editable diagram for VS Code Draw.io. " +
+      "Use a .drawio path or omit the extension. Open it in VS Code Draw.io and use Draw.io: Convert To… for SVG or PNG. " +
       "Accepts draw.io XML, Mermaid flowcharts, ER and sequence diagrams, and draw.io CSV. " +
       "Use list_pages, get_page and set_page to edit an existing file. Return the resulting path to the user.",
     inputSchema:
@@ -785,10 +784,7 @@ if (standalone != null)
     },
   });
 
-  for (const tool of tools.filter(function(tool)
-  {
-    return ["list_pages", "get_page", "set_page"].includes(tool.name);
-  }))
+  for (const tool of tools.filter(function(tool) { return ["list_pages", "get_page"].includes(tool.name); }))
   {
     tool.description += " Supports editable .drawio.svg and .drawio.png files as well.";
     tool.inputSchema.properties.path.description =
@@ -991,11 +987,10 @@ server.setRequestHandler(CallToolRequestSchema, async (request) =>
 
       const result = files == null
         ? writePageXml(filePath, page, newContent)
-        : await files.setPage(filePath, page, newContent);
+        : files.setPage(filePath, page, newContent);
 
       return {
-        content: [{ type: "text", text: `Updated page ${result.index} ("${result.name}") in ${filePath}.` +
-          (result.warnings?.length ? "\n" + result.warnings.join("\n") : "") }],
+        content: [{ type: "text", text: `Updated page ${result.index} ("${result.name}") in ${filePath}.` }],
       };
     }
 
@@ -1266,11 +1261,9 @@ server.setRequestHandler(CallToolRequestSchema, async (request) =>
 
     if (createFile)
     {
-      const result = await files.create(args.path, content);
-      const warnings = [...notes, ...result.warnings];
+      const path = files.create(args.path, content);
       return {
-        content: [{ type: "text", text: `Created ${result.path}.` +
-          (warnings.length ? "\n" + warnings.join("\n") : "") }],
+        content: [{ type: "text", text: `Created ${path}.` + (notes.length ? "\n" + notes.join("\n") : "") }],
       };
     }
 

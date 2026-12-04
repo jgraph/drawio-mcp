@@ -36,7 +36,6 @@ jobs:
       - name: Install build dependencies
         run: |
           npm ci --ignore-scripts
-          npm ci --prefix standalone --ignore-scripts
           npm install --prefix "$RUNNER_TEMP/drawio-tools" bun@1.4.5
           echo "$RUNNER_TEMP/drawio-tools/node_modules/.bin" >> "$GITHUB_PATH"
       - run: npm run build:standalone

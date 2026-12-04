@@ -1,28 +1,55 @@
 import { randomUUID } from "node:crypto";
 import { closeSync, linkSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join, relative, resolve } from "node:path";
-import { parseDrawio, parseXml, render } from "@dskripchenko/drawio";
-import { escapeXml } from "../../shared/semantic/xml-writer.js";
+import { SaxesParser } from "saxes";
 import { assertPagePath, getPageXml, replacePageXml } from "../src/pages.js";
-import { embedPngDiagram, readPngDiagram } from "./png.js";
+import { readPngDiagram } from "./png.js";
 
-const EMPTY_PAGE = '<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/></root></mxGraphModel>';
-const XML_LIMITS = { maxLength: 64 * 1024 * 1024 };
+const MAX_XML_LENGTH = 64 * 1024 * 1024;
 
 function imageFormat(path)
 {
   return /\.drawio\.(svg|png)$/i.exec(path)?.[1].toLowerCase();
 }
 
-function assertPath(path)
+export function assertPath(path)
 {
   if (typeof path !== "string" || path.trim() === "") throw new Error("path must be a non-empty string");
   if (imageFormat(path) == null) assertPagePath(path);
 }
 
+function inspectXml(xml, allowSvgDoctype = false)
+{
+  if (xml.length > MAX_XML_LENGTH) throw new Error("Diagram XML is too large");
+
+  const parser = new SaxesParser();
+  let root;
+  let depth = 0;
+  let hasPage = false;
+
+  parser.on("doctype", function(value)
+  {
+    // Draw.io may write an external SVG declaration. The parser does
+    // not resolve it, and draw.io models do not use document types.
+    if (!allowSvgDoctype || !/^\s*svg\s+(?:PUBLIC|SYSTEM)\s+[^\[\]]+$/i.test(value))
+    {
+      throw new Error("Unexpected XML document type");
+    }
+  });
+  parser.on("opentag", function(tag)
+  {
+    if (depth === 0) root = tag;
+    if (depth === 1 && tag.name === "diagram") hasPage = true;
+    depth++;
+  });
+  parser.on("closetag", function() { depth--; });
+  parser.write(xml).close();
+  return { root, hasPage };
+}
+
 function asMxfile(xml)
 {
-  const { root } = parseXml(xml, XML_LIMITS);
+  const { root, hasPage } = inspectXml(xml);
 
   if (root.name === "mxGraphModel")
   {
@@ -30,10 +57,7 @@ function asMxfile(xml)
     return '<mxfile><diagram id="page-1" name="Page-1">' + model + "</diagram></mxfile>";
   }
 
-  if (root.name !== "mxfile" || !root.children.some(function(child)
-  {
-    return child.kind === "element" && child.name === "diagram";
-  }))
+  if (root.name !== "mxfile" || !hasPage)
   {
     throw new Error("Expected draw.io XML with an mxGraphModel or an mxfile containing pages");
   }
@@ -43,12 +67,8 @@ function asMxfile(xml)
 
 function readSvgDiagram(svg)
 {
-  // Some draw.io exporters include the SVG 1.1 public declaration.
-  const text = svg.replace(/<!DOCTYPE\s+svg\s+PUBLIC\s+"[^"[\]]*"\s+"[^"[\]]*"\s*>/i, "");
-  const { root } = parseXml(text, XML_LIMITS);
-  const content = root.local === "svg"
-    ? root.attributes.find(function(attr) { return attr.name === "content"; })?.value.trim()
-    : null;
+  const { root } = inspectXml(svg, true);
+  const content = root.name.split(":").at(-1) === "svg" ? root.attributes.content?.trim() : null;
 
   if (!content) throw new Error("SVG has no embedded draw.io diagram");
   if (content.startsWith("<")) return content;
@@ -57,40 +77,15 @@ function readSvgDiagram(svg)
   return value.startsWith("%") ? decodeURIComponent(value) : value;
 }
 
-function readDiagram(path, bytes = readFileSync(path))
+export function read(path)
 {
+  const bytes = readFileSync(path);
   switch (imageFormat(path))
   {
     case "svg": return asMxfile(readSvgDiagram(bytes.toString("utf8")));
     case "png": return asMxfile(readPngDiagram(bytes));
     default: return asMxfile(bytes.toString("utf8"));
   }
-}
-
-function renderPreview(xml)
-{
-  // Decode just the preview's page, using the existing capped decompressor.
-  const file = parseDrawio(getPageXml(xml, "0").xml || EMPTY_PAGE, { limits: XML_LIMITS });
-  const page = file.pages[0];
-  const seen = new Set();
-
-  // The renderer walks parent chains to find layer visibility and offsets.
-  for (const cell of page.order)
-  {
-    const chain = new Set();
-    let parent = cell;
-
-    while (parent != null && !seen.has(parent.id))
-    {
-      if (chain.has(parent.id)) throw new Error(`Diagram has a parent cycle at cell "${parent.id}"`);
-      chain.add(parent.id);
-      parent = page.cells.get(parent.parent);
-    }
-
-    for (const id of chain) seen.add(id);
-  }
-
-  return render(file, { page: 0, allowExternalImages: false });
 }
 
 function writeAtomic(path, data, original)
@@ -125,69 +120,56 @@ function writeAtomic(path, data, original)
   }
 }
 
-export function diagramFiles(rasterize)
+export function getPage(path, page)
 {
-  async function encode(path, xml)
-  {
-    const format = imageFormat(path);
-    if (format == null) return { data: xml, warnings: [] };
+  return getPageXml(read(path), page);
+}
 
-    const preview = renderPreview(xml);
-    const data = format === "svg"
-      ? preview.svg.replace(/<svg\b/, function()
-      {
-        return '<svg content="' + escapeXml(xml).replace(/\r/g, "&#13;").replace(/\t/g, "&#9;") + '"';
-      })
-      : embedPngDiagram(await rasterize(preview), xml);
-    return { data, warnings: [...new Set(preview.warnings)] };
+export function create(path, content)
+{
+  if (typeof path !== "string" || path.trim() === "" || /[\\/]$/.test(path))
+  {
+    throw new Error("path must name a diagram file");
   }
 
-  return {
-    assertPath,
-    read: readDiagram,
-    getPage: function(path, page) { return getPageXml(readDiagram(path), page); },
-    create: async function(path, content)
-    {
-      if (typeof path !== "string" || path.trim() === "" || /[\\/]$/.test(path))
-      {
-        throw new Error("path must name a diagram file");
-      }
+  if (extname(basename(path)) === "") path += ".drawio";
+  if (!/\.drawio$/i.test(path))
+  {
+    throw new Error("Use a .drawio path. For SVG or PNG, open it in VS Code and use Draw.io: Convert To…");
+  }
 
-      if (extname(basename(path)) === "") path += ".drawio.svg";
-      if (imageFormat(path) == null && !/\.drawio$/i.test(path))
-      {
-        throw new Error("Choose a path ending in .drawio, .drawio.svg or .drawio.png");
-      }
+  const target = resolve(path);
+  const xml = asMxfile(content);
+  mkdirSync(dirname(target), { recursive: true });
 
-      const target = resolve(path);
-      const { data, warnings } = await encode(target, asMxfile(content));
-      mkdirSync(dirname(target), { recursive: true });
+  try
+  {
+    writeAtomic(target, xml);
+  }
+  catch (error)
+  {
+    if (error.code === "EEXIST") throw new Error(`Diagram already exists: ${path}`);
+    throw error;
+  }
 
-      try
-      {
-        writeAtomic(target, data);
-      }
-      catch (error)
-      {
-        if (error.code === "EEXIST") throw new Error(`Diagram already exists: ${path}`);
-        throw error;
-      }
+  return relative(process.cwd(), target) || target;
+}
 
-      return { path: relative(process.cwd(), target) || target, warnings };
-    },
-    setPage: async function(path, page, content)
-    {
-      if (typeof content !== "string" || parseXml(content, XML_LIMITS).root.name !== "mxGraphModel")
-      {
-        throw new Error("set_page content must be a single mxGraphModel element");
-      }
+export function setPage(path, page, content)
+{
+  if (imageFormat(path) != null)
+  {
+    throw new Error("Use Draw.io: Export To… in VS Code to save a .drawio copy before editing it with MCP.");
+  }
 
-      const target = realpathSync(path);
-      const original = readFileSync(target);
-      const { text, ...result } = replacePageXml(readDiagram(path, original), page, content.trim());
-      const { data, warnings } = await encode(path, text);
-      writeAtomic(target, data, original);
-      return { ...result, warnings };
-    },
-  };
+  if (typeof content !== "string" || inspectXml(content).root.name !== "mxGraphModel")
+  {
+    throw new Error("set_page content must be a single mxGraphModel element");
+  }
+
+  const target = realpathSync(path);
+  const original = readFileSync(target);
+  const { text, ...result } = replacePageXml(asMxfile(original.toString("utf8")), page, content.trim());
+  writeAtomic(target, text, original);
+  return result;
 }

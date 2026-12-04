@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { crc32 } from "node:zlib";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { deflateRaw, deflate } from "pako";
-import crc32 from "crc-32";
+import { escapeXml } from "../../shared/semantic/xml-writer.js";
 
 const binary = process.argv[2];
 const image = process.argv[3];
@@ -75,16 +76,17 @@ const compressed = Buffer.from(deflateRaw(encodeURIComponent(second))).toString(
 const multi = `<mxfile><diagram id="first" name="First">${technical}</diagram>` +
   `<diagram id="second" name="Second">${compressed}</diagram></mxfile>`;
 
-function pngWithoutMetadata(png)
+function pngWithMetadata(type, data)
 {
-  const chunks = [png.subarray(0, 8)];
-  for (let offset = 8; offset < png.length;)
-  {
-    const end = offset + png.readUInt32BE(offset) + 12;
-    if (png.toString("ascii", offset + 4, offset + 8) === "IDAT") chunks.push(png.subarray(offset, end));
-    offset = end;
-  }
-  return Buffer.concat(chunks);
+  const png = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6z1sAAAAASUVORK5CYII=", "base64");
+  const ihdrEnd = 8 + png.readUInt32BE(8) + 12;
+  const chunk = Buffer.alloc(data.length + 12);
+  chunk.writeUInt32BE(data.length);
+  chunk.write(type, 4);
+  data.copy(chunk, 8);
+  chunk.writeUInt32BE(crc32(chunk.subarray(4, -4)), chunk.length - 4);
+  return Buffer.concat([png.subarray(0, ihdrEnd), chunk, png.subarray(ihdrEnd)]);
 }
 
 try
@@ -99,52 +101,32 @@ try
   }
   assert.ok(JSON.parse(await call("search_shapes", { query: "aws lambda" })).length > 0);
 
-  assert.match(await create("docs/technical", multi), /docs\/technical\.drawio\.svg/);
-  for (const extension of ["svg", "png"])
+  const path = "docs/technical.drawio";
+  assert.match(await create("docs/technical", multi), /docs\/technical\.drawio\./);
+  await call("set_page", { path, page: "0", content: technical.replace("Вход", "Обновление") });
+  const edited = readFileSync(join(workspace, path));
+  assert.match(await call("get_page", { path, page: "0" }), /Обновление/);
+  assert.equal(await call("get_page", { path, page: "second" }), second);
+  await call("set_page", { path, page: "0", content: "<mxGraphModel><bad></mxGraphModel>" }, true);
+  await call("create_drawio_file", { path, format: "xml", content: technical }, true);
+  assert.deepEqual(readFileSync(join(workspace, path)), edited);
+
+  const svg = '<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">' +
+    '<svg xmlns="http://www.w3.org/2000/svg" content="' + escapeXml(multi) + '"><rect width="1" height="1"/></svg>';
+  const png = pngWithMetadata("tEXt", Buffer.from("mxfile\0" + encodeURIComponent(multi)));
+  for (const [imagePath, image] of [["diagram.drawio.svg", svg], ["diagram.drawio.png", png]])
   {
-    const path = `docs/technical.drawio.${extension}`;
-    if (extension === "png") await create(path, multi);
-
-    const absolute = join(workspace, path);
-    const before = readFileSync(absolute);
-    if (extension === "svg")
-    {
-      assert.match(before.toString(), /<svg content="&lt;mxfile/);
-      assert.match(before.toString(), /<tspan[^>]*>Вход<\/tspan>/);
-      assert.match(before.toString(), /class="drawio-edge"/);
-    }
-    else
-    {
-      assert.equal(before.toString("hex", 0, 8), "89504e470d0a1a0a");
-      assert.ok(before.readUInt32BE(16) > 600);
-    }
-
-    const pages = JSON.parse(await call("list_pages", { path }));
+    const absolute = join(workspace, imagePath);
+    writeFileSync(absolute, image);
+    const pages = JSON.parse(await call("list_pages", { path: imagePath }));
     assert.deepEqual(pages.map(function(page) { return page.id; }), ["first", "second"]);
-    assert.equal(await call("get_page", { path, page: "second" }), second);
-
-    await call("set_page", { path, page: "0", content: technical.replace("Вход", "Обновление") });
-    const after = readFileSync(absolute);
-    assert.match(await call("get_page", { path, page: "0" }), /Обновление/);
-    assert.equal(await call("get_page", { path, page: "second" }), second);
-    if (extension === "svg") assert.match(after.toString(), /<tspan[^>]*>Обновление<\/tspan>/);
-    else assert.notDeepEqual(pngWithoutMetadata(after), pngWithoutMetadata(before));
-
-    await call("set_page", { path, page: "0", content: "<mxGraphModel><bad></mxGraphModel>" }, true);
-    await call("create_drawio_file", { path, format: "xml", content: technical }, true);
-    assert.deepEqual(readFileSync(absolute), after);
+    assert.equal(await call("get_page", { path: imagePath, page: "second" }), second);
+    assert.match(await call("set_page", { path: imagePath, page: "0", content: technical }, true), /Export To/);
+    assert.deepEqual(readFileSync(absolute), Buffer.from(image));
   }
 
-  const png = readFileSync(join(workspace, "docs/technical.drawio.png"));
-  const ihdrEnd = 8 + png.readUInt32BE(8) + 12;
-  const data = Buffer.concat([Buffer.from("mxGraphModel\0\0"), deflate(encodeURIComponent(technical))]);
-  const legacyChunk = Buffer.alloc(data.length + 12);
-  legacyChunk.writeUInt32BE(data.length);
-  legacyChunk.write("zTXt", 4);
-  data.copy(legacyChunk, 8);
-  legacyChunk.writeInt32BE(crc32.buf(legacyChunk.subarray(4, -4)), legacyChunk.length - 4);
-  writeFileSync(join(workspace, "legacy.drawio.png"), Buffer.concat(
-    [png.subarray(0, ihdrEnd), legacyChunk, png.subarray(ihdrEnd)]));
+  const legacyData = Buffer.concat([Buffer.from("mxGraphModel\0\0"), deflate(encodeURIComponent(technical))]);
+  writeFileSync(join(workspace, "legacy.drawio.png"), pngWithMetadata("zTXt", legacyData));
   assert.equal(await call("get_page", { path: "legacy.drawio.png", page: "0" }), technical);
 
   await create("flow.drawio", "flowchart LR\n A[Начало] --> B[Конец]", { format: "mermaid", postLayout: "elk" });
@@ -161,15 +143,14 @@ try
   const routed = await call("get_page", { path: "routed.drawio", page: "0" });
   assert.match(routed, /libavoidRouting=1/);
   assert.match(routed, /<Array as="points">/);
-  await create("csv.drawio.svg", "# label: %hostname%\nserver_id,hostname\n1,Сервер\n2,Клиент", { format: "csv" });
-  assert.match(await call("get_page", { path: "csv.drawio.svg", page: "0" }), /Сервер/);
-  assert.match(readFileSync(join(workspace, "csv.drawio.svg"), "utf8"), /<tspan[^>]*>Сервер<\/tspan>/);
+  await create("csv.drawio", "# label: %hostname%\nserver_id,hostname\n1,Сервер\n2,Клиент", { format: "csv" });
+  assert.match(await call("get_page", { path: "csv.drawio", page: "0" }), /Сервер/);
 
   await call("create_drawio_file",
     { path: "unsupported.drawio", format: "mermaid", content: "classDiagram\nA <|-- B" }, true);
   assert.throws(function() { readFileSync(join(workspace, "unsupported.drawio")); }, { code: "ENOENT" });
   assert.deepEqual(protocolErrors, []);
-  console.log("Standalone stdio, editable SVG and PNG, offline references, search, converters, ELK and libavoid passed");
+  console.log("Standalone stdio, XML file edits, editable image reads, references, search, converters, ELK and libavoid passed");
 }
 finally
 {

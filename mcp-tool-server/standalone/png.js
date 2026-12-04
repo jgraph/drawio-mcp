@@ -1,5 +1,4 @@
-import { inflateSync } from "node:zlib";
-import crc32 from "crc-32";
+import { crc32, inflateSync } from "node:zlib";
 
 const SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 const MAX_METADATA = 64 * 1024 * 1024;
@@ -38,7 +37,7 @@ export function readPngDiagram(png)
     const separator = chunk.data.indexOf(0);
     if (separator <= 0 || !DIAGRAM_KEYS.includes(chunk.data.toString("ascii", 0, separator))) continue;
 
-    if (png.readInt32BE(chunk.end - 4) !== crc32.buf(png.subarray(chunk.offset + 4, chunk.end - 4)))
+    if (png.readUInt32BE(chunk.end - 4) !== crc32(png.subarray(chunk.offset + 4, chunk.end - 4)))
     {
       throw new Error("PNG diagram metadata has an invalid checksum");
     }
@@ -59,22 +58,4 @@ export function readPngDiagram(png)
   }
 
   throw new Error("PNG has no embedded draw.io diagram");
-}
-
-export function embedPngDiagram(png, xml)
-{
-  const data = Buffer.from("mxfile\0" + encodeURIComponent(xml), "ascii");
-  if (data.length > MAX_METADATA) throw new Error("PNG diagram metadata is too large");
-
-  for (const { offset, type } of chunksBeforeImage(png))
-  {
-    if (type !== "IDAT") continue;
-
-    const chunk = Buffer.alloc(data.length + 12);
-    chunk.writeUInt32BE(data.length);
-    chunk.write("tEXt", 4, "ascii");
-    data.copy(chunk, 8);
-    chunk.writeInt32BE(crc32.buf(chunk.subarray(4, -4)), chunk.length - 4);
-    return Buffer.concat([png.subarray(0, offset), chunk, png.subarray(offset)]);
-  }
 }
