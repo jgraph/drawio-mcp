@@ -1,10 +1,16 @@
 # Changelog
 
-## Unreleased: MCP App Server, the release after 1.11.0
+## MCP App Server 1.12.0 (4 December 2026)
 
-- The viewer's Download button and its menu are called Export, as in draw.io's File menu: Export as .drawio, Export as PNG, Export as SVG. File names and the host interface (`ui/download-file`) stay the same.
-- Mark shapes in the inline diagram (prototype): the arrow tool in the toolbar marks shapes with a click or a dragged rectangle, and the chat can see the marked shapes, so you can ask about them or ask to change them.
-- While shapes are marked, Copy and Export take exactly the marked shapes and lines (Copy selection, Export selection as .drawio, PNG or SVG), with what is inside a marked container; a line that isn't marked stays out, even between two marked shapes.
+- The viewer's Download button and its menu are called Export, as in draw.io's File menu: Export as .drawio, Export as PNG, Export as SVG. File names and the host interface (`ui/download-file`) stay the same ([#136](https://github.com/jgraph/drawio-mcp/pull/136)).
+- Mark shapes in the inline diagram (prototype): the arrow tool in the toolbar marks shapes with a click or a dragged rectangle, and the chat can see the marked shapes, so you can ask about them or ask to change them ([#136](https://github.com/jgraph/drawio-mcp/pull/136)).
+- While shapes are marked, Copy and Export take exactly the marked shapes and lines (Copy selection, Export selection as .drawio, PNG or SVG), with what is inside a marked container; a line that isn't marked stays out, even between two marked shapes ([#136](https://github.com/jgraph/drawio-mcp/pull/136)).
+- Security updates of the dependencies: zod 4 (GHSA-mrhx-c7xc-m3w5; `tools/list` lists the same tools with the same schemas), cross-spawn, hono and @hono/node-server 2.1.11 ([#132](https://github.com/jgraph/drawio-mcp/pull/132), [#135](https://github.com/jgraph/drawio-mcp/pull/135)).
+- The MCP Registry entry (`io.draw/mcp`) lists the tool server `@drawio/mcp` 1.13.2.
+
+## @drawio/mcp 1.13.2 (4 December 2026)
+
+- Security fixes in the dependencies: the package now asks for cross-spawn 7.1.2 (GHSA-ghv9-86vm-4v8m), hono 4.13.23 and @hono/node-server 1.19.19 or 2.1.6 and later, so an install never takes a vulnerable version ([#132](https://github.com/jgraph/drawio-mcp/pull/132), [#135](https://github.com/jgraph/drawio-mcp/pull/135)). Node 18.14.1 or later.
 
 ## MCP App Server 1.11.0 (23 November 2026)
 
