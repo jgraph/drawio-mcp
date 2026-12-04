@@ -1,4 +1,6 @@
-import { readFileSync, writeFileSync, renameSync, unlinkSync } from "fs";
+import { readFileSync, writeFileSync, renameSync, unlinkSync, existsSync, statSync } from "fs";
+import { dirname, resolve } from "path";
+import { randomBytes } from "crypto";
 import pako from "pako";
 
 const DIAGRAM_RE = /<diagram\b([^>]*?)(?:\/>|>([\s\S]*?)<\/diagram>)/g;
@@ -242,4 +244,112 @@ export function writePageXml(filePath, pageRef, newXml)
   writeFileAtomic(filePath, result);
 
   return { index: page.index, id: page.attrs.id || null, name: page.attrs.name || null, compressed };
+}
+
+// New files are native .drawio files only. The page tools still read and
+// change .xml files, which older draw.io versions saved, but a new .xml file
+// could be one another program reads (a pom.xml or web.xml that isn't there
+// yet).
+export function assertNewFilePath(filePath)
+{
+  if (!String(filePath).toLowerCase().endsWith(".drawio"))
+  {
+    throw new Error(`New diagram files must end in .drawio: ${filePath}`);
+  }
+}
+
+// Checked before the passes run, which can take seconds with a layout, so a
+// path that can't be written fails at once. createDiagramFile checks again
+// as it writes.
+export function assertCanCreate(filePath)
+{
+  assertNewFilePath(filePath);
+
+  const absolute = resolve(String(filePath));
+
+  if (existsSync(absolute))
+  {
+    throw new Error(`File already exists: ${absolute}. Choose another path, or change its pages with get_page and set_page.`);
+  }
+
+  const folder = dirname(absolute);
+
+  if (!existsSync(folder) || !statSync(folder).isDirectory())
+  {
+    throw new Error(`Folder not found: ${folder}`);
+  }
+
+  return absolute;
+}
+
+// A page id in the form draw.io gives new pages: 20 characters.
+function newPageId()
+{
+  return randomBytes(15).toString("base64").replace(/\+/g, "-").replace(/\//g, "_");
+}
+
+/**
+ * The text of a .drawio file for diagram XML: an <mxfile> as it is, a single
+ * <mxGraphModel> as the one page of a new <mxfile>, uncompressed, as draw.io
+ * saves files by default. An XML declaration in front is dropped.
+ */
+export function toDrawioFile(xml)
+{
+  const trimmed = String(xml).trim().replace(/^<\?xml[^>]*\?>\s*/, "");
+
+  if (/^<mxfile\b/.test(trimmed))
+  {
+    if (!/<\/mxfile>$/.test(trimmed) || parseDiagrams(trimmed).length === 0)
+    {
+      throw new Error("content is an <mxfile> without <diagram> pages: pass one <diagram> element per page, or a single <mxGraphModel>");
+    }
+
+    return trimmed + "\n";
+  }
+
+  if (!/^<mxGraphModel\b/.test(trimmed) || !/<\/mxGraphModel>$/.test(trimmed))
+  {
+    throw new Error("content must be draw.io XML: a single <mxGraphModel> element, or an <mxfile> with one <diagram> per page");
+  }
+
+  // As in set_page: a raw <diagram> tag would end the page early.
+  if (/<\/?diagram\b/i.test(trimmed))
+  {
+    throw new Error("an <mxGraphModel> must not contain <diagram> tags: pass an <mxfile> for several pages");
+  }
+
+  return "<mxfile>\n" +
+    `  <diagram id="${newPageId()}" name="Page-1">\n` +
+    `    ${trimmed}\n` +
+    "  </diagram>\n" +
+    "</mxfile>\n";
+}
+
+/**
+ * Writes diagram XML to a new .drawio file. Never replaces a file: the write
+ * itself fails when one appeared at the path since assertCanCreate.
+ *
+ * @returns {{path: string, pages: number}} the absolute path and the number
+ *   of pages in the file
+ */
+export function createDiagramFile(filePath, xml)
+{
+  const absolute = assertCanCreate(filePath);
+  const text = toDrawioFile(xml);
+
+  try
+  {
+    writeFileSync(absolute, text, { encoding: "utf8", flag: "wx" });
+  }
+  catch (e)
+  {
+    if (e.code === "EEXIST")
+    {
+      throw new Error(`File already exists: ${absolute}. Choose another path, or change its pages with get_page and set_page.`);
+    }
+
+    throw e;
+  }
+
+  return { path: absolute, pages: parseDiagrams(text).length };
 }

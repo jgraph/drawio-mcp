@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, readFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import pako from "pako";
@@ -12,6 +12,9 @@ import {
   findPage,
   readPageXml,
   writePageXml,
+  assertNewFilePath,
+  toDrawioFile,
+  createDiagramFile,
 } from "../src/pages.js";
 
 const PAGE1_XML = '<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/></root></mxGraphModel>';
@@ -166,4 +169,62 @@ test("decompressDiagram enforces the inflated size cap", function ()
 test("decompressDiagram reports invalid data as a clean error", function ()
 {
   assert.throws(function () { decompressDiagram("not-base64-deflate!!"); }, /Failed to decompress/);
+});
+
+test("toDrawioFile saves a single mxGraphModel as one uncompressed page", function ()
+{
+  const text = toDrawioFile("\n" + PAGE1_XML + "\n");
+  const diagrams = parseDiagrams(text);
+
+  assert.ok(text.startsWith("<mxfile>"));
+  assert.equal(diagrams.length, 1);
+  assert.equal(diagrams[0].attrs.name, "Page-1");
+  assert.match(diagrams[0].attrs.id, /^[A-Za-z0-9_-]{20}$/);
+  assert.equal(decompressDiagram(diagrams[0].body), PAGE1_XML);
+});
+
+test("toDrawioFile keeps an mxfile with its pages and drops an XML declaration", function ()
+{
+  assert.equal(toDrawioFile('<?xml version="1.0" encoding="UTF-8"?>\n' + MIXED_FILE), MIXED_FILE + "\n");
+});
+
+test("toDrawioFile rejects content that is no diagram", function ()
+{
+  assert.throws(function () { toDrawioFile("flowchart TD\n  A --> B"); }, /must be draw\.io XML/);
+  assert.throws(function () { toDrawioFile("<mxGraphModel><root>"); }, /must be draw\.io XML/);
+  assert.throws(function () { toDrawioFile("<mxfile></mxfile>"); }, /without <diagram> pages/);
+  assert.throws(function ()
+  {
+    toDrawioFile('<mxGraphModel><root></root></mxGraphModel></diagram><diagram name="x"><mxGraphModel></mxGraphModel>');
+  }, /must not contain <diagram> tags/);
+});
+
+test("createDiagramFile writes a new file the page tools read", function ()
+{
+  const dir = mkdtempSync(join(tmpdir(), "drawio-create-"));
+  const filePath = join(dir, "new.drawio");
+  const created = createDiagramFile(filePath, PAGE1_XML);
+
+  assert.deepEqual(created, { path: filePath, pages: 1 });
+  assert.equal(readPageXml(filePath, "0").xml, PAGE1_XML);
+  assert.equal(readPageXml(filePath, "Page-1").xml, PAGE1_XML);
+});
+
+test("createDiagramFile never replaces a file", function ()
+{
+  const filePath = makeFile("taken.drawio", MIXED_FILE);
+
+  assert.throws(function () { createDiagramFile(filePath, PAGE1_XML); }, /File already exists/);
+  assert.equal(readFileSync(filePath, "utf8"), MIXED_FILE);
+});
+
+test("createDiagramFile needs a .drawio path in a folder that exists", function ()
+{
+  const dir = mkdtempSync(join(tmpdir(), "drawio-create-"));
+
+  assert.throws(function () { createDiagramFile(join(dir, "pom.xml"), PAGE1_XML); }, /must end in \.drawio/);
+  assert.throws(function () { createDiagramFile(join(dir, "missing", "a.drawio"), PAGE1_XML); }, /Folder not found/);
+  assert.equal(existsSync(join(dir, "pom.xml")), false);
+  assert.equal(existsSync(join(dir, "missing")), false);
+  assert.doesNotThrow(function () { assertNewFilePath("Diagram.DRAWIO"); });
 });

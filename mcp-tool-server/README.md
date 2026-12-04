@@ -13,6 +13,7 @@ This package is part of the [drawio-mcp](https://github.com/jgraph/drawio-mcp) r
 - **Open XML diagrams**: Load native draw.io/mxGraph XML format
 - **Import CSV data**: Convert tabular data to diagrams (org charts, flowcharts, etc.)
 - **Render Mermaid.js**: Transform Mermaid syntax into editable draw.io diagrams
+- **Save diagram files**: Write a diagram as a new local `.drawio` file, and read or change one page of a file
 - **Customizable display**: Lightbox mode, dark mode, and more
 
 ## Installation
@@ -254,6 +255,20 @@ Searches the draw.io shape library (~10,000 shapes: AWS, Azure, GCP, Cisco, Kube
 | `query` | string | Yes | Space-separated keywords (e.g. `aws lambda`, `cisco router`) |
 | `limit` | number | No | Max results (default: 10, max: 50) |
 
+### `create_drawio_file`
+
+Saves a diagram as a new local `.drawio` file instead of opening it, for diagrams that belong with your project (`docs/architecture.drawio`). The XML, the repairs and the `postLayout` / `routing` options are those of `open_drawio_xml`. Open the file in [draw.io Desktop](https://github.com/jgraph/drawio-desktop/releases), VS Code with the [Draw.io Integration](https://marketplace.visualstudio.com/items?itemName=hediet.vscode-drawio) extension or [app.diagrams.net](https://app.diagrams.net) (**File > Open from > Device**).
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `path` | string | Yes | The new file: absolute, or relative to the folder the server runs in. Must end in `.drawio`; the folder must exist |
+| `content` | string | Yes | Draw.io XML: one `<mxGraphModel>` (one page) or an `<mxfile>` with one `<diagram>` per page |
+| `postLayout` | string | No | `"elk"`, as for `open_drawio_xml`. If the layout can't run, no file is written |
+| `direction` | string | No | Flow direction for `postLayout`: `"vertical"` (default) or `"horizontal"` |
+| `routing` | string | No | `"libavoid"`, as for `open_drawio_xml` |
+
+It never replaces an existing file; the agent changes one with `get_page` and `set_page`. Pages are saved uncompressed, as draw.io saves them, so the file diffs well in git.
+
 ### `list_pages` / `get_page` / `set_page`
 
 Page-level access to a local multi-page `.drawio` file, so one page can be inspected or edited without loading the whole file. Pages are addressed by zero-based index, exact name, or id (as returned by `list_pages`). Compressed pages are decompressed/re-compressed transparently. Paths must end in `.drawio` or `.xml`.
@@ -279,6 +294,7 @@ This works one page at a time. Downloading the file, changing it with `set_page`
 - "Use `open_drawio_mermaid` to create a sequence diagram showing OAuth2 authentication flow"
 - "Use `open_drawio_csv` to create an org chart: CEO → CTO, CFO; CTO → 3 Engineers"
 - "Use `open_drawio_xml` to create a detailed AWS architecture diagram with VPC, subnets, and security groups"
+- "Save the architecture of this project as `docs/architecture.drawio`"
 
 > **Tip:** Claude Desktop may have multiple ways to create diagrams. To ensure it uses the draw.io MCP, mention the tool name explicitly or add a system instruction:
 > *"Always use the draw.io MCP tools to create diagrams."*

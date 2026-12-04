@@ -62,6 +62,19 @@ Searches the draw.io shape library by keywords (same tool as the app server's `s
 
 **Output:** Array of matching shapes with `{style, w, h, title}` — style strings can be used directly in `mxCell` style attributes. Use only for diagrams needing industry-specific icons; skip for standard flowcharts, UML, ERD, and org charts.
 
+## `create_drawio_file`
+
+Saves a diagram as a new local `.drawio` file, for a user who wants a diagram file (in a project's docs, next to the code) rather than one opened in the browser. It takes the same XML and options as `open_drawio_xml` and runs the same passes (`prepareXml` in `src/index.js`: repairs, icons by name, normalization, `postLayout`, `routing`), then writes the file instead of building a URL. Its description points at `open_drawio_xml`'s for the XML rules, so the essentials aren't listed twice.
+
+**Parameters:**
+- `path` (required): the new file, absolute or relative to the server's working folder; must end in `.drawio`, its folder must exist and the file must not
+- `content` (required): a single `<mxGraphModel>` (saved as one page named `Page-1`) or an `<mxfile>` with one `<diagram>` per page
+- `postLayout`, `direction`, `routing` (optional): as for `open_drawio_xml`
+
+**Output:** `Created <absolute path> (<n> pages).`, the notes of the passes, and a closing note asking the model to give the user the path and keep its reply short. No URL and no browser: the user opens the file in draw.io Desktop, the draw.io extension for VS Code or app.diagrams.net.
+
+It never replaces a file: an existing path is refused before the passes run, and the write itself (`wx`) fails if a file appeared meanwhile. An existing diagram is changed with `get_page` / `set_page`. New files are `.drawio` only (the page tools still read and change `.xml` files): a new `.xml` could be a file another program reads. A missing folder is an error, not created, so a mistyped path (a literal `~`, which Node doesn't expand) leaves nothing behind. Pages are written uncompressed, as draw.io saves by default, so the file diffs well in git. When `postLayout: "elk"` can't run, no file is written and the result says so: unlike a link, a file without its layout would sit at the path, and a retry couldn't write it again. Mermaid and CSV aren't accepted: the tool server has no converter of its own, draw.io converts them in the browser.
+
 ## `list_pages` / `get_page` / `set_page`
 
 Page-level access to a local multi-page `.drawio` file, so a large file doesn't need to be loaded whole into context just to inspect or edit one page.
@@ -70,7 +83,7 @@ Page-level access to a local multi-page `.drawio` file, so a large file doesn't 
 - **`get_page`**: `{ path: string, page: string }` (`page` is a zero-based index, exact page name, or page id) → raw `mxGraphModel` XML for that page
 - **`set_page`**: `{ path: string, page: string, content: string }` → replaces that page's content with new `mxGraphModel` XML (a single `<mxGraphModel>` element, no `<diagram>` tags), leaving all other pages untouched
 
-These are the only tools that read/write local files by path; paths must end in `.drawio` or `.xml`. Diagrams saved to Google Drive, OneDrive, Dropbox, GitHub or GitLab are out of reach: the server can't read them, and a draw.io link only opens a new diagram, never a stored file. The tool server README documents editing them through _Edit Diagram_ in the open draw.io tab ([#94](https://github.com/jgraph/drawio-mcp/issues/94)).
+These and `create_drawio_file` are the only tools that read/write local files by path; paths must end in `.drawio` or `.xml` (`.drawio` for a new file). Diagrams saved to Google Drive, OneDrive, Dropbox, GitHub or GitLab are out of reach: the server can't read them, and a draw.io link only opens a new diagram, never a stored file. The tool server README documents editing them through _Edit Diagram_ in the open draw.io tab ([#94](https://github.com/jgraph/drawio-mcp/issues/94)).
 
 **Use case**: Call `list_pages` first on any large multi-page file to find the page you need by name/index/id, then `get_page`/`set_page` to work on just that page instead of the whole file.
 
@@ -87,6 +100,7 @@ These are the only tools that read/write local files by path; paths must end in 
 | Flowchart, sequence, ER diagram | `open_drawio_mermaid` | High |
 | Custom styling, precise positioning | `open_drawio_xml` | High |
 | Org chart from data | `open_drawio_csv` | Medium |
+| A diagram file in the project | `create_drawio_file` | High |
 
 **Default to Mermaid** — it handles most diagram types reliably.
 
@@ -96,7 +110,7 @@ These are the only tools that read/write local files by path; paths must end in 
 2. **Use XML for precision**: When you need exact positioning, custom colors, or complex layouts
 3. **Avoid CSV for critical diagrams**: CSV processing can fail; prefer Mermaid for org charts when possible
 4. **Validate syntax**: Ensure Mermaid/CSV/XML syntax is correct before sending
-5. **Return the URL to users**: Always provide the generated URL so users can open the diagram in their browser
+5. **Return the URL to users**: Always provide the generated URL so users can open the diagram in their browser, or the path of a file `create_drawio_file` saved
 
 ## Troubleshooting
 

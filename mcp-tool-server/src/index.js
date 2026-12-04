@@ -6,7 +6,7 @@ import { ListToolsRequestSchema, CallToolRequestSchema } from "@modelcontextprot
 import pako from "pako";
 import { routeXml } from "./libavoid-pass.js";
 import { layoutXml } from "./elk-pass.js";
-import { assertPagePath, listPageMeta, readPageXml, writePageXml } from "./pages.js";
+import { assertPagePath, assertCanCreate, createDiagramFile, listPageMeta, readPageXml, writePageXml } from "./pages.js";
 import { SHAPE_INDEX } from "./cdn-cache.js";
 import { loadShapeIndex } from "./shape-index.js";
 import { spawn } from "child_process";
@@ -37,6 +37,13 @@ const ANSWER_NOTE = (OPEN_BROWSER ? "The user sees the diagram in draw.io" :
   ", so don't describe or list what it shows. " +
   "Once you're done drawing, reply in at most two sentences besides the URL unless the user asked " +
   "for an explanation: for example what you assumed or changed.";
+
+// The last paragraph of a create_drawio_file result, the file's counterpart
+// of ANSWER_NOTE: nothing has shown the diagram yet, so the path is what the
+// user needs, and a description of the diagram would only delay the answer.
+const FILE_NOTE = "Give the user the path: they open the file in draw.io. Don't describe or list " +
+  "what the diagram shows; reply in at most two sentences besides the path unless the user " +
+  "asked for an explanation.";
 
 // Mermaid defaults version of the diagrams created from #create=type:mermaid
 // links: draw.io converts them with Mermaid 12's defaults (ELK layout,
@@ -477,6 +484,148 @@ function generateDrawioUrl(data, type, options = {})
   return DRAWIO_BASE_URL + (paramsStr ? "?" + paramsStr : "") + hash;
 }
 
+/**
+ * The passes every XML diagram goes through, for open_drawio_xml and
+ * create_drawio_file alike: the repairs, icons by name, the model
+ * normalization and, as the arguments ask, the ELK layout or libavoid
+ * routing. Returns the XML; `notes` collects what the model should know.
+ * `saved` words the notes for a file rather than an opened diagram, and turns
+ * a layout that could not run into an error: the file would otherwise be
+ * left at its path without the layout, where a retry can't write it again.
+ */
+async function prepareXml(content, args, notes, saved)
+{
+  const shown = saved ? "is saved" : "opened";
+
+  // The XML passes to run: the arguments, plus any the model wrote into the
+  // XML string instead of passing them (see leakedArguments).
+  const xmlOptions =
+  {
+    postLayout: args?.postLayout,
+    direction: args?.direction,
+    routing: args?.routing,
+  };
+
+  // Fix the mechanical slips first, so that the normalizer and the passes
+  // get XML they can parse — text around the diagram, `<` or a stray `&` in
+  // attribute values, a layer that is its own parent. Byte-identical on a
+  // well-formed diagram.
+  try
+  {
+    const repair = await loadRepair();
+    const repaired = repair.repairDiagramXml(content);
+    const leaked = repair.leakedArguments(repaired.trailing, XML_OPTION_VALUES);
+
+    content = repaired.xml;
+
+    for (const key of Object.keys(leaked))
+    {
+      if (xmlOptions[key] == null)
+      {
+        xmlOptions[key] = leaked[key];
+      }
+    }
+  }
+  catch (error)
+  {
+    console.error("[repair] skipped: " +
+      (error instanceof Error ? error.message : String(error)));
+  }
+
+  // Icons by name. `icon=aws lambda` in a vertex style becomes the style of
+  // the official icon, before the passes below treat it like any icon. A
+  // name that matches nothing stays and gets a note.
+  if (/(^|[;"'\s])icon\s*=/i.test(content))
+  {
+    try
+    {
+      const resolver = await loadIconResolver();
+      const icons = resolver.applyToXml(content);
+
+      content = icons.xml;
+
+      for (const u of icons.unresolved)
+      {
+        notes.push("NOTE: icon=" + u.name + (u.id != null ? " (cell " + u.id + ")" : "") +
+          " matched no icon" + (u.container ?
+            " for a container: only AWS groups (icon=aws vpc, aws private subnet, aws account, aws region, …) " +
+            "can hold other shapes; style other containers yourself" :
+            ": name the provider and the service as the provider calls it (icon=aws lambda, " +
+            "icon=azure functions, icon=gcp pub sub, icon=kubernetes pod), or call search_shapes and use its style") +
+          ". It " + shown + " as a plain rectangle.");
+      }
+    }
+    catch (error)
+    {
+      console.error("[icons] skipped: " +
+        (error instanceof Error ? error.message : String(error)));
+    }
+  }
+
+  // Repair the model before any pass sees it — edges to the nearest common
+  // ancestor of their terminals (LLM XML parks them on the layer, which
+  // renders fine but lays out wrong, jgraph/drawio-mcp#64), a geometry for
+  // edges written without one (they don't render at all), and containers
+  // grown around children they would clip. Same repairs as the desktop CLI's
+  // --normalize, and doing them here keeps the layout itself free of
+  // hierarchy side effects. Never throws: the normalizer leaves a page it
+  // can't parse exactly as it was.
+  try
+  {
+    const mod = await loadNormalize();
+
+    content = mod.normalizeDiagram(content).xml;
+    const waypoints = await loadEdgeWaypoints();
+
+    content = waypoints.snapWaypoints(content).xml;
+    const labels = await loadLabelPerimeter();
+
+    content = labels.fitEdgeLabels(labels.addLabelPerimeters(content).xml).xml;
+  }
+  catch (error)
+  {
+    // Structurally the diagram is still what the LLM sent - use it.
+    console.error("[normalize] skipped: " +
+      (error instanceof Error ? error.message : String(error)));
+  }
+
+  // Optional server-side passes. ELK places the vertices, libavoid only
+  // re-routes the edges — the two are alternatives, but running both is
+  // harmless (ELK first, then the router over its positions).
+  if (xmlOptions.postLayout === "elk")
+  {
+    try
+    {
+      content = await layoutXml(content, { direction: xmlOptions.direction });
+    }
+    catch (error)
+    {
+      const reason = error instanceof Error ? error.message : String(error);
+
+      if (saved)
+      {
+        throw new Error("the ELK layout pass could not run (" + reason + "), so no file was " +
+          "written. Retry, or place the cells yourself and leave out postLayout.");
+      }
+
+      // The layout is the whole point of the request, so say it didn't run
+      // instead of quietly opening an unlaid-out diagram.
+      notes.push("NOTE: the ELK layout pass could not run (" + reason +
+        "); the diagram opened with the coordinates you supplied. " +
+        "Retry, or place the cells yourself.");
+    }
+  }
+
+  if (xmlOptions.routing === "libavoid")
+  {
+    // routeXml never throws - it returns the original XML if routing isn't
+    // applicable or anything fails.
+    content = await routeXml(content);
+  }
+
+  return content;
+}
+
 // Define the tools
 const tools =
 [
@@ -737,6 +886,44 @@ const XML_OPTION_VALUES =
   routing: xmlToolProperties.routing.enum,
 };
 
+// create_drawio_file saves what open_drawio_xml would open: the same XML,
+// options and passes, written to a new local .drawio file instead of a link.
+// Listed with the page tools, which change the file later.
+tools.splice(tools.findIndex(function(tool) { return tool.name === "list_pages"; }), 0,
+{
+  name: "create_drawio_file",
+  description:
+    "Saves a diagram as a new local .drawio file, for when the user wants a diagram file " +
+    "(for example in a project's docs) rather than a diagram opened in the browser. " +
+    "Write the XML as for open_drawio_xml: its rules, icon names, postLayout and routing apply here " +
+    "too, and the same repairs run before the file is written. " +
+    "Never replaces a file: to change an existing diagram use list_pages, get_page and set_page. " +
+    "The user opens the file in draw.io Desktop, the draw.io extension for VS Code or app.diagrams.net.",
+  inputSchema:
+  {
+    type: "object",
+    properties:
+    {
+      path:
+      {
+        type: "string",
+        description: "Path of the new file, absolute or relative to the server's working folder. " +
+          "Must end in .drawio; its folder must exist and the file must not.",
+      },
+      content:
+      {
+        type: "string",
+        description: "The draw.io XML: a single <mxGraphModel> element, saved as one page, " +
+          "or an <mxfile> with one <diagram> per page.",
+      },
+      postLayout: xmlToolProperties.postLayout,
+      direction: xmlToolProperties.direction,
+      routing: xmlToolProperties.routing,
+    },
+    required: ["path", "content"],
+  },
+});
+
 // search_shapes is always advertised; the index is loaded lazily on first call
 // (local file in-repo, otherwise fetched from the CDN).
 tools.push({
@@ -861,6 +1048,48 @@ server.setRequestHandler(CallToolRequestSchema, async (request) =>
 
       return {
         content: [{ type: "text", text: JSON.stringify(results, null, 2) }],
+      };
+    }
+
+    if (name === "create_drawio_file")
+    {
+      const filePath = args?.path;
+      const inputContent = args?.content;
+
+      if (!filePath || typeof filePath !== "string")
+      {
+        return {
+          content: [{ type: "text", text: "Error: path parameter is required" }],
+          isError: true,
+        };
+      }
+
+      if (!inputContent || typeof inputContent !== "string")
+      {
+        return {
+          content: [{ type: "text", text: "Error: content parameter must be the diagram XML as a string" }],
+          isError: true,
+        };
+      }
+
+      // Before the passes, which take seconds with a layout: a path that
+      // can't be written fails at once (only .drawio paths are looked at).
+      assertCanCreate(filePath);
+
+      const notes = [];
+      const xml = await prepareXml(inputContent, args, notes, true);
+      const created = createDiagramFile(filePath, xml);
+
+      return {
+        content:
+        [
+          {
+            type: "text",
+            text: `Created ${created.path} (${created.pages} page${created.pages === 1 ? "" : "s"}).` +
+              (notes.length > 0 ? "\n\n" + notes.join("\n") : "") +
+              "\n\n" + FILE_NOTE,
+          },
+        ],
       };
     }
 
@@ -1003,131 +1232,9 @@ server.setRequestHandler(CallToolRequestSchema, async (request) =>
 
     const notes = [];
 
-    // The XML passes to run: the arguments, plus any the model wrote into the
-    // XML string instead of passing them (see leakedArguments).
-    const xmlOptions =
-    {
-      postLayout: args?.postLayout,
-      direction: args?.direction,
-      routing: args?.routing,
-    };
-
-    // XML: fix the mechanical slips first, so that the normalizer and the
-    // passes get XML they can parse — text around the diagram, `<` or a stray
-    // `&` in attribute values, a layer that is its own parent. Byte-identical
-    // on a well-formed diagram.
     if (type === "xml")
     {
-      try
-      {
-        const repair = await loadRepair();
-        const repaired = repair.repairDiagramXml(content);
-        const leaked = repair.leakedArguments(repaired.trailing, XML_OPTION_VALUES);
-
-        content = repaired.xml;
-
-        for (const key of Object.keys(leaked))
-        {
-          if (xmlOptions[key] == null)
-          {
-            xmlOptions[key] = leaked[key];
-          }
-        }
-      }
-      catch (error)
-      {
-        console.error("[repair] skipped: " +
-          (error instanceof Error ? error.message : String(error)));
-      }
-    }
-
-    // XML: icons by name. `icon=aws lambda` in a vertex style becomes the
-    // style of the official icon, before the passes below treat it like any
-    // icon. A name that matches nothing stays and gets a note.
-    if (type === "xml" && /(^|[;"'\s])icon\s*=/i.test(content))
-    {
-      try
-      {
-        const resolver = await loadIconResolver();
-        const icons = resolver.applyToXml(content);
-
-        content = icons.xml;
-
-        for (const u of icons.unresolved)
-        {
-          notes.push("NOTE: icon=" + u.name + (u.id != null ? " (cell " + u.id + ")" : "") +
-            " matched no icon" + (u.container ?
-              " for a container: only AWS groups (icon=aws vpc, aws private subnet, aws account, aws region, …) " +
-              "can hold other shapes; style other containers yourself" :
-              ": name the provider and the service as the provider calls it (icon=aws lambda, " +
-              "icon=azure functions, icon=gcp pub sub, icon=kubernetes pod), or call search_shapes and use its style") +
-            ". It opened as a plain rectangle.");
-        }
-      }
-      catch (error)
-      {
-        console.error("[icons] skipped: " +
-          (error instanceof Error ? error.message : String(error)));
-      }
-    }
-
-    // XML: repair the model before any pass sees it — edges to the nearest
-    // common ancestor of their terminals (LLM XML parks them on the layer,
-    // which renders fine but lays out wrong, jgraph/drawio-mcp#64), a
-    // geometry for edges written without one (they don't render at all), and
-    // containers grown around children they would clip. Same repairs as the
-    // desktop CLI's --normalize, and doing them here keeps the layout itself
-    // free of hierarchy side effects. Never throws: the normalizer leaves a
-    // page it can't parse exactly as it was.
-    if (type === "xml")
-    {
-      try
-      {
-        const mod = await loadNormalize();
-
-        content = mod.normalizeDiagram(content).xml;
-        const waypoints = await loadEdgeWaypoints();
-
-        content = waypoints.snapWaypoints(content).xml;
-        const labels = await loadLabelPerimeter();
-
-        content = labels.fitEdgeLabels(labels.addLabelPerimeters(content).xml).xml;
-      }
-      catch (error)
-      {
-        // Structurally the diagram is still what the LLM sent - open it.
-        console.error("[normalize] skipped: " +
-          (error instanceof Error ? error.message : String(error)));
-      }
-    }
-
-    // XML only: optional server-side passes before the diagram is compressed
-    // into the URL. ELK places the vertices, libavoid only re-routes the
-    // edges — the two are alternatives, but running both is harmless (ELK
-    // first, then the router over its positions).
-
-    if (type === "xml" && xmlOptions.postLayout === "elk")
-    {
-      try
-      {
-        content = await layoutXml(content, { direction: xmlOptions.direction });
-      }
-      catch (error)
-      {
-        // The layout is the whole point of the request, so say it didn't run
-        // instead of quietly opening an unlaid-out diagram.
-        notes.push("NOTE: the ELK layout pass could not run (" +
-          (error instanceof Error ? error.message : String(error)) +
-          "); the diagram opened with the coordinates you supplied. " +
-          "Retry, or place the cells yourself.");
-      }
-    }
-
-    if (type === "xml" && xmlOptions.routing === "libavoid")
-    {
-      // routeXml never throws - it returns the original XML if routing isn't
-      // applicable or anything fails.
-      content = await routeXml(content);
+      content = await prepareXml(content, args, notes, false);
     }
 
     // Mermaid: selecting ELK is a text transform on the source — draw.io runs

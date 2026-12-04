@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased: @drawio/mcp, the release after 1.13.2
+
+- New tool `create_drawio_file`: saves a diagram as a new local `.drawio` file instead of opening it in the browser, for diagrams that belong with a project (`docs/architecture.drawio`). It takes the same XML and the same `postLayout` / `routing` options as `open_drawio_xml`, runs the same repairs, and never replaces an existing file; `get_page` and `set_page` change the file later.
+
 ## MCP App Server 1.12.0 (4 December 2026)
 
 - The viewer's Download button and its menu are called Export, as in draw.io's File menu: Export as .drawio, Export as PNG, Export as SVG. File names and the host interface (`ui/download-file`) stay the same ([#136](https://github.com/jgraph/drawio-mcp/pull/136)).
