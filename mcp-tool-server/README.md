@@ -39,6 +39,62 @@ npm install
 npm start
 ```
 
+### Standalone executable for headless Linux
+
+The **Build Standalone Tool Server** workflow produces `drawio-mcp-linux-x64` for
+Linux x86-64 with SSE4.2 and glibc 2.17 or newer. Copy the executable to the
+remote host and make it executable. The bound MCP client runs it over stdio.
+Use the client's working directory for project-relative paths or pass
+`--workspace /srv/project` to choose the project explicitly.
+
+For example, if VS Code is the MCP client, put this in the remote project's
+`.vscode/mcp.json`:
+
+```json
+{
+  "servers": {
+    "drawio": {
+      "type": "stdio",
+      "command": "/home/me/bin/drawio-mcp-linux-x64",
+      "args": ["--workspace", "${workspaceFolder}"]
+    }
+  }
+}
+```
+
+In a separate MCP client running on the server, use the same executable and
+arguments in its stdio configuration. VS Code Remote SSH can then open the
+files independently in [Draw.io Integration](https://marketplace.visualstudio.com/items?itemName=hediet.vscode-drawio).
+The SSH connection itself follows the [VS Code Server requirements](https://code.visualstudio.com/docs/remote/linux).
+
+Ask the agent to create `docs/architecture.drawio.svg` for an editable image
+that also works in Markdown. Use `.drawio.png` for an editable bitmap or
+`.drawio` for an XML file. `create_drawio_file` creates a new file and returns
+its path. A path without an extension gets `.drawio.svg`. The
+`list_pages`, `get_page`, and `set_page` tools also work on the editable
+images. The image shows the first page, and the editor opens all pages.
+
+The executable bundles the references, shape index, local converters, ELK,
+libavoid, SVG renderer and PNG renderer. It works offline and keeps browser
+launching off by default. Set `DRAWIO_ICON_SERVICE_URL=https://icons.diagrams.net`
+to enable online logo search. The offline preview covers standard technical
+diagrams. Unsupported stencils and external images get placeholders and
+warnings, and the embedded model preserves their original styles and URLs.
+
+To build from a checkout, install Bun 1.4.5 on the **build** machine and run
+these commands from `mcp-tool-server`. The output is
+`dist/drawio-mcp-linux-x64`.
+
+```bash
+npm ci --ignore-scripts
+npm ci --prefix standalone --ignore-scripts
+npm run build:standalone
+```
+
+The offline renderer includes [drawio 0.1.0 (MIT)](https://github.com/dskripchenko/drawio),
+[resvg-wasm 2.6.2 (MPL-2.0, including source)](https://github.com/thx/resvg-js/tree/v2.6.2),
+and [Liberation Sans 2.1.5 (OFL)](https://github.com/liberationfonts/liberation-fonts/releases/tag/2.1.5).
+
 ## Configuration
 
 ### Claude Desktop

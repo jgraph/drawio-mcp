@@ -2,7 +2,7 @@ import { readFileSync, writeFileSync, renameSync, unlinkSync } from "fs";
 import pako from "pako";
 
 const DIAGRAM_RE = /<diagram\b([^>]*?)(?:\/>|>([\s\S]*?)<\/diagram>)/g;
-const ATTR_RE = /([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*"([^"]*)"/g;
+const ATTR_RE = /([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
 
 // Cap on decompressed page size so a crafted deflate bomb in a local file
 // can't OOM the server process.
@@ -26,7 +26,7 @@ function parseAttrs(rawAttrs)
   ATTR_RE.lastIndex = 0;
   while ((match = ATTR_RE.exec(rawAttrs)) !== null)
   {
-    attrs[match[1]] = match[2];
+    attrs[match[1]] = match[2] ?? match[3];
   }
 
   return attrs;
@@ -190,8 +190,11 @@ function writeFileAtomic(filePath, data)
 export function readPageXml(filePath, pageRef)
 {
   assertPagePath(filePath);
+  return getPageXml(readFileSync(filePath, "utf8"), pageRef);
+}
 
-  const text = readFileSync(filePath, "utf8");
+export function getPageXml(text, pageRef)
+{
   const diagrams = parseDiagrams(text);
   const page = findPage(diagrams, pageRef);
   const xml = decompressDiagram(page.body);
@@ -202,8 +205,13 @@ export function readPageXml(filePath, pageRef)
 export function writePageXml(filePath, pageRef, newXml)
 {
   assertPagePath(filePath);
+  const { text, ...page } = replacePageXml(readFileSync(filePath, "utf8"), pageRef, newXml);
+  writeFileAtomic(filePath, text);
+  return page;
+}
 
-  const text = readFileSync(filePath, "utf8");
+export function replacePageXml(text, pageRef, newXml)
+{
   const diagrams = parseDiagrams(text);
   const page = findPage(diagrams, pageRef);
 
@@ -238,8 +246,11 @@ export function writePageXml(filePath, pageRef, newXml)
     replacement = fullOriginal.slice(0, bodyStartOffset) + newBody + fullOriginal.slice(bodyEndOffset);
   }
 
-  const result = text.slice(0, page.start) + replacement + text.slice(page.end);
-  writeFileAtomic(filePath, result);
-
-  return { index: page.index, id: page.attrs.id || null, name: page.attrs.name || null, compressed };
+  return {
+    text: text.slice(0, page.start) + replacement + text.slice(page.end),
+    index: page.index,
+    id: page.attrs.id || null,
+    name: page.attrs.name || null,
+    compressed,
+  };
 }

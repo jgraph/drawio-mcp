@@ -14,6 +14,7 @@ import { existsSync, readFileSync, writeFileSync, unlinkSync } from "fs";
 import { join, dirname } from "path";
 import { fileURLToPath } from "url";
 import { tmpdir } from "os";
+import { standalone } from "./runtime.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const DRAWIO_BASE_URL = process.env.DRAWIO_BASE_URL || "https://app.diagrams.net/";
@@ -21,7 +22,9 @@ const DRAWIO_BASE_URL = process.env.DRAWIO_BASE_URL || "https://app.diagrams.net
 // DRAWIO_BROWSER=off (or none, 0, false, as for DRAWIO_ICON_SERVICE_URL) only
 // returns the link: for headless agents, CI and SSH sessions, where there is
 // no browser to open or it would open on the wrong machine (#94).
-const OPEN_BROWSER = !/^(off|none|0|false)$/i.test(process.env.DRAWIO_BROWSER || "");
+const OPEN_BROWSER = standalone == null
+  ? !/^(off|none|0|false)$/i.test(process.env.DRAWIO_BROWSER || "")
+  : /^(on|1|true)$/i.test(process.env.DRAWIO_BROWSER || "");
 
 // The last paragraph of every open_drawio_* result: the user sees the diagram
 // in draw.io, so the reply after it can be short. Without it the model
@@ -46,7 +49,7 @@ const ANSWER_NOTE = (OPEN_BROWSER ? "The user sees the diagram in draw.io" :
 const MERMAID_DEFAULTS_VERSION = "12";
 
 // Single source for the version reported by --version and the MCP handshake.
-const packageInfo = JSON.parse(
+const packageInfo = standalone?.packageInfo ?? JSON.parse(
   readFileSync(join(__dirname, "..", "package.json"), "utf-8")
 );
 
@@ -65,7 +68,9 @@ Official draw.io MCP server for opening diagrams in the draw.io editor.
 Usage:
   drawio-mcp              Start the MCP stdio server
   drawio-mcp --help       Show this help text
-  drawio-mcp --version    Show the package version
+  drawio-mcp --version    Show the package version${standalone == null ? "" : `
+  drawio-mcp --workspace DIRECTORY
+                          Start stdio in the given project directory`}
 
 Options:
   -h, --help              Show help
@@ -76,6 +81,18 @@ Options:
   {
     console.log(packageInfo.version);
     process.exit(0);
+  }
+  else if (standalone != null && cliArgs[0] === "--workspace" && cliArgs.length === 2)
+  {
+    try
+    {
+      process.chdir(cliArgs[1]);
+    }
+    catch (error)
+    {
+      console.error(`Cannot use workspace "${cliArgs[1]}": ${error.message}`);
+      process.exit(1);
+    }
   }
   else
   {
@@ -90,6 +107,8 @@ Options:
 // created by the prepack script.
 function readShared(name)
 {
+  if (standalone != null) return standalone.references[name];
+
   const sharedFile = join(__dirname, "..", "..", "shared", name);
 
   return readFileSync(existsSync(sharedFile) ? sharedFile : join(__dirname, name), "utf-8");
@@ -148,7 +167,9 @@ function loadShapeSearch()
         .catch(function() { return import("../../shared/shape-search.js"); });
 
       const localPath = localShapeIndexCandidates.find(function(p) { return existsSync(p); });
-      const shapeIndex = (localPath != null)
+      const shapeIndex = standalone != null
+        ? JSON.parse(standalone.shapeIndex)
+        : localPath != null
         ? JSON.parse(readFileSync(localPath, "utf-8"))
         : await loadShapeIndex(SHAPE_INDEX);
       const tagMap = mod.buildTagMap(shapeIndex);
@@ -186,7 +207,8 @@ function loadIconSearch()
 
       return {
         searchShapesAndIcons: mod.searchShapesAndIcons,
-        serviceUrl: mod.resolveIconServiceUrl(process.env.DRAWIO_ICON_SERVICE_URL),
+        serviceUrl: mod.resolveIconServiceUrl(process.env.DRAWIO_ICON_SERVICE_URL ||
+          (standalone == null ? undefined : "off")),
       };
     })().catch(function()
     {
@@ -737,6 +759,43 @@ const XML_OPTION_VALUES =
   routing: xmlToolProperties.routing.enum,
 };
 
+if (standalone != null)
+{
+  tools.unshift({
+    name: "create_drawio_file",
+    description:
+      "Create an editable diagram in the local project. Use this tool when the user asks for a diagram file. " +
+      "An extensionless path defaults to .drawio.svg. Use .drawio.png for a bitmap or .drawio for plain XML. " +
+      "SVG and PNG are ready to view and carry the editable diagram for VS Code Draw.io. " +
+      "Accepts draw.io XML, Mermaid flowcharts, ER and sequence diagrams, and draw.io CSV. " +
+      "Use list_pages, get_page and set_page to edit an existing file. Return the resulting path to the user.",
+    inputSchema:
+    {
+      type: "object",
+      properties:
+      {
+        path: { type: "string", description: "New diagram path, relative to the project or absolute." },
+        content: { type: "string", description: "Draw.io mxGraphModel or mxfile XML, Mermaid source, or draw.io CSV." },
+        format: { type: "string", enum: ["xml", "mermaid", "csv"], description: "Format of content." },
+        postLayout: xmlToolProperties.postLayout,
+        direction: xmlToolProperties.direction,
+        routing: xmlToolProperties.routing,
+      },
+      required: ["path", "content", "format"],
+    },
+  });
+
+  for (const tool of tools.filter(function(tool)
+  {
+    return ["list_pages", "get_page", "set_page"].includes(tool.name);
+  }))
+  {
+    tool.description += " Supports editable .drawio.svg and .drawio.png files as well.";
+    tool.inputSchema.properties.path.description =
+      "Local file path ending in .drawio, .xml, .drawio.svg or .drawio.png.";
+  }
+}
+
 // search_shapes is always advertised; the index is loaded lazily on first call
 // (local file in-repo, otherwise fetched from the CDN).
 tools.push({
@@ -799,6 +858,8 @@ server.setRequestHandler(ListToolsRequestSchema, async () =>
 server.setRequestHandler(CallToolRequestSchema, async (request) =>
 {
   const { name, arguments: args } = request.params;
+  const files = standalone?.files;
+  const createFile = files != null && name === "create_drawio_file";
 
   try
   {
@@ -878,7 +939,8 @@ server.setRequestHandler(CallToolRequestSchema, async (request) =>
 
       // Restrict which local files the tools may touch before checking
       // existence, so arbitrary paths aren't probed at all.
-      assertPagePath(filePath);
+      if (files == null) assertPagePath(filePath);
+      else files.assertPath(filePath);
 
       if (!existsSync(filePath))
       {
@@ -890,7 +952,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) =>
 
       if (name === "list_pages")
       {
-        const fileText = readFileSync(filePath, "utf8");
+        const fileText = files == null ? readFileSync(filePath, "utf8") : files.read(filePath);
         const meta = listPageMeta(fileText);
 
         return {
@@ -910,7 +972,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) =>
 
       if (name === "get_page")
       {
-        const result = readPageXml(filePath, page);
+        const result = files == null ? readPageXml(filePath, page) : files.getPage(filePath, page);
 
         return {
           content: [{ type: "text", text: result.xml }],
@@ -927,10 +989,13 @@ server.setRequestHandler(CallToolRequestSchema, async (request) =>
         };
       }
 
-      const result = writePageXml(filePath, page, newContent);
+      const result = files == null
+        ? writePageXml(filePath, page, newContent)
+        : await files.setPage(filePath, page, newContent);
 
       return {
-        content: [{ type: "text", text: `Updated page ${result.index} ("${result.name}") in ${filePath}.` }],
+        content: [{ type: "text", text: `Updated page ${result.index} ("${result.name}") in ${filePath}.` +
+          (result.warnings?.length ? "\n" + result.warnings.join("\n") : "") }],
       };
     }
 
@@ -979,6 +1044,10 @@ server.setRequestHandler(CallToolRequestSchema, async (request) =>
 
     switch (name)
     {
+      case "create_drawio_file":
+        if (!createFile) throw new Error(`Unknown tool "${name}"`);
+        type = "xml";
+        break;
       case "open_drawio_xml":
         type = "xml";
         break;
@@ -1011,6 +1080,40 @@ server.setRequestHandler(CallToolRequestSchema, async (request) =>
       direction: args?.direction,
       routing: args?.routing,
     };
+
+    if (createFile)
+    {
+      if (!["xml", "mermaid", "csv"].includes(args.format))
+      {
+        throw new Error('format must be "xml", "mermaid" or "csv"');
+      }
+
+      for (const [key, values] of Object.entries(XML_OPTION_VALUES))
+      {
+        if (xmlOptions[key] != null && !values.includes(xmlOptions[key]))
+        {
+          throw new Error(`Invalid ${key}. Expected ${values.join(" or ")}.`);
+        }
+      }
+
+      if (args.format !== "xml")
+      {
+        const converted = await standalone.convertSource(args.format, content);
+
+        if (converted.error != null) throw new Error(converted.error);
+
+        if (converted.fallback)
+        {
+          throw new Error(`Offline conversion does not support this ${args.format} diagram` +
+            (converted.reason ? ` (${converted.reason})` : "") + ". Pass draw.io XML instead.");
+        }
+
+        content = converted.xml;
+        notes.push(...(converted.warnings ?? []));
+        if (converted.elk && !xmlOptions.routing) xmlOptions.postLayout ??= "elk";
+        xmlOptions.direction ??= converted.direction;
+      }
+    }
 
     // XML: fix the mechanical slips first, so that the normalizer and the
     // passes get XML they can parse — text around the diagram, `<` or a stray
@@ -1116,6 +1219,8 @@ server.setRequestHandler(CallToolRequestSchema, async (request) =>
       {
         // The layout is the whole point of the request, so say it didn't run
         // instead of quietly opening an unlaid-out diagram.
+        if (createFile) throw new Error(`ELK layout could not run: ${error.message}`);
+
         notes.push("NOTE: the ELK layout pass could not run (" +
           (error instanceof Error ? error.message : String(error)) +
           "); the diagram opened with the coordinates you supplied. " +
@@ -1125,9 +1230,8 @@ server.setRequestHandler(CallToolRequestSchema, async (request) =>
 
     if (type === "xml" && xmlOptions.routing === "libavoid")
     {
-      // routeXml never throws - it returns the original XML if routing isn't
-      // applicable or anything fails.
-      content = await routeXml(content);
+      // Link tools keep their fallback. File creation reports a router failure.
+      content = await routeXml(content, { strict: createFile });
     }
 
     // Mermaid: selecting ELK is a text transform on the source — draw.io runs
@@ -1158,6 +1262,16 @@ server.setRequestHandler(CallToolRequestSchema, async (request) =>
           (error instanceof Error ? error.message : String(error)) +
           "); the diagram opened with draw.io's default Mermaid layout.");
       }
+    }
+
+    if (createFile)
+    {
+      const result = await files.create(args.path, content);
+      const warnings = [...notes, ...result.warnings];
+      return {
+        content: [{ type: "text", text: `Created ${result.path}.` +
+          (warnings.length ? "\n" + warnings.join("\n") : "") }],
+      };
     }
 
     const url = generateDrawioUrl(content, type, { lightbox, dark });

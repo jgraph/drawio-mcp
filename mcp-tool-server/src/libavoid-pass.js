@@ -17,6 +17,7 @@
 import { AvoidLib } from "../vendor/libavoid/libavoid-node.mjs";
 import { join, dirname } from "path";
 import { fileURLToPath } from "url";
+import { standalone } from "./runtime.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const WASM_PATH = join(__dirname, "..", "vendor", "libavoid", "libavoid.wasm");
@@ -61,6 +62,13 @@ function getRouting()
 {
   if (routingPromise == null)
   {
+    if (standalone != null)
+    {
+      routingPromise = import("../vendor/libavoid/libavoid-routing.js")
+        .then(function() { return globalThis.AvoidRouting; });
+      return routingPromise;
+    }
+
     routingPromise = loadCachedSource(ROUTING_CORE, evalRoutingCore).then(function(src)
     {
       // Evaluate the returned choice: a NEWER download that failed
@@ -94,7 +102,7 @@ function getAvoid()
 {
   if (avoidPromise == null)
   {
-    avoidPromise = AvoidLib.load(WASM_PATH).then(function()
+    avoidPromise = AvoidLib.load(standalone?.libavoidWasm ?? WASM_PATH).then(function()
     {
       return AvoidLib.getInstance();
     });
@@ -277,9 +285,10 @@ function setEdgeStyle(style)
  * or anything goes wrong.
  *
  * @param {string} xml - mxGraphModel or mxfile XML
+ * @param {{strict?: boolean}} [options] - report an unavailable router
  * @returns {Promise<string>}
  */
-export async function routeXml(xml)
+export async function routeXml(xml, options)
 {
   try
   {
@@ -298,6 +307,8 @@ export async function routeXml(xml)
   }
   catch (e)
   {
+    if (options?.strict) throw e;
+
     // Never break the diagram — fall back to the un-routed XML.
     return xml;
   }

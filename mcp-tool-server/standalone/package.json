@@ -1,0 +1,10 @@
+{
+  "name": "drawio-mcp-standalone-build",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@dskripchenko/drawio": "0.1.0",
+    "@resvg/resvg-wasm": "2.6.2",
+    "crc-32": "1.2.2"
+  }
+}

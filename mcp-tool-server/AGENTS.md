@@ -25,6 +25,17 @@ The original draw.io MCP server. Opens diagrams directly in the draw.io editor v
 
 ## Tools
 
+### `create_drawio_file` (standalone executable)
+
+`standalone/build.js` compiles the stdio server with Bun. The executable
+embeds the references, shape index, ELK and libavoid, and supplies the
+shared Mermaid/CSV converters and the headless SVG and PNG renderers.
+`create_drawio_file` runs the XML passes used by the link tool and saves a
+new `.drawio.svg`, `.drawio.png` or `.drawio` in the project. Its page tools
+unwrap the embedded XML and regenerate the first-page image on edits.
+`standalone/smoke.js` checks the compiled server over stdio in the CentOS
+7 container with networking disabled. Build and setup commands are in the README.
+
 ### `open_drawio_xml`
 
 Opens draw.io with native XML content. Full control over styling and positioning.

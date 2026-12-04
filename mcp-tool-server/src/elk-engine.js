@@ -18,6 +18,7 @@
 // headless stand-ins before the first layout runs.
 
 import { loadCachedSource, ELK_BUNDLE } from "./cdn-cache.js";
+import { standalone } from "./runtime.js";
 
 // Set by the bundle's top-level vars. Cleared before an eval so a source that
 // fails to define them can never be vouched for by a previous load.
@@ -65,7 +66,11 @@ export function getElkBridge()
 {
   if (enginePromise == null)
   {
-    enginePromise = loadCachedSource(ELK_BUNDLE, evalBundle).then(function(src)
+    const source = standalone == null
+      ? loadCachedSource(ELK_BUNDLE, evalBundle)
+      : Promise.resolve(standalone.elkSource);
+
+    enginePromise = source.then(function(src)
     {
       // Evaluate the returned choice: a NEWER download that failed validation
       // is evaluated (clearing the globals) AFTER the cached copy

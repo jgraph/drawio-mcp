@@ -1,0 +1,58 @@
+name: Build Standalone Tool Server
+
+on:
+  pull_request:
+    paths:
+      - mcp-tool-server/**
+      - shared/**
+      - shape-search/search-index.json
+      - .github/workflows/build-standalone-tool-server.yml
+  push:
+    branches: [main]
+    paths:
+      - mcp-tool-server/**
+      - shared/**
+      - shape-search/search-index.json
+      - .github/workflows/build-standalone-tool-server.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux-x64:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mcp-tool-server
+    env:
+      CENTOS_IMAGE: quay.io/centos/centos:7@sha256:e4ca2ed0202e76be184e75fb26d14bf974193579039d5573fb2348664deef76e
+
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+      - name: Install build dependencies
+        run: |
+          npm ci --ignore-scripts
+          npm ci --prefix standalone --ignore-scripts
+          npm install --prefix "$RUNNER_TEMP/drawio-tools" bun@1.4.5
+          echo "$RUNNER_TEMP/drawio-tools/node_modules/.bin" >> "$GITHUB_PATH"
+      - run: npm run build:standalone
+      - name: Test the Node tool server
+        run: DRAWIO_ELK_URL="$PWD/standalone/.assets/drawio-elk.js" npm test
+      - name: Test the standalone binary on glibc 2.17 with networking disabled
+        run: |
+          docker pull --platform=linux/amd64 "$CENTOS_IMAGE"
+          node standalone/smoke.js dist/drawio-mcp-linux-x64 "$CENTOS_IMAGE"
+      - name: Write checksum
+        working-directory: mcp-tool-server/dist
+        run: sha256sum drawio-mcp-linux-x64 > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: drawio-mcp-linux-x64
+          path: |
+            mcp-tool-server/dist/drawio-mcp-linux-x64
+            mcp-tool-server/dist/SHA256SUMS
+          if-no-files-found: error

@@ -13,3 +13,5 @@ src/label-perimeter.js
 src/edge-waypoints.js
 src/icon-resolver.js
 src/icon-table.js
+standalone/.assets/
+dist/
