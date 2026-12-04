@@ -938,6 +938,31 @@ function refuseNextClear()
   };
 }
 
+// Runs in the page: the host refuses every update while on, from the first
+// call on; the refused ones are kept in window.__refusedAll
+function refuseUpdates(on)
+{
+  if (window.__refusedAll == null)
+  {
+    var take = app.updateModelContext;
+
+    window.__refusedAll = [];
+    app.updateModelContext = function(params)
+    {
+      if (window.__refuseAll)
+      {
+        window.__refusedAll.push(params);
+
+        return Promise.reject(new Error("refused for the test"));
+      }
+
+      return take.call(this, params);
+    };
+  }
+
+  window.__refuseAll = on;
+}
+
 function wait(ms)
 {
   return new Promise(function(resolve) { setTimeout(resolve, ms); });
@@ -1038,6 +1063,25 @@ async function runFindings(cdp, htmlFile)
   await wait(2500);
   f.refused = await page.evaluate(chatState);
   f.refused.count = await page.evaluate(function() { return window.__refused.length; });
+
+  // The host refuses every update for a while: a click on Cart is refused,
+  // a click on Payment within the second before its retry is refused too,
+  // then the host takes updates again
+  await page.evaluate(refuseUpdates, true);
+  await page.pointer("mouse", "mouseMoved", fx.a.x, fx.a.y);
+  await page.pointer("mouse", "mousePressed", fx.a.x, fx.a.y, 1);
+  await page.pointer("mouse", "mouseReleased", fx.a.x, fx.a.y);
+  await wait(600);
+  await page.pointer("mouse", "mouseMoved", fx.b.x, fx.b.y);
+  await page.pointer("mouse", "mousePressed", fx.b.x, fx.b.y, 1);
+  await page.pointer("mouse", "mouseReleased", fx.b.x, fx.b.y);
+  await wait(600);
+  f.refusedTwice = { count: await page.evaluate(function() { return window.__refusedAll.length; }) };
+  await page.evaluate(refuseUpdates, false);
+  await wait(3000);
+  Object.assign(f.refusedTwice, await page.evaluate(chatState));
+  await page.key("Escape");
+  await wait(900);
 
   // Bands at the turned box and at the curved line
   f.bands = {};
@@ -1871,6 +1915,16 @@ test("a clear the host refuses is sent again", { skip: findingsSkip }, function(
   assert.deepEqual(refused.local, []);
   assert.match(refused.text || "", /^The user has nothing selected/);
   assert.deepEqual(refused.chat, []);
+});
+
+test("two updates the host refuses within a second are sent again with the selection as it is", { skip: findingsSkip }, function()
+{
+  const twice = results.findings.refusedTwice;
+
+  assert.equal(twice.count, 2, "the host refused the update for Cart and the one for Cart and Payment");
+  assert.deepEqual(twice.local.slice().sort(), ["a", "b"]);
+  assert.match(twice.text || "", /^The user has selected 2 cells /);
+  assert.deepEqual(twice.chat.slice().sort(), ["a", "b"], "the chat got both once the host took updates again");
 });
 
 test("a band takes a turned box where it is drawn, and a curved line where its curve is drawn", { skip: findingsSkip }, function()

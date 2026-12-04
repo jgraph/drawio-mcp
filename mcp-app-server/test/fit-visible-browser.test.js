@@ -124,6 +124,22 @@ async function openPage(cdp, url)
     await new Promise(function(resolve) { setTimeout(resolve, 900); });
   }
 
+  // A double-click as the mouse makes it, then the camera's ease
+  async function dblclick(x, y)
+  {
+    var base = { x: x, y: y, button: "left", modifiers: 0 };
+
+    await cdp.send("Input.dispatchMouseEvent", Object.assign({ type: "mouseMoved", button: "none" }, base), session);
+
+    for (var n = 1; n <= 2; n++)
+    {
+      await cdp.send("Input.dispatchMouseEvent", Object.assign({ type: "mousePressed", clickCount: n }, base), session);
+      await cdp.send("Input.dispatchMouseEvent", Object.assign({ type: "mouseReleased", clickCount: n }, base), session);
+    }
+
+    await new Promise(function(resolve) { setTimeout(resolve, 900); });
+  }
+
   async function screenshot(file)
   {
     var shot = await cdp.send("Page.captureScreenshot", { format: "png" }, session);
@@ -131,7 +147,7 @@ async function openPage(cdp, url)
     fs.writeFileSync(file, Buffer.from(shot.data, "base64"));
   }
 
-  return { evaluate: evaluate, click: click, screenshot: screenshot };
+  return { evaluate: evaluate, click: click, dblclick: dblclick, screenshot: screenshot };
 }
 
 // Runs in the host page: draws the diagram in the frame as a tool call does
@@ -189,6 +205,43 @@ function render(xml)
 
 // Runs in the host page: where the title, the end, the card and the chat's
 // visible area are, in the page's coordinates, and where to press
+// Runs in the host page: scrolls the chat until the top of the card is the
+// given px above the chat's visible top
+function scrollCardAbove(above)
+{
+  var chat = document.getElementById("chat");
+  var f = document.getElementById("f");
+  var c = f.contentWindow.document.getElementById("diagram-container");
+  var top = f.getBoundingClientRect().top + c.getBoundingClientRect().top + c.clientTop;
+
+  chat.scrollTop += top - (chat.getBoundingClientRect().top - above);
+}
+
+// Runs in the host page: scrolls the chat on by px in steps of 20, a few
+// frames apart, as a wheel or a trackpad does
+function slideChat(px)
+{
+  var chat = document.getElementById("chat");
+
+  return new Promise(function(resolve)
+  {
+    var left = px;
+
+    (function next()
+    {
+      if (left <= 0)
+      {
+        setTimeout(resolve, 100);
+        return;
+      }
+
+      chat.scrollTop += Math.min(20, left);
+      left -= 20;
+      requestAnimationFrame(function() { requestAnimationFrame(next); });
+    })();
+  });
+}
+
 function measure()
 {
   var f = document.getElementById("f");
@@ -218,7 +271,7 @@ function measure()
     mode: w.currentDisplayMode,
     title: shape("title").top,
     end: shape("end").bottom,
-    card: inner,
+    card: { top: inner.top, bottom: inner.bottom, x: cr.x },
     // What the user sees of the card: inside the chat, or the whole page in fullscreen
     seen: {
       top: Math.max(inner.top, fs ? 0 : chat.top),
@@ -226,9 +279,15 @@ function measure()
     },
     fit: rect(d.getElementById("zoom-fit-btn")),
     fitLabel: d.getElementById("zoom-fit-btn").getAttribute("aria-label"),
+    zoomedIn: w.dblclickZoomedIn,
     fullscreen: rect(d.getElementById("fullscreen-btn"))
   };
 }
+
+// The chat's height and how far it slides with both edges of the card out of
+// view: the card is 800 px tall
+const SHORT_CHAT = 420;
+const SLIDE = 200;
 
 async function run()
 {
@@ -367,6 +426,28 @@ async function run()
     await showWholeCard();
     await fitThenZoom("whole");
 
+    // A chat shorter than the card. Its top just out of view, zoomed in (by
+    // the 1:1 before, or a double-click); the chat scrolls on with both edges
+    // of the card out of view, where the share of it that shows stays the
+    // same, and a double-click zooms out again: Fit uses the part that shows
+    // now
+    await page.evaluate(function(h)
+    {
+      document.getElementById("chat").style.bottom = (window.innerHeight - 40 - h) + "px";
+    }, SHORT_CHAT);
+    await page.evaluate(scrollCardAbove, 20);
+    m = await step("slid-start");
+
+    if (!m.zoomedIn)
+    {
+      await page.dblclick(m.card.x, (m.seen.top + m.seen.bottom) / 2);
+    }
+
+    await page.evaluate(slideChat, SLIDE);
+    m = await step("slid-zoomed");
+    await page.dblclick(m.card.x, (m.seen.top + m.seen.bottom) / 2);
+    await step("slid-fit");
+
     return { steps: steps };
   }
   finally
@@ -429,4 +510,22 @@ test("with the whole card in view again, Fit uses all of it", { skip: skip }, fu
     "the whole card is in view");
   assertFitted(fit, "Fit with the whole card");
   assert.ok(fit.title - fit.card.top <= 40, "the title is at the top of the card");
+});
+
+test("in a chat shorter than the card, scrolled with both of its edges out of view, Fit uses the part that shows now", { skip: skip }, function()
+{
+  const start = results.steps["slid-start"];
+  const fit = results.steps["slid-fit"];
+
+  assert.equal(results.steps["slid-zoomed"].zoomedIn, true, "zoomed in before the slide");
+  assert.equal(fit.zoomedIn, false, "the double-click zoomed out");
+
+  assert.ok(start.card.bottom - start.card.top > SHORT_CHAT + SLIDE + 40, "the card (" +
+    Math.round(start.card.bottom - start.card.top) + " px) is taller than the chat and the slide");
+  assert.ok(start.seen.top - start.card.top > 10 && start.card.bottom - start.seen.bottom > SLIDE + 10,
+    "both edges of the card are out of view before the slide");
+  assert.ok(fit.seen.top - fit.card.top > SLIDE && fit.card.bottom - fit.seen.bottom > 10,
+    "both edges of the card are out of view after the slide (" + Math.round(fit.seen.top - fit.card.top) + " px above, " +
+    Math.round(fit.card.bottom - fit.seen.bottom) + " px below)");
+  assertFitted(fit, "Fit after the slide");
 });

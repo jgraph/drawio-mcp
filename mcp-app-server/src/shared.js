@@ -4685,7 +4685,9 @@ function selectionUpdateStarted(count)
 }
 
 // The host took the update, or refused it: a refused one goes again, with
-// the selection as it is then, unless a newer one went out meanwhile
+// the selection as it is then, unless a newer one went out meanwhile. The
+// retry of the newest refused update replaces one still pending, which
+// waits for an older update and would send nothing
 function selectionUpdateDone(seq, count, ok)
 {
   if (seq !== selectionUpdateSeq)
@@ -4702,8 +4704,13 @@ function selectionUpdateDone(seq, count, ok)
       selectionContextSent = false;
     }
   }
-  else if (selectionContextSent && selectionRetries < SELECTION_RETRY_MAX && selectionRetryTimer == null)
+  else if (selectionContextSent && selectionRetries < SELECTION_RETRY_MAX)
   {
+    if (selectionRetryTimer != null)
+    {
+      clearTimeout(selectionRetryTimer);
+    }
+
     selectionRetries++;
     selectionRetryTimer = setTimeout(function()
     {
@@ -10027,6 +10034,15 @@ var CONTAINER_SEEN_STEPS = 200;
 // 1:1 use the whole card then, as before
 var VISIBLE_AREA_MIN = 160;
 
+// The observer, and what waits for its next report (withVisibleContainerArea)
+var containerSeenObserver = null;
+var containerSeenWaiting = [];
+var containerSeenAskedAt = 0;
+var containerSeenWaitTimer = null;
+
+// How long Fit and 1:1 wait for that report before they use the whole card
+var CONTAINER_SEEN_WAIT_MS = 200;
+
 function watchContainerVisibility()
 {
   if (typeof IntersectionObserver !== 'function') return;
@@ -10049,6 +10065,11 @@ function watchContainerVisibility()
       containerSeen = (e.isIntersecting) ? { top: r.top - b.top, bottom: r.bottom - b.top,
         left: r.left - b.left, right: r.right - b.left, w: b.width, h: b.height } : null;
 
+      if (containerSeenWaitTimer != null && e.time >= containerSeenAskedAt)
+      {
+        runContainerSeenWaiting(true);
+      }
+
       // The fit button says "Fit to view" again once the fitted part
       // scrolls; at most every 100 ms while it does
       if (containerSeenTimer == null)
@@ -10062,6 +10083,7 @@ function watchContainerVisibility()
     }, { threshold: thresholds });
 
     observer.observe(containerEl);
+    containerSeenObserver = observer;
 
     // Reports come only when the visible share crosses a threshold, so a
     // card that changes size is observed anew for a fresh first report
@@ -10081,6 +10103,74 @@ function watchContainerVisibility()
 }
 
 watchContainerVisibility();
+
+/**
+ * Calls fn with the part of the card the user sees now, as
+ * visibleContainerArea gives it, for Fit and 1:1. A report comes only when
+ * the visible share crosses a threshold: while a card taller than the
+ * chat's view scrolls with both of its edges out of view, the share stays
+ * the same and the last report goes stale, and Fit put the diagram in a
+ * part the user had scrolled away from. Observing the card anew brings a
+ * report of the moment with the next frame. Without one in time (a frame
+ * the host doesn't paint), fn gets null: the whole card, as before.
+ */
+function withVisibleContainerArea(fn)
+{
+  if (containerSeenObserver == null)
+  {
+    fn(visibleContainerArea());
+    return;
+  }
+
+  containerSeenWaiting.push(fn);
+
+  if (containerSeenWaitTimer == null)
+  {
+    containerSeenAskedAt = performance.now();
+    containerSeenWaitTimer = setTimeout(function()
+    {
+      console.log('[fit] no report of the visible part in time, the whole card');
+      runContainerSeenWaiting(false);
+    }, CONTAINER_SEEN_WAIT_MS);
+
+    try
+    {
+      containerSeenObserver.unobserve(containerEl);
+      containerSeenObserver.observe(containerEl);
+    }
+    catch (e)
+    {
+      runContainerSeenWaiting(false);
+    }
+  }
+}
+
+// fresh: a report came after the request; otherwise the whole card
+function runContainerSeenWaiting(fresh)
+{
+  if (containerSeenWaitTimer != null)
+  {
+    clearTimeout(containerSeenWaitTimer);
+    containerSeenWaitTimer = null;
+  }
+
+  var waiting = containerSeenWaiting;
+  var area = (fresh) ? visibleContainerArea() : null;
+
+  containerSeenWaiting = [];
+
+  for (var i = 0; i < waiting.length; i++)
+  {
+    try
+    {
+      waiting[i](area);
+    }
+    catch (e)
+    {
+      console.log('[fit] ' + e.message);
+    }
+  }
+}
 
 /**
  * The part of the container the user sees, { x, y, w, h } in px of its
@@ -10204,11 +10294,12 @@ function defaultFitView()
  * fit target (no graph, hidden container) counts as fitted. Lets the fit
  * button track the CAMERA rather than just the zoom toggle — a mouse
  * pan, an interrupted ease or a scroll of the chat must flip it back to
- * "Fit to view".
+ * "Fit to view". area: the part of the container the user sees, when the
+ * caller has it (withVisibleContainerArea); the last report otherwise.
  */
-function cameraAtFitWhole()
+function cameraAtFitWhole(area)
 {
-  var t = computeFitWholeTransform(visibleContainerArea());
+  var t = computeFitWholeTransform((area !== undefined) ? area : visibleContainerArea());
   if (t == null) return true;
   var s = Math.max(viewTransform.scale, t.s);
   return Math.abs(viewTransform.scale - t.s) < 0.003 &&
@@ -10579,7 +10670,9 @@ function updateMoreBelowCue()
   containerEl.classList.toggle('more-below', more);
 }
 
-function customFitView()
+// area: the part of the container the user sees, from
+// withVisibleContainerArea; without it, asked for here
+function customFitView(area)
 {
   if (streamGraph == null) return;
   recentVertexQueue = [];
@@ -10589,12 +10682,26 @@ function customFitView()
   // zoom-out, or display-mode change).
   dblclickZoomedIn = false;
   updateZoomFitButtonUi();
+
+  if (area === undefined)
+  {
+    withVisibleContainerArea(fitViewInto);
+  }
+  else
+  {
+    fitViewInto(area);
+  }
+}
+
+function fitViewInto(area)
+{
+  if (streamGraph == null) return;
   // Animate to fit-whole via the affine-fixed-point rAF helper so the
   // path is a clean zoom (no CSS-decomposition curve). Bypasses
   // streamFollowNewCells, which uses a CSS transition. Fits into the
   // part of the card the user sees, which is all of it unless the
   // host's chat has scrolled some of it away.
-  var t = computeFitWholeTransform(visibleContainerArea());
+  var t = computeFitWholeTransform(area);
   if (t != null)
   {
     animateCameraTo(t.s, t.tx, t.ty, 380);
@@ -12565,22 +12672,27 @@ document.getElementById('zoom-out-btn').addEventListener('click', function()
 document.getElementById('zoom-fit-btn').addEventListener('click', function()
 {
   if (streamGraph == null) return;
-  // Fit whenever the camera is off the fitted view — regardless of how
-  // it got there (zoom toggle, mouse pan, interrupted ease). Only when
-  // the diagram is already fitted does the button zoom in.
-  if (dblclickZoomedIn || !cameraAtFitWhole())
+  // In the part of the card the user sees now, also when the chat has
+  // scrolled it since the last report
+  withVisibleContainerArea(function(area)
   {
-    customFitView();
-    return;
-  }
-  var t = computeTopAnchoredTransform(zoomInTargetScale(),
-                                      visibleContainerArea());
-  if (t != null)
-  {
-    animateCameraTo(t.s, t.tx, t.ty, 320);
-  }
-  dblclickZoomedIn = true;
-  updateZoomFitButtonUi();
+    if (streamGraph == null) return;
+    // Fit whenever the camera is off the fitted view — regardless of how
+    // it got there (zoom toggle, mouse pan, interrupted ease). Only when
+    // the diagram is already fitted does the button zoom in.
+    if (dblclickZoomedIn || !cameraAtFitWhole(area))
+    {
+      customFitView(area);
+      return;
+    }
+    var t = computeTopAnchoredTransform(zoomInTargetScale(), area);
+    if (t != null)
+    {
+      animateCameraTo(t.s, t.tx, t.ty, 320);
+    }
+    dblclickZoomedIn = true;
+    updateZoomFitButtonUi();
+  });
 });
 
 // Layout toggle: as-authored ↔ alternative (horizontal or vertical,
