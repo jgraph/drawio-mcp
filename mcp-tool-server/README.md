@@ -267,7 +267,7 @@ Saves a diagram as a new local `.drawio` file instead of opening it, for diagram
 | `direction` | string | No | Flow direction for `postLayout`: `"vertical"` (default) or `"horizontal"` |
 | `routing` | string | No | `"libavoid"`, as for `open_drawio_xml` |
 
-It never replaces an existing file; the agent changes one with `get_page` and `set_page`. Pages are saved uncompressed, as draw.io saves them, so the file diffs well in git.
+It never replaces an existing file; the agent changes one with `get_page` and `set_page`. Pages are saved uncompressed, as draw.io saves them, so the file diffs well in git (compressed pages in the content are written out as plain XML). XML that draw.io couldn't open is refused with the problem and its line, and no file is written.
 
 ### `list_pages` / `get_page` / `set_page`
 

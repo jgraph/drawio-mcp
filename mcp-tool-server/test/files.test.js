@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import pako from "pako";
 
 // Runs the real server over stdio and checks create_drawio_file: it saves
 // what open_drawio_xml would open, the same XML through the same passes, as a
@@ -178,6 +179,55 @@ test("create_drawio_file rejects content that is no draw.io XML", async function
   assert.match(missing.text, /content parameter/);
   assert.equal(existsSync(join(folder, "m.drawio")), false);
   assert.equal(existsSync(join(folder, "n.drawio")), false);
+});
+
+test("create_drawio_file writes no file for XML that draw.io can't open", async function()
+{
+  // The outer tags are right, but the first cell is never closed: no repair
+  // fixes that, and the normalizer leaves a page it can't parse as it was.
+  const broken = xml.replace("</mxCell>", "");
+  const result = await call("create_drawio_file", { path: join(folder, "broken.drawio"), content: broken });
+
+  assert.equal(result.isError, true, result.text);
+  assert.match(result.text, /not well-formed: <\/root> closes <mxCell>/);
+  assert.equal(existsSync(join(folder, "broken.drawio")), false);
+
+  // The path is still free for the corrected diagram.
+  assert.equal((await call("create_drawio_file", { path: join(folder, "broken.drawio"), content: xml })).isError, false);
+});
+
+test("a page name with > in it is listed and read back", async function()
+{
+  const file = '<mxfile><diagram id="p1" name="A > B">' + xml + "</diagram></mxfile>";
+  const filePath = join(folder, "arrow.drawio");
+  const result = await call("create_drawio_file", { path: filePath, content: file });
+
+  assert.equal(result.isError, false, result.text);
+
+  const pages = JSON.parse((await call("list_pages", { path: filePath })).text);
+  const page = await call("get_page", { path: filePath, page: "A > B" });
+
+  assert.deepEqual(pages.map(function(p) { return p.name; }), ["A > B"]);
+  assert.equal(page.isError, false, page.text);
+  assert.match(page.text, /^<mxGraphModel adaptiveColors="auto">/);
+});
+
+test("compressed pages are saved uncompressed, with icons and repairs applied", async function()
+{
+  const icon = xml.replace('value="Start" style="rounded=1;whiteSpace=wrap;html=1;"', 'value="Start" style="icon=aws lambda;"');
+  const compressed = Buffer.from(pako.deflateRaw(encodeURIComponent(icon))).toString("base64");
+  const file = '<mxfile><diagram id="p1" name="Compressed">' + compressed + "</diagram></mxfile>";
+  const filePath = join(folder, "compressed.drawio");
+  const result = await call("create_drawio_file", { path: filePath, content: file });
+
+  assert.equal(result.isError, false, result.text);
+
+  const text = readFileSync(filePath, "utf8");
+
+  assert.match(text, /<diagram id="p1" name="Compressed"><mxGraphModel adaptiveColors="auto">/);
+  // The icon name became the official icon, and the edge got its geometry.
+  assert.match(text, /<mxCell id="a" value="Start" style="[^"]*resIcon=mxgraph\.aws4\.lambda;/);
+  assert.match(text, /<mxCell id="e"[^>]*>\s*<mxGeometry relative="1" as="geometry"/);
 });
 
 test("an icon name that matches nothing is noted as saved, not opened", async function()

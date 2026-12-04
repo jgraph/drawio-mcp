@@ -6,7 +6,7 @@ import { ListToolsRequestSchema, CallToolRequestSchema } from "@modelcontextprot
 import pako from "pako";
 import { routeXml } from "./libavoid-pass.js";
 import { layoutXml } from "./elk-pass.js";
-import { assertPagePath, assertCanCreate, createDiagramFile, listPageMeta, readPageXml, writePageXml } from "./pages.js";
+import { assertPagePath, assertCanCreate, createDiagramFile, expandPages, listPageMeta, readPageXml, writePageXml } from "./pages.js";
 import { SHAPE_INDEX } from "./cdn-cache.js";
 import { loadShapeIndex } from "./shape-index.js";
 import { spawn } from "child_process";
@@ -1076,8 +1076,10 @@ server.setRequestHandler(CallToolRequestSchema, async (request) =>
       // can't be written fails at once (only .drawio paths are looked at).
       assertCanCreate(filePath);
 
+      // Compressed pages written out first: the passes read plain pages
+      // only, so icons by name, the repairs and the layout would skip them.
       const notes = [];
-      const xml = await prepareXml(inputContent, args, notes, true);
+      const xml = await prepareXml(expandPages(inputContent), args, notes, true);
       const created = createDiagramFile(filePath, xml);
 
       return {

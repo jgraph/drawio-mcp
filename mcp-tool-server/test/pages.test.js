@@ -183,9 +183,62 @@ test("toDrawioFile saves a single mxGraphModel as one uncompressed page", functi
   assert.equal(decompressDiagram(diagrams[0].body), PAGE1_XML);
 });
 
-test("toDrawioFile keeps an mxfile with its pages and drops an XML declaration", function ()
+test("toDrawioFile keeps an mxfile with its pages, uncompressed, and drops an XML declaration", function ()
 {
-  assert.equal(toDrawioFile('<?xml version="1.0" encoding="UTF-8"?>\n' + MIXED_FILE), MIXED_FILE + "\n");
+  // The compressed second page is saved as plain XML, as the docs promise.
+  assert.equal(toDrawioFile('<?xml version="1.0" encoding="UTF-8"?>\n' + MIXED_FILE),
+    MIXED_FILE.replace(compress(PAGE2_XML), PAGE2_XML) + "\n");
+});
+
+test("toDrawioFile rejects XML that draw.io can't open", function ()
+{
+  // Mismatched inner tags behind a correct outer element.
+  assert.throws(function ()
+  {
+    toDrawioFile('<mxGraphModel><root><mxCell id="0"><mxCell id="1" parent="0"/></root></mxGraphModel>');
+  }, /not well-formed: <\/root> closes <mxCell>/);
+  assert.throws(function ()
+  {
+    toDrawioFile('<mxfile><diagram id="p" name="x"><mxGraphModel><root></mxGraphModel></diagram></mxfile>');
+  }, /not well-formed/);
+  // Two diagrams in what should be one.
+  assert.throws(function () { toDrawioFile(PAGE1_XML + PAGE2_XML); }, /not well-formed/);
+  // A page of text, and a compressed page that holds no diagram.
+  assert.throws(function ()
+  {
+    toDrawioFile('<mxfile><diagram id="p" name="x">hello world</diagram></mxfile>');
+  }, /page 0 \("x"\)/);
+  assert.throws(function ()
+  {
+    toDrawioFile(`<mxfile><diagram id="p" name="x">${compress("hello world")}</diagram></mxfile>`);
+  }, /page 0 \("x"\) holds no <mxGraphModel>/);
+});
+
+test("createDiagramFile writes no file for XML that draw.io can't open", function ()
+{
+  const dir = mkdtempSync(join(tmpdir(), "drawio-create-"));
+
+  assert.throws(function ()
+  {
+    createDiagramFile(join(dir, "broken.drawio"), '<mxGraphModel><root><mxCell id="0"></root></mxGraphModel>');
+  }, /not well-formed/);
+  assert.equal(existsSync(join(dir, "broken.drawio")), false);
+});
+
+test("a page name with > in it is listed, read and changed like any other", function ()
+{
+  // Valid XML: only < and & must be escaped in an attribute value.
+  const file = `<mxfile><diagram id="p1" name="A > B">${PAGE1_XML}</diagram>` +
+    `<diagram id="p2" name="C">${compress(PAGE2_XML)}</diagram></mxfile>`;
+  const filePath = makeFile("arrow.drawio", file);
+
+  assert.deepEqual(listPageMeta(file).map(function (m) { return [m.id, m.name, m.approxSizeBytes]; }),
+    [["p1", "A > B", Buffer.byteLength(PAGE1_XML, "utf8")], ["p2", "C", compress(PAGE2_XML).length]]);
+  assert.equal(readPageXml(filePath, "A > B").xml, PAGE1_XML);
+
+  writePageXml(filePath, "A > B", PAGE2_XML);
+
+  assert.equal(readFileSync(filePath, "utf8"), file.replace(PAGE1_XML, PAGE2_XML));
 });
 
 test("toDrawioFile rejects content that is no diagram", function ()
