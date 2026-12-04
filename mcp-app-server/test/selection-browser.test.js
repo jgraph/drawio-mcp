@@ -37,6 +37,16 @@ const APP_STUB = "var App = function() { this.tools = {}; };" +
   "App.prototype.updateModelContext = function(params) { (window.__ctx = window.__ctx || []).push(params);" +
   " return Promise.resolve(); };";
 
+// A host that also saves files (ui/download-file, kept in window.__downloads),
+// for Copy and Download, and whose copies are kept in window.__copied
+const EXPORT_STUB = APP_STUB.replace("{ updateModelContext: { text: {} } }",
+  "{ updateModelContext: { text: {} }, downloadFile: {} }") +
+  "App.prototype.downloadFile = function(request) { (window.__downloads = window.__downloads || []).push(request);" +
+  " return Promise.resolve({ isError: false }); };" +
+  "(function() { var exec = document.execCommand.bind(document);" +
+  " document.execCommand = function(command) { if (command === 'copy') { var all = document.querySelectorAll('textarea');" +
+  " (window.__copied = window.__copied || []).push(all[all.length - 1].value); } return exec.apply(null, arguments); }; })();";
+
 // Cart -> Payment -> Receipt in a row, a lane with a task under them and an
 // empty lane under that
 const XML = '<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>' +
@@ -463,6 +473,245 @@ function selectionOf(text)
   return JSON.parse(text.substring(text.indexOf("\n\n") + 2));
 }
 
+// Runs in the page: what Copy and Download say they take, and what they took
+function exportState()
+{
+  function button(id)
+  {
+    var el = document.getElementById(id);
+
+    return { title: el.getAttribute("title") || el.getAttribute("data-viewer-tip"), label: el.getAttribute("aria-label"),
+      color: getComputedStyle(el).color, shown: el.offsetParent != null };
+  }
+
+  return {
+    ids: selectedCellIds.slice(),
+    copy: button("copy-xml-btn"),
+    copyMenu: button("copy-menu-btn"),
+    download: button("download-btn"),
+    downloadMenu: button("download-menu-btn"),
+    open: button("open-drawio"),
+    forSelection: ["copy-split", "download-split"].filter(function(id)
+    {
+      return document.getElementById(id).classList.contains("for-selection");
+    }),
+    menu: document.querySelector("#toolbar-menu.shown") != null ? Array.prototype.map.call(
+      document.querySelectorAll("#toolbar-menu button"), function(el) { return el.textContent; }) : null,
+    copied: (window.__copied || []).slice(),
+    downloads: (window.__downloads || []).map(function(request)
+    {
+      var r = request.contents[0].resource;
+
+      return { uri: r.uri, mimeType: r.mimeType, text: r.text, blob: r.blob };
+    }),
+    currentXml: currentXml
+  };
+}
+
+// Runs in the page: the cells of a diagram's XML (an mxGraphModel or an
+// mxfile with one), in their order
+function cellsOf(xml)
+{
+  var doc = new DOMParser().parseFromString(xml, "text/xml");
+  var model = doc.getElementsByTagName("mxGraphModel")[0];
+
+  return Array.prototype.map.call(model.getElementsByTagName("mxCell"), function(cell)
+  {
+    var geo = cell.getElementsByTagName("mxGeometry")[0];
+    var point = function(as)
+    {
+      var pt = (geo != null) ? geo.querySelector('mxPoint[as="' + as + '"]') : null;
+
+      return (pt != null) ? [Number(pt.getAttribute("x") || 0), Number(pt.getAttribute("y") || 0)] : null;
+    };
+
+    return {
+      id: cell.getAttribute("id"),
+      value: cell.getAttribute("value"),
+      parent: cell.getAttribute("parent"),
+      source: cell.getAttribute("source"),
+      target: cell.getAttribute("target"),
+      x: (geo != null && geo.getAttribute("relative") != "1") ? Number(geo.getAttribute("x") || 0) : null,
+      y: (geo != null && geo.getAttribute("relative") != "1") ? Number(geo.getAttribute("y") || 0) : null,
+      sourcePoint: point("sourcePoint"),
+      targetPoint: point("targetPoint")
+    };
+  });
+}
+
+// Runs in the page: the PNG and the SVG the Download menu saves, once they
+// are made
+function downloadImages()
+{
+  var before = (window.__downloads || []).length;
+
+  MENU_ACTIONS.download.svg();
+  MENU_ACTIONS.download.png();
+
+  return new Promise(function(resolve)
+  {
+    var start = Date.now();
+
+    (function poll()
+    {
+      if ((window.__downloads || []).length >= before + 2 || Date.now() - start > 30000)
+      {
+        resolve((window.__downloads || []).length - before);
+      }
+      else
+      {
+        setTimeout(poll, 100);
+      }
+    })();
+  });
+}
+
+// The width and height of a PNG, from its base64, and the .drawio file in
+// its mxfile tEXt chunk
+function pngOf(base64)
+{
+  var bytes = Buffer.from(base64, "base64");
+  var file = null;
+
+  for (var at = 8; at + 8 <= bytes.length;)
+  {
+    var length = bytes.readUInt32BE(at);
+    var data = bytes.subarray(at + 8, at + 8 + length);
+
+    if (bytes.toString("latin1", at + 4, at + 8) === "tEXt" && data.toString("latin1", 0, 7) === "mxfile\0")
+    {
+      file = decodeURIComponent(data.toString("latin1", 7));
+    }
+
+    at += 12 + length;
+  }
+
+  return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20), file: file };
+}
+
+// The size of an SVG and the .drawio file in its content attribute
+function svgOf(markup)
+{
+  var tag = markup.match(/<svg[^>]*>/)[0];
+  var attr = function(name)
+  {
+    var m = tag.match(new RegExp(" " + name + '="([^"]*)"'));
+
+    return (m != null) ? m[1] : null;
+  };
+  var content = attr("content");
+
+  return {
+    width: parseFloat(attr("width")),
+    height: parseFloat(attr("height")),
+    file: (content != null) ? content.replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">")
+      .replace(/&#10;/g, "\n").replace(/&amp;/g, "&") : null
+  };
+}
+
+// Copy and Download on a page of their own, whose host saves files: with
+// nothing marked, then with Cart and Payment marked, then with the lane and
+// the line from Payment to Receipt
+async function runExports(cdp, htmlFile, shots)
+{
+  var page = await openPage(cdp, pathToFileURL(htmlFile).href);
+
+  if (await page.evaluate(render, XML) !== true)
+  {
+    return null;
+  }
+
+  var at = await page.evaluate(targets);
+  var exp = {};
+
+  async function center(id)
+  {
+    return page.evaluate(function(id)
+    {
+      var r = document.getElementById(id).getBoundingClientRect();
+
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    }, id);
+  }
+
+  async function press(id)
+  {
+    var c = await center(id);
+
+    await page.click(c.x, c.y);
+  }
+
+  // Nothing marked: the whole diagram, as before
+  exp.none = await page.evaluate(exportState);
+  await press("copy-xml-btn");
+  await press("download-btn");
+  exp.noneImages = await page.evaluate(downloadImages);
+  exp.noneDone = await page.evaluate(exportState);
+
+  // Cart and Payment marked: the line between them comes along
+  await press("select-tool-btn");
+  await page.click(at.a.x, at.a.y);
+  await page.click(at.b.x, at.b.y);
+  exp.marked = await page.evaluate(exportState);
+
+  var copyAt = await center("copy-xml-btn");
+
+  await page.hover(copyAt.x, copyAt.y, 900);
+  exp.copyTip = await page.evaluate(tipOf, "copy-xml-btn");
+
+  if (shots != null)
+  {
+    await page.screenshot(path.join(shots, "export-tip.png"));
+  }
+
+  await press("copy-xml-btn");
+  await press("download-btn");
+  await press("download-menu-btn");
+  exp.menu = await page.evaluate(exportState);
+
+  if (shots != null)
+  {
+    await page.screenshot(path.join(shots, "export-menu.png"));
+  }
+
+  await press("download-menu-btn");
+  exp.markedImages = await page.evaluate(downloadImages);
+  exp.markedDone = await page.evaluate(exportState);
+  exp.markedCells = await page.evaluate(cellsOf, exp.markedDone.copied[1]);
+
+  if (shots != null)
+  {
+    exp.markedDone.downloads.forEach(function(file)
+    {
+      var name = file.uri.substring(file.uri.lastIndexOf("/") + 1);
+
+      fs.writeFileSync(path.join(shots, name), (file.blob != null) ? Buffer.from(file.blob, "base64") : file.text);
+    });
+  }
+
+  // Escape: the whole diagram again
+  await page.key("Escape");
+  exp.cleared = await page.evaluate(exportState);
+  await press("copy-xml-btn");
+
+  // The lane with its task, and the line from Payment to Receipt alone
+  var e2 = await page.evaluate(function()
+  {
+    var b = streamGraph.view.getState(streamGraph.getModel().getCell("b")).shape.node.getBoundingClientRect();
+    var c = streamGraph.view.getState(streamGraph.getModel().getCell("c")).shape.node.getBoundingClientRect();
+
+    return { x: b.right + (c.left - b.right) / 4, y: b.top + b.height / 2 };
+  });
+
+  await page.click(at.lane.x, at.lane.y);
+  await page.click(e2.x, e2.y);
+  await press("copy-xml-btn");
+  exp.lane = await page.evaluate(exportState);
+  exp.laneCells = await page.evaluate(cellsOf, exp.lane.copied[exp.lane.copied.length - 1]);
+
+  return exp;
+}
+
 async function run()
 {
   if (/^(off|0|false|none)$/i.test(process.env.DRAWIO_TEST_BROWSER || ""))
@@ -482,7 +731,10 @@ async function run()
   // SELECTION_SCREENSHOTS=<dir> keeps a picture of each step
   var shots = process.env.SELECTION_SCREENSHOTS || null;
 
+  var exportFile = path.join(dir, "export.html");
+
   fs.writeFileSync(htmlFile, buildHtml(APP_STUB, "", null, {}));
+  fs.writeFileSync(exportFile, buildHtml(EXPORT_STUB, "", null, {}));
 
   var cdp = browserTools.launch(browser);
 
@@ -670,7 +922,7 @@ async function run()
     await page.resize(340, 800);
     await step("phone");
 
-    return { steps: steps, tips: tips };
+    return { steps: steps, tips: tips, exports: await runExports(cdp, exportFile, shots) };
   }
   finally
   {
@@ -1044,4 +1296,129 @@ test("get_selection answers with what the model context has", { skip: skip }, fu
   assert.deepEqual(tool.result.structuredContent, selectionOf(payment.lastText[payment.lastText.length - 1]));
   assert.deepEqual(JSON.parse(tool.result.content[0].text), tool.result.structuredContent);
   assert.deepEqual(results.steps.shown.tool.result.structuredContent.selection, []);
+});
+
+// Copy and Download take the marked cells while cells are marked, and the
+// whole diagram while none are (runExports)
+const exportSkip = skip || ((results.exports == null) ? "the viewer could not be loaded for Copy and Download" : false);
+
+function fileOf(xml)
+{
+  return '<mxfile><diagram name="Page-1" id="page-1">' + xml + "</diagram></mxfile>";
+}
+
+function byUri(downloads)
+{
+  return downloads.slice().sort(function(a, b) { return a.uri < b.uri ? -1 : 1; });
+}
+
+test("with nothing marked, Copy and Download take the whole diagram, as before", { skip: exportSkip }, function()
+{
+  const exp = results.exports;
+  const done = exp.noneDone;
+
+  assert.deepEqual(exp.none.ids, []);
+  assert.deepEqual(exp.none.forSelection, []);
+  assert.equal(exp.none.copy.title, "Copy diagram XML to clipboard");
+  assert.equal(exp.none.copy.label, "Copy XML");
+  assert.equal(exp.none.download.title, "Download as a draw.io file");
+  assert.equal(exp.none.download.shown, true, "the host saves files, but there is no Download button");
+  assert.equal(exp.noneImages, 2, "the PNG and the SVG were not saved");
+  assert.deepEqual(done.copied, [done.currentXml]);
+
+  const files = byUri(done.downloads);
+
+  assert.deepEqual(files.map(function(f) { return f.uri; }),
+    ["file:///diagram.drawio", "file:///diagram.drawio.png", "file:///diagram.drawio.svg"]);
+  assert.equal(files[0].text, fileOf(done.currentXml));
+  assert.equal(pngOf(files[1].blob).file, fileOf(done.currentXml));
+  assert.equal(svgOf(files[2].text).file, fileOf(done.currentXml));
+  assert.match(files[2].text, /Receipt/);
+  assert.match(files[2].text, /Triage/);
+});
+
+test("with cells marked, Copy and Download say they take the selection, in their tooltips, menus and color", { skip: exportSkip }, function()
+{
+  const exp = results.exports;
+  const marked = exp.marked;
+
+  assert.deepEqual(marked.ids, ["a", "b"]);
+  assert.deepEqual(marked.forSelection, ["copy-split", "download-split"]);
+  assert.equal(marked.copy.title, "Copy selection (2 shapes) as XML");
+  assert.equal(marked.copy.label, "Copy selection as XML");
+  assert.equal(marked.download.title, "Download selection (2 shapes) as a draw.io file");
+  assert.equal(marked.download.label, "Download selection");
+  assert.equal(marked.downloadMenu.title, "More ways to download the selection");
+  assert.equal(marked.open.title, exp.none.open.title, "Open in draw.io still opens the whole diagram");
+  assert.ok(["rgb(0, 134, 204)", "rgb(77, 184, 255)"].indexOf(marked.copy.color) >= 0,
+    "Copy is not blue while cells are marked: " + marked.copy.color);
+  assert.ok(["rgb(0, 134, 204)", "rgb(77, 184, 255)"].indexOf(marked.download.color) >= 0);
+  assert.notEqual(exp.none.copy.color, marked.copy.color);
+  assert.equal(exp.copyTip.shown, true);
+  assert.equal(exp.copyTip.text, "Copy selection (2 shapes) as XML");
+  assert.equal(exp.menu.menu[0], "Download selection as .drawio");
+  assert.ok(exp.menu.menu.length >= 2 && exp.menu.menu.every(function(label) { return label.indexOf("Download selection as ") == 0; }),
+    "a menu entry doesn't say it takes the selection: " + exp.menu.menu.join(", "));
+  assert.deepEqual(exp.markedDone.ids, ["a", "b"], "Copy or Download changed the selection");
+});
+
+test("Copy and Download take the marked cells and the line between them, with their ids, cropped to them", { skip: exportSkip }, function()
+{
+  const exp = results.exports;
+  const done = exp.markedDone;
+  const cells = exp.markedCells;
+  const xml = done.copied[1];
+
+  assert.equal(done.copied.length, 2);
+  assert.deepEqual(cells.map(function(c) { return c.id; }), ["0", "1", "a", "b", "e1"],
+    "not the marked cells and the line between them");
+  assert.deepEqual(cells.filter(function(c) { return c.id == "e1"; }).map(function(c) { return [c.source, c.target]; }), [["a", "b"]]);
+  assert.deepEqual(cells.filter(function(c) { return c.id == "a" || c.id == "b"; }).map(function(c) { return [c.x, c.y, c.parent]; }),
+    [[40, 40, "1"], [260, 40, "1"]]);
+
+  const files = byUri(done.downloads.slice(exp.noneDone.downloads.length));
+
+  assert.deepEqual(files.map(function(f) { return f.uri; }),
+    ["file:///selection.drawio", "file:///selection.drawio.png", "file:///selection.drawio.svg"]);
+  assert.equal(files[0].text, fileOf(xml));
+
+  const whole = byUri(exp.noneDone.downloads);
+  const png = pngOf(files[1].blob);
+  const svg = svgOf(files[2].text);
+
+  assert.equal(png.file, fileOf(xml));
+  assert.equal(svg.file, fileOf(xml));
+  assert.match(files[2].text, /Payment/);
+  assert.doesNotMatch(files[2].text, /Receipt|Triage|Support/, "the SVG shows cells that aren't marked");
+  assert.ok(svg.width < svgOf(whole[2].text).width - 150, "the SVG is not cropped to the marked cells: " + svg.width);
+  assert.ok(svg.height < svgOf(whole[2].text).height / 2, "the SVG is not cropped to the marked cells: " + svg.height);
+  assert.ok(png.width < pngOf(whole[1].blob).width - 300, "the PNG is not cropped to the marked cells: " + png.width);
+});
+
+test("without marks again, Copy takes the whole diagram; a lane comes with its contents, a line with loose ends where they are drawn", { skip: exportSkip }, function()
+{
+  const exp = results.exports;
+
+  assert.deepEqual(exp.cleared.ids, []);
+  assert.deepEqual(exp.cleared.forSelection, []);
+  assert.equal(exp.cleared.copy.title, "Copy diagram XML to clipboard");
+  assert.equal(exp.cleared.download.label, "Download");
+  assert.equal(exp.lane.copied[2], exp.lane.currentXml);
+
+  const cells = exp.laneCells;
+
+  assert.deepEqual(exp.lane.ids, ["lane", "e2"]);
+  assert.deepEqual(cells.map(function(c) { return c.id; }), ["0", "1", "e2", "lane", "t"], "not in the order they are drawn");
+
+  const lane = cells[3];
+  const t = cells[4];
+  const e2 = cells[2];
+
+  assert.deepEqual([lane.x, lane.y, lane.parent], [40, 160, "1"]);
+  assert.deepEqual([t.x, t.y, t.parent], [220, 55, "lane"]);
+  assert.deepEqual([e2.source, e2.target, e2.value], [null, null, "ok"]);
+  assert.ok(e2.sourcePoint != null && Math.abs(e2.sourcePoint[0] - 380) <= 2 && Math.abs(e2.sourcePoint[1] - 70) <= 2,
+    "the line's start is not where it is drawn: " + JSON.stringify(e2.sourcePoint));
+  assert.ok(e2.targetPoint != null && Math.abs(e2.targetPoint[0] - 480) <= 2 && Math.abs(e2.targetPoint[1] - 70) <= 2,
+    "the line's end is not where it is drawn: " + JSON.stringify(e2.targetPoint));
 });

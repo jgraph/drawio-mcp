@@ -556,6 +556,17 @@ export function buildHtml(appWithDepsJs, pakoDeflateJs, mermaidJs, options)
         width: 12px;
         height: 12px;
       }
+      /* While cells are marked, Copy and Download take only them
+         (updateExportButtons): their icons and labels turn the blue of the
+         badge and the arrow tool, and their tooltips say so. */
+      #toolbar .split.for-selection > button {
+        color: #0086cc;
+      }
+      @media (prefers-color-scheme: dark) {
+        #toolbar .split.for-selection > button {
+          color: #4db8ff;
+        }
+      }
       #toolbar-menu {
         display: none;
         position: fixed;
@@ -2287,20 +2298,24 @@ function drawioFileText(xml)
   return xml;
 }
 
-// The ui/download-file request behind the Download button.
-function drawioFileRequest(xml)
+// The ui/download-file request behind the Download button. The file is
+// diagram.drawio, or selection.drawio (name) when only the marked cells go
+// (exportSubject).
+function drawioFileRequest(xml, name)
 {
   return { contents: [{ type: "resource", resource:
-    { uri: "file:///diagram.drawio", mimeType: "application/vnd.jgraph.mxfile", text: drawioFileText(xml) } }] };
+    { uri: "file:///" + (name || "diagram") + ".drawio", mimeType: "application/vnd.jgraph.mxfile",
+      text: drawioFileText(xml) } }] };
 }
 
 // The ui/download-file request behind the Download menu's image entries:
 // an SVG goes as text, a PNG (a data URI) as the base64 blob. Both carry the
 // .drawio file (exportPng, exportSvg), so they are named as draw.io names
-// such files, diagram.drawio.png and diagram.drawio.svg.
-function imageFileRequest(format, data)
+// such files, diagram.drawio.png and diagram.drawio.svg (selection.drawio.png
+// and selection.drawio.svg for the marked cells, name).
+function imageFileRequest(format, data, name)
 {
-  var resource = { uri: "file:///diagram.drawio." + format };
+  var resource = { uri: "file:///" + (name || "diagram") + ".drawio." + format };
 
   if (format === "png")
   {
@@ -2359,8 +2374,9 @@ function toolbarMenuFormats(caps, browser)
 // SVG). The first entry does what a click on the button does and is marked
 // as the default; the image formats (formats, from toolbarMenuFormats)
 // follow. A menu without an image format gets no entries, so its arrow stays
-// hidden: the default alone would only repeat the button.
-function toolbarMenuEntries(formats)
+// hidden: the default alone would only repeat the button. While cells are
+// marked (selected), every entry takes only them and says so.
+function toolbarMenuEntries(formats, selected)
 {
   function entries(defaultEntry, imageFormats, labels)
   {
@@ -2375,11 +2391,47 @@ function toolbarMenuEntries(formats)
     }));
   }
 
+  if (selected)
+  {
+    return {
+      download: entries({ action: "drawio", label: "Download selection as .drawio", isDefault: true },
+        formats.download, { png: "Download selection as PNG", svg: "Download selection as SVG" }),
+      copy: entries({ action: "xml", label: "Copy selection as XML", isDefault: true },
+        formats.copy, { png: "Copy selection as Image", svg: "Copy selection as SVG" })
+    };
+  }
+
   return {
     download: entries({ action: "drawio", label: "Download .drawio", isDefault: true },
       formats.download, { png: "Download PNG", svg: "Download SVG" }),
     copy: entries({ action: "xml", label: "Copy as XML", isDefault: true },
       formats.copy, { png: "Copy as Image", svg: "Copy as SVG" })
+  };
+}
+
+// The tooltips and accessible names of Copy and Download and their arrows,
+// by button id. With nothing marked (count 0) they are those of the HTML:
+// both take the whole diagram. While cells are marked they say that only the
+// marked cells go, and how many.
+function exportButtonTitles(count)
+{
+  if (count == 0)
+  {
+    return {
+      "copy-xml-btn": { title: "Copy diagram XML to clipboard", label: "Copy XML" },
+      "copy-menu-btn": { title: "More ways to copy", label: "More ways to copy" },
+      "download-btn": { title: "Download as a draw.io file", label: "Download" },
+      "download-menu-btn": { title: "More ways to download", label: "More ways to download" }
+    };
+  }
+
+  var shapes = (count == 1) ? "1 shape" : count + " shapes";
+
+  return {
+    "copy-xml-btn": { title: "Copy selection (" + shapes + ") as XML", label: "Copy selection as XML" },
+    "copy-menu-btn": { title: "More ways to copy the selection", label: "More ways to copy the selection" },
+    "download-btn": { title: "Download selection (" + shapes + ") as a draw.io file", label: "Download selection" },
+    "download-menu-btn": { title: "More ways to download the selection", label: "More ways to download the selection" }
   };
 }
 
@@ -4613,6 +4665,7 @@ function refreshSelectionHighlights()
   }
 
   updateSelectionBadge();
+  updateExportButtons();
 }
 
 // The badge says how many cells are marked and what they are for: the chat
@@ -11373,13 +11426,278 @@ openDrawioBtn.addEventListener("click", function()
   }
 });
 
-// The Copy button, and the default entry of its menu
+// --- Copy and Download of the marked cells ---
+
+// Whether a cell is on a shown layer and not hidden itself
+function isShownInModel(model, cell)
+{
+  while (cell != null && cell != model.getRoot())
+  {
+    if (!model.isVisible(cell))
+    {
+      return false;
+    }
+
+    cell = model.getParent(cell);
+  }
+
+  return true;
+}
+
+// The cells Copy and Download take while cells are marked (ids), in the
+// order they are drawn, or null while nothing is marked: each marked cell
+// with its contents (a container or lane brings what is inside it), and each
+// line that runs between them (both its ends inside what is taken), marked
+// or not. A line to a shape that isn't taken comes only when it is marked,
+// and keeps that end where it is drawn. A shape marked inside a container
+// that isn't comes without it, where it is drawn.
+function selectionExportCells(graph, ids)
+{
+  var model = graph.getModel();
+  var inside = Object.create(null);
+  var cells = [];
+
+  function take(cell)
+  {
+    inside[cell.getId()] = true;
+
+    for (var i = 0; i < model.getChildCount(cell); i++)
+    {
+      take(model.getChildAt(cell, i));
+    }
+  }
+
+  for (var i = 0; i < ids.length; i++)
+  {
+    var cell = model.getCell(ids[i]);
+
+    if (cell != null && !inside[cell.getId()])
+    {
+      cells.push(cell);
+    }
+
+    if (cell != null)
+    {
+      take(cell);
+    }
+  }
+
+  if (cells.length == 0)
+  {
+    return null;
+  }
+
+  var edges = model.filterDescendants(function(cell)
+  {
+    return model.isEdge(cell);
+  });
+
+  for (var i = 0; i < edges.length; i++)
+  {
+    var source = model.getTerminal(edges[i], true);
+    var target = model.getTerminal(edges[i], false);
+
+    if (!inside[edges[i].getId()] && source != null && target != null &&
+      inside[source.getId()] && inside[target.getId()] && isShownInModel(model, edges[i]))
+    {
+      cells.push(edges[i]);
+    }
+  }
+
+  return mxUtils.sortCells(model.getTopmostCells(cells), true);
+}
+
+// The taken cells (cells, from selectionExportCells) as a diagram of their
+// own, with the page settings of the shown one (pageXml): copies of the cells
+// as draw.io copies them (Graph.encodeCells), at the place they are drawn, on
+// one layer, but with the ids they have in the diagram, so the model and
+// the user can tell them apart. A line whose end isn't taken keeps that end
+// where it is drawn.
+function selectionDiagramXml(graph, cells, pageXml)
+{
+  var model = graph.getModel();
+  var view = graph.view;
+  var mapping = {};
+  var clones = graph.cloneCells(cells, true, mapping, false);
+  var top = new mxDictionary();
+
+  for (var i = 0; i < cells.length; i++)
+  {
+    top.put(cells[i], true);
+  }
+
+  // cloneCells sets the loose ends of the lines it was given; this does so
+  // for the lines inside a taken container (in its coordinates)
+  function looseEnds(cell, clone)
+  {
+    var state = view.getState(cell);
+    var pstate = view.getState(model.getParent(cell));
+    var geo = clone.getGeometry();
+    var pts = (state != null) ? state.absolutePoints : null;
+
+    if (geo == null || pstate == null || pts == null || pts.length == 0)
+    {
+      return;
+    }
+
+    [true, false].forEach(function(source)
+    {
+      var pt = pts[source ? 0 : pts.length - 1];
+
+      if (model.getTerminal(cell, source) != null && clone.getTerminal(source) == null && pt != null)
+      {
+        geo.setTerminalPoint(new mxPoint(
+          Math.round(pt.x / view.scale - view.translate.x - pstate.origin.x),
+          Math.round(pt.y / view.scale - view.translate.y - pstate.origin.y)), source);
+      }
+    });
+  }
+
+  function keepIds(cell)
+  {
+    var clone = mapping[mxObjectIdentity.get(cell)];
+
+    if (clone == null)
+    {
+      return;
+    }
+
+    clone.setId(cell.getId());
+
+    if (model.isEdge(cell) && !top.get(cell))
+    {
+      looseEnds(cell, clone);
+    }
+
+    for (var i = 0; i < model.getChildCount(cell); i++)
+    {
+      keepIds(model.getChildAt(cell, i));
+    }
+  }
+
+  var target = new mxGraphModel();
+  var layer = target.getChildAt(target.getRoot(), 0);
+
+  for (var i = 0; i < cells.length; i++)
+  {
+    if (clones[i] == null)
+    {
+      continue;
+    }
+
+    keepIds(cells[i]);
+
+    // A label or shape placed relative to a line or shape that isn't taken
+    // goes where it is drawn
+    var state = view.getState(cells[i]);
+    var geo = clones[i].getGeometry();
+
+    if (state != null && geo != null && geo.relative && !model.isEdge(cells[i]))
+    {
+      geo.offset = null;
+      geo.relative = false;
+      geo.x = state.x / view.scale - view.translate.x;
+      geo.y = state.y / view.scale - view.translate.y;
+
+      if (typeof graph.updateInheritedLabelValues === 'function')
+      {
+        clones[i].setStyle(graph.updateInheritedLabelValues(cells[i], clones[i].getStyle()));
+      }
+    }
+
+    target.add(layer, clones[i]);
+  }
+
+  var node = new mxCodec().encode(target);
+
+  copyModelAttributes(pageXml, node);
+
+  return mxUtils.getXml(node);
+}
+
+// What Copy and Download take: while cells are marked, those cells
+// (selectionExportCells) as a diagram of their own named selection; else
+// the whole diagram as the viewer shows it (currentXml, so a Mermaid diagram
+// keeps its source), named diagram. Null when there is nothing to take, or
+// when the marked cells can't be taken: then nothing is copied or saved,
+// rather than the whole diagram while the button says the selection.
+function exportSubject()
+{
+  if (!currentXml)
+  {
+    return null;
+  }
+
+  if (streamGraph == null || selectedCellIds.length == 0)
+  {
+    return { cells: null, xml: currentXml, name: 'diagram' };
+  }
+
+  try
+  {
+    var cells = selectionExportCells(streamGraph, selectedCellIds);
+
+    if (cells == null)
+    {
+      return { cells: null, xml: currentXml, name: 'diagram' };
+    }
+
+    return { cells: cells, xml: selectionDiagramXml(streamGraph, cells, currentXml), name: 'selection' };
+  }
+  catch (e)
+  {
+    console.log('[export] the selection could not be taken', e && e.message);
+
+    return null;
+  }
+}
+
+// The tooltips, accessible names and color of Copy and Download follow the
+// selection (exportButtonTitles): they say whether the whole diagram goes or
+// only the marked cells. Run whenever the selection changes.
+function updateExportButtons()
+{
+  var count = selectedCellIds.length;
+  var titles = exportButtonTitles(count);
+
+  for (var id in titles)
+  {
+    var btn = document.getElementById(id);
+
+    if (btn != null)
+    {
+      btn.setAttribute('title', titles[id].title);
+      btn.setAttribute('aria-label', titles[id].label);
+    }
+  }
+
+  ['copy-split', 'download-split'].forEach(function(id)
+  {
+    var split = document.getElementById(id);
+
+    if (split != null)
+    {
+      split.classList.toggle('for-selection', count > 0);
+    }
+  });
+
+  // An open menu lists the entries of when it was opened
+  if (openMenuBtn != null)
+  {
+    closeToolbarMenu();
+  }
+}
+
+// The Copy button, and the default entry of its menu: the diagram's XML, or
+// the marked cells' (exportSubject)
 function copyXml()
 {
-  if (!currentXml) return;
+  var subject = exportSubject();
+
+  if (subject == null) return;
 
   var ta = document.createElement("textarea");
-  ta.value = currentXml;
+  ta.value = subject.xml;
   ta.style.position = "fixed";
   ta.style.left = "-9999px";
   document.body.appendChild(ta);
@@ -11415,12 +11733,15 @@ function saveFile(request)
   });
 }
 
-// The Download button, and the default entry of its menu
+// The Download button, and the default entry of its menu: the diagram, or
+// the marked cells (exportSubject)
 function downloadDrawio()
 {
-  if (!currentXml) return;
+  var subject = exportSubject();
 
-  saveFile(drawioFileRequest(currentXml));
+  if (subject == null) return;
+
+  saveFile(drawioFileRequest(subject.xml, subject.name));
 }
 
 downloadBtn.addEventListener("click", downloadDrawio);
@@ -11521,20 +11842,45 @@ function svgExportBackground(page)
   return (page.background == null && page.adaptiveColors == 'none') ? '#ffffff' : page.background;
 }
 
+// With cells (selectionExportCells), the images show only those cells, with
+// their contents, cropped to them: draw.io's export (Graph.getSvg) crops to
+// the bounds of the graph's selection when it is given cells, so it draws a
+// stand-in of the graph whose selection is those cells, and the viewer's
+// own selection model is left alone. Without cells, the graph itself and
+// the whole diagram.
+function exportGraphFor(graph, cells)
+{
+  if (cells == null)
+  {
+    return graph;
+  }
+
+  var stand = Object.create(graph);
+
+  stand.getSelectionCells = function()
+  {
+    return cells.slice();
+  };
+
+  return stand;
+}
+
 // The page settings (page, see diagramPage) are passed in: the viewer's
-// graph has none of them.
-function exportPngCanvas(graph, page, callback, error)
+// graph has none of them. With cells, only those (exportGraphFor).
+function exportPngCanvas(graph, page, callback, error, cells)
 {
   whenFontsReady(function()
   {
-    exportEditor(graph).exportToCanvas(callback, null, null, page.background, error, null, true,
-      PNG_EXPORT_SCALE, false, page.shadow, exportImageConverter(), graph, EXPORT_BORDER,
-      null, false, exportTheme(page, viewerTheme()), 'diagram');
+    var source = exportGraphFor(graph, cells);
+
+    exportEditor(source).exportToCanvas(callback, null, null, page.background, error, null, true,
+      PNG_EXPORT_SCALE, false, page.shadow, exportImageConverter(), source, EXPORT_BORDER,
+      null, false, exportTheme(page, viewerTheme()), (cells != null) ? null : 'diagram', cells);
   }, 2000);
 }
 
 // The PNG carries the .drawio file in a tEXt chunk, as draw.io writes it.
-function exportPng(graph, page, xml, callback, error)
+function exportPng(graph, page, xml, callback, error, cells)
 {
   exportPngCanvas(graph, page, function(canvas)
   {
@@ -11547,20 +11893,23 @@ function exportPng(graph, page, xml, callback, error)
     {
       error(e);
     }
-  }, error);
+  }, error, cells);
 }
 
 // The SVG carries the .drawio file in its content attribute and, unless its
 // colors don't adapt, follows the light or dark mode of wherever it is
 // shown, as draw.io's SVG export does. What draw.io has its own copy of is
-// embedded, the rest is linked as the viewer links it.
-function exportSvg(graph, page, xml, callback, error)
+// embedded, the rest is linked as the viewer links it. With cells, only
+// those (exportGraphFor).
+function exportSvg(graph, page, xml, callback, error, cells)
 {
   try
   {
+    graph = exportGraphFor(graph, cells);
+
     var editor = exportEditor(graph);
     var svgRoot = graph.getSvg(svgExportBackground(page), 1, EXPORT_BORDER, null, null, true,
-      null, null, null, page.shadow, null, exportTheme(page, 'auto'), 'diagram');
+      null, null, null, page.shadow, null, exportTheme(page, 'auto'), (cells != null) ? null : 'diagram', cells);
 
     if (page.shadow)
     {
@@ -11603,13 +11952,17 @@ function exportSvg(graph, page, xml, callback, error)
   }
 }
 
+// The Download menu's PNG and SVG: of the diagram, or of the marked cells
+// (exportSubject)
 function downloadImage(format)
 {
-  if (streamGraph == null || !currentXml) return;
+  var subject = (streamGraph != null) ? exportSubject() : null;
+
+  if (subject == null) return;
 
   var save = function(data)
   {
-    saveFile(imageFileRequest(format, data));
+    saveFile(imageFileRequest(format, data, subject.name));
   };
 
   var fail = function(e)
@@ -11619,19 +11972,22 @@ function downloadImage(format)
 
   if (format === 'png')
   {
-    exportPng(streamGraph, currentPage, currentXml, save, fail);
+    exportPng(streamGraph, currentPage, subject.xml, save, fail, subject.cells);
   }
   else
   {
-    exportSvg(streamGraph, currentPage, currentXml, save, fail);
+    exportSvg(streamGraph, currentPage, subject.xml, save, fail, subject.cells);
   }
 }
 
 // Runs in the click on the menu entry: the clipboard needs that user
-// gesture, so the PNG is handed over as a promise while it renders.
+// gesture, so the PNG is handed over as a promise while it renders. Of the
+// diagram, or of the marked cells (exportSubject).
 function copyPng()
 {
-  if (streamGraph == null) return;
+  var subject = (streamGraph != null) ? exportSubject() : null;
+
+  if (subject == null) return;
 
   var graph = streamGraph;
   var page = currentPage;
@@ -11650,7 +12006,7 @@ function copyPng()
           reject(new Error('Empty PNG'));
         }
       }, 'image/png');
-    }, reject);
+    }, reject, subject.cells);
   });
 
   navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]).then(function()
@@ -11664,18 +12020,21 @@ function copyPng()
 
 // Runs in the click on the menu entry, as copyPng. The SVG is the one
 // Download SVG saves: it carries the .drawio file and follows light or dark
-// mode wherever it is pasted.
+// mode wherever it is pasted. Of the diagram, or of the marked cells
+// (exportSubject).
 function copySvg()
 {
-  if (streamGraph == null || !currentXml) return;
+  var subject = (streamGraph != null) ? exportSubject() : null;
+
+  if (subject == null) return;
 
   var svgType = typeof ClipboardItem.supports === 'function' && ClipboardItem.supports('image/svg+xml');
   var svg = new Promise(function(resolve, reject)
   {
-    exportSvg(streamGraph, currentPage, currentXml, function(markup)
+    exportSvg(streamGraph, currentPage, subject.xml, function(markup)
     {
       resolve(svgClipboardTexts(markup, Editor.createSvgDataUri(markup), svgType));
-    }, reject);
+    }, reject, subject.cells);
   });
   var data = {};
 
@@ -11714,7 +12073,8 @@ var MENU_ACTIONS = {
 
 function menuEntries()
 {
-  return toolbarMenuEntries(toolbarMenuFormats(app.getHostCapabilities(), browserExportFeatures()));
+  return toolbarMenuEntries(toolbarMenuFormats(app.getHostCapabilities(), browserExportFeatures()),
+    selectedCellIds.length > 0);
 }
 
 // Shows each arrow only when its menu has entries. Run on connect and when

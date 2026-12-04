@@ -21,13 +21,14 @@ function templateFunction(name)
 }
 
 const { drawioFileRequest, imageFileRequest, toolbarMenuFormats, toolbarMenuEntries, svgClipboardTexts,
-  diagramPage, exportTheme, svgExportBackground } = new Function(
+  diagramPage, exportTheme, svgExportBackground, exportButtonTitles } = new Function(
   templateFunction("drawioFileText") + templateFunction("drawioFileRequest") +
   templateFunction("imageFileRequest") + templateFunction("toolbarMenuFormats") +
   templateFunction("toolbarMenuEntries") + templateFunction("svgClipboardTexts") +
   templateFunction("diagramPage") + templateFunction("exportTheme") + templateFunction("svgExportBackground") +
+  templateFunction("exportButtonTitles") +
   "\nreturn { drawioFileRequest, imageFileRequest, toolbarMenuFormats, toolbarMenuEntries, svgClipboardTexts, " +
-  "diagramPage, exportTheme, svgExportBackground };")();
+  "diagramPage, exportTheme, svgExportBackground, exportButtonTitles };")();
 
 const model = '<mxGraphModel adaptiveColors="auto"><root><mxCell id="0"/><mxCell id="1" parent="0"/>' +
   '<mxCell id="a" value="R&amp;D" style="rounded=1;html=1;" vertex="1" parent="1">' +
@@ -137,6 +138,57 @@ test("without a usable canvas both menus keep their default and SVG", function()
 
   assert.deepEqual(labelsOf(entries.download), ["* Download .drawio", "Download SVG"]);
   assert.deepEqual(labelsOf(entries.copy), ["* Copy as XML", "Copy as SVG"]);
+});
+
+// While cells are marked, Copy and Download take only them, and every
+// label, tooltip and file name says so; with nothing marked all stays as it was.
+test("while cells are marked every menu entry says it takes the selection", function()
+{
+  const formats = toolbarMenuFormats(Object.assign({}, download, clipboard), browser);
+  const entries = toolbarMenuEntries(formats, true);
+
+  assert.deepEqual(labelsOf(entries.download),
+    ["* Download selection as .drawio", "Download selection as PNG", "Download selection as SVG"]);
+  assert.deepEqual(labelsOf(entries.copy),
+    ["* Copy selection as XML", "Copy selection as Image", "Copy selection as SVG"]);
+  assert.deepEqual(entries.download.map(function(entry) { return entry.action; }), ["drawio", "png", "svg"]);
+  assert.deepEqual(entries.copy.map(function(entry) { return entry.action; }), ["xml", "png", "svg"]);
+  assert.deepEqual(toolbarMenuEntries(formats, false), toolbarMenuEntries(formats));
+  assert.deepEqual(toolbarMenuEntries(toolbarMenuFormats(download, browser), true).copy, []);
+});
+
+test("the tooltips of Copy and Download say when only the marked cells go, and how many", function()
+{
+  const none = exportButtonTitles(0);
+
+  // As the toolbar's HTML has them
+  for (const id of Object.keys(none))
+  {
+    const button = source.match(new RegExp('<button id="' + id + '"[^>]*>'));
+
+    assert.ok(button, id + " not found in the toolbar");
+    assert.match(button[0], new RegExp(' title="' + none[id].title + '"'));
+    assert.match(button[0], new RegExp(' aria-label="' + none[id].label + '"'));
+  }
+
+  assert.equal(exportButtonTitles(1)["copy-xml-btn"].title, "Copy selection (1 shape) as XML");
+  assert.equal(exportButtonTitles(3)["copy-xml-btn"].title, "Copy selection (3 shapes) as XML");
+  assert.equal(exportButtonTitles(3)["copy-xml-btn"].label, "Copy selection as XML");
+  assert.equal(exportButtonTitles(3)["download-btn"].title, "Download selection (3 shapes) as a draw.io file");
+  assert.equal(exportButtonTitles(3)["download-btn"].label, "Download selection");
+  assert.equal(exportButtonTitles(2)["copy-menu-btn"].title, "More ways to copy the selection");
+  assert.equal(exportButtonTitles(2)["download-menu-btn"].title, "More ways to download the selection");
+});
+
+test("the marked cells download as selection.drawio, .drawio.png and .drawio.svg", function()
+{
+  assert.equal(drawioFileRequest(model, "selection").contents[0].resource.uri, "file:///selection.drawio");
+  assert.equal(drawioFileRequest(model, "selection").contents[0].resource.text,
+    '<mxfile><diagram name="Page-1" id="page-1">' + model + "</diagram></mxfile>");
+  assert.equal(imageFileRequest("png", "data:image/png;base64,iVBORw0KGgo=", "selection").contents[0].resource.uri,
+    "file:///selection.drawio.png");
+  assert.equal(imageFileRequest("svg", "<svg/>", "selection").contents[0].resource.uri, "file:///selection.drawio.svg");
+  assert.equal(drawioFileRequest(model).contents[0].resource.uri, "file:///diagram.drawio");
 });
 
 // Copy as SVG writes what draw.io's Copy as SVG writes, plus the markup as text
