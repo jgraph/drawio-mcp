@@ -790,7 +790,7 @@ test("a mouse resting on a button or on the badge shows its tooltip in the page,
   assert.equal(tips.cursor.overlaps, true, "the tooltip isn't over its button");
   // Along the toolbar the next tooltip shows at once
   assert.equal(tips.next.shown, true, "the next button's tooltip waited");
-  assert.match(tips.next.text, /^(Fit to view|Zoom in)$/);
+  assert.match(tips.next.text, /^(Fit to view|Zoom in from the top)$/, "the fit toggle's tooltip is the + button's");
   assert.equal(tips.next.centered, true);
   // The help button's lines, set while the mouse is on it, go into the tip
   assert.equal(tips.help.shown, true);

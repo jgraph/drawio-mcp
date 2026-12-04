@@ -715,7 +715,7 @@ export function buildHtml(appWithDepsJs, pakoDeflateJs, mermaidJs, options)
         <button id="zoom-in-btn" class="icon-only" style="display:none" title="Zoom in" aria-label="Zoom in">
           <svg viewBox="0 0 24 24" aria-hidden="true"><line x1="12" y1="6" x2="12" y2="18"/><line x1="6" y1="12" x2="18" y2="12"/></svg>
         </button>
-        <button id="zoom-fit-btn" class="icon-only" style="display:none" title="Zoom in" aria-label="Zoom in">
+        <button id="zoom-fit-btn" class="icon-only" style="display:none" title="Zoom in from the top" aria-label="Zoom in from the top">
           <svg id="zoom-fit-icon-zoomin" viewBox="0 0 24 24" aria-hidden="true"><text x="12" y="17" text-anchor="middle" font-family="-apple-system,system-ui,Segoe UI,sans-serif" font-size="13" font-weight="700" fill="currentColor" stroke="none">1:1</text></svg>
           <svg id="zoom-fit-icon-fit" viewBox="0 0 24 24" aria-hidden="true" style="display:none"><polyline points="4 8 4 4 8 4"/><polyline points="16 4 20 4 20 8"/><polyline points="4 16 4 20 8 20"/><polyline points="16 20 20 20 20 16"/><rect x="8" y="9" width="8" height="6" rx="1"/></svg>
         </button>
@@ -10023,7 +10023,8 @@ function applyLayoutChange(targetState)
 // Sync the zoom/fit toolbar button's icon + title with the view state:
 // "Fit to view" whenever the user zoomed in (dblclickZoomedIn) OR the
 // camera sits anywhere off the fit-whole view (pan, interrupted ease);
-// "zoom in" (1:1) only when the diagram is actually fitted.
+// "Zoom in from the top" (1:1) only when the diagram is actually fitted:
+// not "Zoom in", which is the + button's and does something else.
 function updateZoomFitButtonUi()
 {
   var iconZoomIn = document.getElementById('zoom-fit-icon-zoomin');
@@ -10041,8 +10042,8 @@ function updateZoomFitButtonUi()
   {
     if (iconZoomIn) iconZoomIn.style.display = '';
     if (iconFit) iconFit.style.display = 'none';
-    btn.setAttribute('title', 'Zoom in');
-    btn.setAttribute('aria-label', 'Zoom in');
+    btn.setAttribute('title', 'Zoom in from the top');
+    btn.setAttribute('aria-label', 'Zoom in from the top');
   }
 
   updateMoreBelowCue();
