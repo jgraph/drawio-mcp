@@ -1,7 +1,11 @@
-import { readFileSync, writeFileSync, renameSync, unlinkSync } from "fs";
+import { readFileSync, writeFileSync, renameSync, unlinkSync, existsSync, statSync, openSync, closeSync, linkSync } from "fs";
+import { basename, dirname, join, resolve } from "path";
+import { randomBytes } from "crypto";
 import pako from "pako";
 
-const DIAGRAM_RE = /<diagram\b([^>]*?)(?:\/>|>([\s\S]*?)<\/diagram>)/g;
+// The attributes of the opening tag may hold a `>` in a quoted value
+// (name="A > B" is valid XML), so the tag ends at the first `>` outside one.
+const DIAGRAM_RE = /<diagram\b((?:[^>"']|"[^"]*"|'[^']*')*?)(?:\/>|>([\s\S]*?)<\/diagram>)/g;
 const ATTR_RE = /([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*"([^"]*)"/g;
 
 // Cap on decompressed page size so a crafted deflate bomb in a local file
@@ -41,12 +45,18 @@ export function parseDiagrams(mxfileText)
   DIAGRAM_RE.lastIndex = 0;
   while ((match = DIAGRAM_RE.exec(mxfileText)) !== null)
   {
+    const end = match.index + match[0].length;
+
     diagrams.push({
       index: index++,
       attrs: parseAttrs(match[1]),
       body: match[2] || "",
       start: match.index,
-      end: match.index + match[0].length,
+      end: end,
+      // Where the body starts and ends: after the opening tag's `>`, before
+      // `</diagram>` (both at the end for a self-closing page).
+      bodyStart: (match[2] != null) ? match.index + "<diagram".length + match[1].length + 1 : end,
+      bodyEnd: (match[2] != null) ? end - "</diagram>".length : end,
     });
   }
 
@@ -233,13 +243,494 @@ export function writePageXml(filePath, pageRef, newXml)
   }
   else
   {
-    const bodyStartOffset = fullOriginal.indexOf(">") + 1;
-    const bodyEndOffset = fullOriginal.lastIndexOf("</diagram>");
-    replacement = fullOriginal.slice(0, bodyStartOffset) + newBody + fullOriginal.slice(bodyEndOffset);
+    replacement = text.slice(page.start, page.bodyStart) + newBody + text.slice(page.bodyEnd, page.end);
   }
 
   const result = text.slice(0, page.start) + replacement + text.slice(page.end);
   writeFileAtomic(filePath, result);
 
   return { index: page.index, id: page.attrs.id || null, name: page.attrs.name || null, compressed };
+}
+
+// New files are native .drawio files only. The page tools still read and
+// change .xml files, which older draw.io versions saved, but a new .xml file
+// could be one another program reads (a pom.xml or web.xml that isn't there
+// yet).
+export function assertNewFilePath(filePath)
+{
+  if (!String(filePath).toLowerCase().endsWith(".drawio"))
+  {
+    throw new Error(`New diagram files must end in .drawio: ${filePath}`);
+  }
+}
+
+// Checked before the passes run, which can take seconds with a layout, so a
+// path that can't be written fails at once. createDiagramFile checks again
+// as it writes.
+export function assertCanCreate(filePath)
+{
+  assertNewFilePath(filePath);
+
+  const absolute = resolve(String(filePath));
+
+  if (existsSync(absolute))
+  {
+    throw new Error(`File already exists: ${absolute}. Choose another path, or change its pages with get_page and set_page.`);
+  }
+
+  const folder = dirname(absolute);
+
+  if (!existsSync(folder) || !statSync(folder).isDirectory())
+  {
+    throw new Error(`Folder not found: ${folder}`);
+  }
+
+  return absolute;
+}
+
+// A page id in the form draw.io gives new pages: 20 characters.
+function newPageId()
+{
+  return randomBytes(15).toString("base64").replace(/\+/g, "-").replace(/\//g, "_");
+}
+
+// A tag or attribute name: anything up to the characters that end one.
+const XML_NAME_RE = /[^\s<>\/="'!?&]+/y;
+
+// `&` starts an entity: one of XML's five or a character reference. A file
+// has no DTD, so &nbsp; and the other HTML names are errors to a parser.
+const BAD_ENTITY_RE = /&(?!(?:amp|lt|gt|quot|apos|#[0-9]+|#x[0-9a-fA-F]+);)/;
+
+/**
+ * Checks that `text` is a well-formed XML document, as draw.io's parser
+ * needs it: tags that close in order, quoted attribute values without `<`,
+ * entities XML knows, one root element and no text outside it. Returns the
+ * name of the root element; throws naming the first problem and its line.
+ * Comments, CDATA sections and processing instructions are skipped; a
+ * DOCTYPE is refused, as it could define entities.
+ */
+function assertWellFormed(text)
+{
+  const stack = [];
+  let root = null;
+  let i = 0;
+
+  function fail(detail, at)
+  {
+    const line = text.slice(0, at).split("\n").length;
+
+    throw new Error(`not well-formed: ${detail} at line ${line}`);
+  }
+
+  function name(at)
+  {
+    XML_NAME_RE.lastIndex = at;
+    const match = XML_NAME_RE.exec(text);
+
+    return (match != null) ? match[0] : null;
+  }
+
+  function checkEntities(chunk, at)
+  {
+    const bad = BAD_ENTITY_RE.exec(chunk);
+
+    if (bad != null)
+    {
+      fail("& that starts no entity (write &amp;)", at + bad.index);
+    }
+  }
+
+  while (i < text.length)
+  {
+    const lt = text.indexOf("<", i);
+    const chunk = text.slice(i, (lt === -1) ? text.length : lt);
+
+    if (stack.length === 0 && chunk.trim() !== "")
+    {
+      fail("text outside the root element", i);
+    }
+
+    checkEntities(chunk, i);
+
+    if (lt === -1)
+    {
+      break;
+    }
+
+    if (text.startsWith("<!--", lt) || text.startsWith("<![CDATA[", lt) || text.startsWith("<?", lt))
+    {
+      const marker = text.startsWith("<!--", lt) ? "-->" : (text.startsWith("<?", lt) ? "?>" : "]]>");
+      const end = text.indexOf(marker, lt + 2);
+
+      if (end === -1)
+      {
+        fail("a comment, CDATA section or processing instruction that never ends", lt);
+      }
+
+      if (marker === "]]>" && stack.length === 0)
+      {
+        fail("text outside the root element", lt);
+      }
+
+      i = end + marker.length;
+    }
+    else if (text.startsWith("<!", lt))
+    {
+      fail("a DOCTYPE or other declaration, which draw.io files don't have", lt);
+    }
+    else if (text.startsWith("</", lt))
+    {
+      const tag = name(lt + 2);
+      const close = (tag != null) ? /^\s*>/.exec(text.slice(lt + 2 + tag.length, lt + 2 + tag.length + 200)) : null;
+
+      if (close == null)
+      {
+        fail("an end tag that isn't </name>", lt);
+      }
+
+      if (stack.length === 0)
+      {
+        fail(`</${tag}> without its start tag`, lt);
+      }
+
+      const open = stack.pop();
+
+      if (open !== tag)
+      {
+        fail(`</${tag}> closes <${open}>`, lt);
+      }
+
+      i = lt + 2 + tag.length + close[0].length;
+    }
+    else
+    {
+      const tag = name(lt + 1);
+
+      if (tag == null)
+      {
+        fail("a < that starts no tag (write &lt;)", lt);
+      }
+
+      if (stack.length === 0 && root != null)
+      {
+        fail(`a second root element <${tag}>`, lt);
+      }
+
+      const seen = new Set();
+      let j = lt + 1 + tag.length;
+      let selfClosing = false;
+
+      while (true)
+      {
+        const before = j;
+
+        while (j < text.length && /\s/.test(text.charAt(j)))
+        {
+          j++;
+        }
+
+        if (text.charAt(j) === ">")
+        {
+          j++;
+          break;
+        }
+
+        if (text.startsWith("/>", j))
+        {
+          j += 2;
+          selfClosing = true;
+          break;
+        }
+
+        const attr = (j > before) ? name(j) : null;
+
+        if (attr == null)
+        {
+          fail(`<${tag}> has a malformed attribute or never ends`, j);
+        }
+
+        if (seen.has(attr))
+        {
+          fail(`<${tag}> has the attribute ${attr} twice`, j);
+        }
+
+        seen.add(attr);
+        j += attr.length;
+
+        const equals = /^\s*=\s*(["'])/.exec(text.slice(j, j + 200));
+
+        if (equals == null)
+        {
+          fail(`the attribute ${attr} of <${tag}> has no quoted value`, j);
+        }
+
+        const valueStart = j + equals[0].length;
+        const valueEnd = text.indexOf(equals[1], valueStart);
+
+        if (valueEnd === -1)
+        {
+          fail(`the value of ${attr} in <${tag}> never ends`, j);
+        }
+
+        const value = text.slice(valueStart, valueEnd);
+        const lessThan = value.indexOf("<");
+
+        if (lessThan !== -1)
+        {
+          fail(`a < in the value of ${attr} in <${tag}> (write &lt;)`, valueStart + lessThan);
+        }
+
+        checkEntities(value, valueStart);
+        j = valueEnd + 1;
+      }
+
+      if (root == null)
+      {
+        root = tag;
+      }
+
+      if (!selfClosing)
+      {
+        stack.push(tag);
+      }
+
+      i = j;
+    }
+  }
+
+  if (stack.length > 0)
+  {
+    fail(`<${stack[stack.length - 1]}> is never closed`, text.length);
+  }
+
+  if (root == null)
+  {
+    fail("no element", 0);
+  }
+
+  return root;
+}
+
+function pageLabel(page)
+{
+  return `page ${page.index}` + (page.attrs.name != null ? ` ("${page.attrs.name}")` : "");
+}
+
+/**
+ * Writes every compressed page of an <mxfile> out as plain XML, so that the
+ * passes, which read only plain pages, see it and the file is saved as
+ * draw.io saves by default. Other text is returned as it is.
+ */
+export function expandPages(xml)
+{
+  const text = String(xml);
+  const diagrams = parseDiagrams(text);
+  let out = text;
+
+  for (let k = diagrams.length - 1; k >= 0; k--)
+  {
+    const page = diagrams[k];
+
+    if (isLikelyCompressed(page.body))
+    {
+      let inflated;
+
+      try
+      {
+        inflated = decompressDiagram(page.body);
+      }
+      catch (e)
+      {
+        throw new Error(`${pageLabel(page)} is neither an <mxGraphModel> nor a compressed one: ${e.message}`);
+      }
+
+      // pako inflates text that is no deflate data to nothing, without an
+      // error: such a page held text, not a diagram.
+      if (inflated.trim() === "")
+      {
+        throw new Error(`${pageLabel(page)} is neither an <mxGraphModel> nor a compressed one`);
+      }
+
+      out = out.slice(0, page.bodyStart) + inflated + out.slice(page.bodyEnd);
+    }
+  }
+
+  return out;
+}
+
+/**
+ * The text of a .drawio file for diagram XML: an <mxfile> as it is, a single
+ * <mxGraphModel> as the one page of a new <mxfile>, uncompressed, as draw.io
+ * saves files by default (compressed pages are written out as plain XML). An
+ * XML declaration in front is dropped. Throws for XML draw.io couldn't open,
+ * before anything is written: such a file would also block the path for the
+ * corrected diagram, as files are never replaced.
+ */
+export function toDrawioFile(xml)
+{
+  const trimmed = String(xml).trim().replace(/^<\?xml[^>]*\?>\s*/, "");
+
+  if (/^<mxfile\b/.test(trimmed))
+  {
+    if (!/<\/mxfile>$/.test(trimmed) || parseDiagrams(trimmed).length === 0)
+    {
+      throw new Error("content is an <mxfile> without <diagram> pages: pass one <diagram> element per page, or a single <mxGraphModel>");
+    }
+
+    try
+    {
+      assertWellFormed(trimmed);
+    }
+    catch (e)
+    {
+      throw new Error(`content is ${e.message}`);
+    }
+
+    const text = expandPages(trimmed);
+
+    for (const page of parseDiagrams(text))
+    {
+      const body = page.body.trim();
+
+      if (body === "")
+      {
+        continue;
+      }
+
+      if (!/^<mxGraphModel\b/.test(body))
+      {
+        throw new Error(`${pageLabel(page)} holds no <mxGraphModel>: each <diagram> holds one, plain or compressed`);
+      }
+
+      try
+      {
+        assertWellFormed(body);
+      }
+      catch (e)
+      {
+        throw new Error(`${pageLabel(page)} is ${e.message}`);
+      }
+    }
+
+    return text + "\n";
+  }
+
+  if (!/^<mxGraphModel\b/.test(trimmed) || !/<\/mxGraphModel>$/.test(trimmed))
+  {
+    throw new Error("content must be draw.io XML: a single <mxGraphModel> element, or an <mxfile> with one <diagram> per page");
+  }
+
+  // As in set_page: a raw <diagram> tag would end the page early.
+  if (/<\/?diagram\b/i.test(trimmed))
+  {
+    throw new Error("an <mxGraphModel> must not contain <diagram> tags: pass an <mxfile> for several pages");
+  }
+
+  try
+  {
+    assertWellFormed(trimmed);
+  }
+  catch (e)
+  {
+    throw new Error(`content is ${e.message}`);
+  }
+
+  return "<mxfile>\n" +
+    `  <diagram id="${newPageId()}" name="Page-1">\n` +
+    `    ${trimmed}\n` +
+    "  </diagram>\n" +
+    "</mxfile>\n";
+}
+
+/**
+ * Writes `text` to a file that must not exist yet, and removes it again when
+ * the write fails part-way, so nothing incomplete stays at the path.
+ */
+function writeNewFile(filePath, text)
+{
+  // Fails with EEXIST before anything is created.
+  const fd = openSync(filePath, "wx");
+  let open = true;
+
+  try
+  {
+    writeFileSync(fd, text, "utf8");
+    open = false;
+    closeSync(fd);
+  }
+  catch (e)
+  {
+    // Closed once only: a second close could hit a descriptor reused since.
+    if (open)
+    {
+      try { closeSync(fd); } catch (e2) { /* ignore */ }
+    }
+
+    try { unlinkSync(filePath); } catch (e2) { /* ignore */ }
+    throw e;
+  }
+}
+
+/**
+ * Puts a new file at `absolute`, complete or not at all, and never in place
+ * of a file. The text goes to a temporary file in the same folder, which is
+ * then hard-linked to the path: link() fails with EEXIST when the path is
+ * taken, and the path only ever shows the whole file, so a write that fails
+ * part-way (a full disk, a quota) leaves nothing that would block the retry.
+ * Where the file system has no hard links (FAT, exFAT, some network shares)
+ * the file is created exclusively instead and removed if the write fails.
+ */
+function createFileExclusive(absolute, text)
+{
+  const temp = join(dirname(absolute), `.${basename(absolute)}.${randomBytes(6).toString("hex")}.tmp`);
+
+  writeNewFile(temp, text);
+
+  try
+  {
+    linkSync(temp, absolute);
+  }
+  catch (e)
+  {
+    if (e.code === "EEXIST")
+    {
+      throw e;
+    }
+
+    writeNewFile(absolute, text);
+  }
+  finally
+  {
+    try { unlinkSync(temp); } catch (e) { /* ignore */ }
+  }
+}
+
+/**
+ * Writes diagram XML to a new .drawio file. Never replaces a file: the write
+ * itself fails when one appeared at the path since assertCanCreate. A write
+ * that fails part-way leaves no file behind (createFileExclusive).
+ *
+ * @returns {{path: string, pages: number}} the absolute path and the number
+ *   of pages in the file
+ */
+export function createDiagramFile(filePath, xml)
+{
+  const absolute = assertCanCreate(filePath);
+  const text = toDrawioFile(xml);
+
+  try
+  {
+    createFileExclusive(absolute, text);
+  }
+  catch (e)
+  {
+    if (e.code === "EEXIST")
+    {
+      throw new Error(`File already exists: ${absolute}. Choose another path, or change its pages with get_page and set_page.`);
+    }
+
+    throw e;
+  }
+
+  return { path: absolute, pages: parseDiagrams(text).length };
 }
