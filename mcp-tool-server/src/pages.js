@@ -1,5 +1,5 @@
-import { readFileSync, writeFileSync, renameSync, unlinkSync, existsSync, statSync } from "fs";
-import { dirname, resolve } from "path";
+import { readFileSync, writeFileSync, renameSync, unlinkSync, existsSync, statSync, openSync, closeSync, linkSync } from "fs";
+import { basename, dirname, join, resolve } from "path";
 import { randomBytes } from "crypto";
 import pako from "pako";
 
@@ -643,8 +643,72 @@ export function toDrawioFile(xml)
 }
 
 /**
+ * Writes `text` to a file that must not exist yet, and removes it again when
+ * the write fails part-way, so nothing incomplete stays at the path.
+ */
+function writeNewFile(filePath, text)
+{
+  // Fails with EEXIST before anything is created.
+  const fd = openSync(filePath, "wx");
+  let open = true;
+
+  try
+  {
+    writeFileSync(fd, text, "utf8");
+    open = false;
+    closeSync(fd);
+  }
+  catch (e)
+  {
+    // Closed once only: a second close could hit a descriptor reused since.
+    if (open)
+    {
+      try { closeSync(fd); } catch (e2) { /* ignore */ }
+    }
+
+    try { unlinkSync(filePath); } catch (e2) { /* ignore */ }
+    throw e;
+  }
+}
+
+/**
+ * Puts a new file at `absolute`, complete or not at all, and never in place
+ * of a file. The text goes to a temporary file in the same folder, which is
+ * then hard-linked to the path: link() fails with EEXIST when the path is
+ * taken, and the path only ever shows the whole file, so a write that fails
+ * part-way (a full disk, a quota) leaves nothing that would block the retry.
+ * Where the file system has no hard links (FAT, exFAT, some network shares)
+ * the file is created exclusively instead and removed if the write fails.
+ */
+function createFileExclusive(absolute, text)
+{
+  const temp = join(dirname(absolute), `.${basename(absolute)}.${randomBytes(6).toString("hex")}.tmp`);
+
+  writeNewFile(temp, text);
+
+  try
+  {
+    linkSync(temp, absolute);
+  }
+  catch (e)
+  {
+    if (e.code === "EEXIST")
+    {
+      throw e;
+    }
+
+    writeNewFile(absolute, text);
+  }
+  finally
+  {
+    try { unlinkSync(temp); } catch (e) { /* ignore */ }
+  }
+}
+
+/**
  * Writes diagram XML to a new .drawio file. Never replaces a file: the write
- * itself fails when one appeared at the path since assertCanCreate.
+ * itself fails when one appeared at the path since assertCanCreate. A write
+ * that fails part-way leaves no file behind (createFileExclusive).
  *
  * @returns {{path: string, pages: number}} the absolute path and the number
  *   of pages in the file
@@ -656,7 +720,7 @@ export function createDiagramFile(filePath, xml)
 
   try
   {
-    writeFileSync(absolute, text, { encoding: "utf8", flag: "wx" });
+    createFileExclusive(absolute, text);
   }
   catch (e)
   {

@@ -1,6 +1,9 @@
-import { test } from "node:test";
+import { test, mock } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, readFileSync, existsSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync, existsSync, readdirSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import pako from "pako";
@@ -269,6 +272,65 @@ test("createDiagramFile never replaces a file", function ()
 
   assert.throws(function () { createDiagramFile(filePath, PAGE1_XML); }, /File already exists/);
   assert.equal(readFileSync(filePath, "utf8"), MIXED_FILE);
+});
+
+test("a write that fails part-way leaves no file that blocks the retry",
+  { skip: process.platform === "win32" && "ulimit is POSIX" }, function ()
+{
+  const dir = mkdtempSync(join(tmpdir(), "drawio-create-"));
+  const filePath = join(dir, "big.drawio");
+  const cells = Array.from({ length: 200 }, function (_, i)
+  {
+    return `<mxCell id="c${i}" value="Box ${i}" vertex="1" parent="1">` +
+      '<mxGeometry x="0" y="0" width="80" height="40" as="geometry"/></mxCell>';
+  }).join("");
+  const big = `<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>${cells}</root></mxGraphModel>`;
+  const script = `import { createDiagramFile } from ${JSON.stringify(new URL("../src/pages.js", import.meta.url).href)};\n` +
+    `try { createDiagramFile(process.argv[1], ${JSON.stringify(big)}); console.log("written"); }\n` +
+    "catch (e) { console.log(e.code); }";
+
+  // A real partial write: the child may write no file over 4 KB (ulimit -f
+  // counts 1024-byte blocks), so the ~24 KB diagram fails with EFBIG after
+  // its first 4 KB, as on a full disk or a quota.
+  const child = spawnSync("/bin/sh", ["-c", 'ulimit -f 4; exec "$0" --input-type=module -e "$1" "$2"',
+    process.execPath, script, filePath], { encoding: "utf8" });
+
+  assert.equal(child.stdout.trim(), "EFBIG", child.stderr);
+  // Neither the file nor a temporary one is left, so the retry can write it.
+  assert.deepEqual(readdirSync(dir), []);
+  assert.deepEqual(createDiagramFile(filePath, big), { path: filePath, pages: 1 });
+  assert.equal(readPageXml(filePath, "0").xml, big);
+  assert.deepEqual(readdirSync(dir), ["big.drawio"]);
+});
+
+test("without hard links the file is still written whole, and never in place of one", function ()
+{
+  const dir = mkdtempSync(join(tmpdir(), "drawio-create-"));
+
+  // As on exFAT or a network share that has no hard links.
+  mock.method(fs, "linkSync", function ()
+  {
+    throw Object.assign(new Error("EPERM: operation not permitted, link"), { code: "EPERM", syscall: "link" });
+  });
+  syncBuiltinESMExports();
+
+  try
+  {
+    assert.deepEqual(createDiagramFile(join(dir, "a.drawio"), PAGE1_XML), { path: join(dir, "a.drawio"), pages: 1 });
+    assert.equal(readPageXml(join(dir, "a.drawio"), "0").xml, PAGE1_XML);
+    assert.equal(fs.linkSync.mock.callCount(), 1);
+
+    writeFileSync(join(dir, "b.drawio"), "keep me", "utf8");
+    assert.throws(function () { createDiagramFile(join(dir, "b.drawio"), PAGE1_XML); }, /File already exists/);
+    assert.equal(readFileSync(join(dir, "b.drawio"), "utf8"), "keep me");
+    // No temporary file is left either way.
+    assert.deepEqual(readdirSync(dir).sort(), ["a.drawio", "b.drawio"]);
+  }
+  finally
+  {
+    mock.restoreAll();
+    syncBuiltinESMExports();
+  }
 });
 
 test("createDiagramFile needs a .drawio path in a folder that exists", function ()
