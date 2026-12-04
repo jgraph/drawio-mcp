@@ -38,7 +38,7 @@ const APP_STUB = "var App = function() { this.tools = {}; };" +
   " return Promise.resolve(); };";
 
 // A host that also saves files (ui/download-file, kept in window.__downloads),
-// for Copy and Download, and whose copies are kept in window.__copied
+// for Copy and Export, and whose copies are kept in window.__copied
 const EXPORT_STUB = APP_STUB.replace("{ updateModelContext: { text: {} } }",
   "{ updateModelContext: { text: {} }, downloadFile: {} }") +
   "App.prototype.downloadFile = function(request) { (window.__downloads = window.__downloads || []).push(request);" +
@@ -473,7 +473,7 @@ function selectionOf(text)
   return JSON.parse(text.substring(text.indexOf("\n\n") + 2));
 }
 
-// Runs in the page: what Copy and Download say they take, and what they took
+// Runs in the page: what Copy and Export say they take, and what they took
 function exportState()
 {
   function button(id)
@@ -488,10 +488,10 @@ function exportState()
     ids: selectedCellIds.slice(),
     copy: button("copy-xml-btn"),
     copyMenu: button("copy-menu-btn"),
-    download: button("download-btn"),
-    downloadMenu: button("download-menu-btn"),
+    export: button("export-btn"),
+    exportMenu: button("export-menu-btn"),
     open: button("open-drawio"),
-    forSelection: ["copy-split", "download-split"].filter(function(id)
+    forSelection: ["copy-split", "export-split"].filter(function(id)
     {
       return document.getElementById(id).classList.contains("for-selection");
     }),
@@ -539,14 +539,14 @@ function cellsOf(xml)
   });
 }
 
-// Runs in the page: the PNG and the SVG the Download menu saves, once they
+// Runs in the page: the PNG and the SVG the Export menu saves, once they
 // are made
-function downloadImages()
+function exportImages()
 {
   var before = (window.__downloads || []).length;
 
-  MENU_ACTIONS.download.svg();
-  MENU_ACTIONS.download.png();
+  MENU_ACTIONS.export.svg();
+  MENU_ACTIONS.export.png();
 
   return new Promise(function(resolve)
   {
@@ -609,7 +609,7 @@ function svgOf(markup)
   };
 }
 
-// Copy and Download on a page of their own, whose host saves files: with
+// Copy and Export on a page of their own, whose host saves files: with
 // nothing marked, then with Cart and Payment marked, then with the lane and
 // the line from Payment to Receipt
 async function runExports(cdp, htmlFile, shots)
@@ -644,8 +644,8 @@ async function runExports(cdp, htmlFile, shots)
   // Nothing marked: the whole diagram, as before
   exp.none = await page.evaluate(exportState);
   await press("copy-xml-btn");
-  await press("download-btn");
-  exp.noneImages = await page.evaluate(downloadImages);
+  await press("export-btn");
+  exp.noneImages = await page.evaluate(exportImages);
   exp.noneDone = await page.evaluate(exportState);
 
   // Cart and Payment marked: the line between them comes along
@@ -665,8 +665,8 @@ async function runExports(cdp, htmlFile, shots)
   }
 
   await press("copy-xml-btn");
-  await press("download-btn");
-  await press("download-menu-btn");
+  await press("export-btn");
+  await press("export-menu-btn");
   exp.menu = await page.evaluate(exportState);
 
   if (shots != null)
@@ -674,8 +674,8 @@ async function runExports(cdp, htmlFile, shots)
     await page.screenshot(path.join(shots, "export-menu.png"));
   }
 
-  await press("download-menu-btn");
-  exp.markedImages = await page.evaluate(downloadImages);
+  await press("export-menu-btn");
+  exp.markedImages = await page.evaluate(exportImages);
   exp.markedDone = await page.evaluate(exportState);
   exp.markedCells = await page.evaluate(cellsOf, exp.markedDone.copied[1]);
 
@@ -1298,9 +1298,9 @@ test("get_selection answers with what the model context has", { skip: skip }, fu
   assert.deepEqual(results.steps.shown.tool.result.structuredContent.selection, []);
 });
 
-// Copy and Download take the marked cells while cells are marked, and the
+// Copy and Export take the marked cells while cells are marked, and the
 // whole diagram while none are (runExports)
-const exportSkip = skip || ((results.exports == null) ? "the viewer could not be loaded for Copy and Download" : false);
+const exportSkip = skip || ((results.exports == null) ? "the viewer could not be loaded for Copy and Export" : false);
 
 function fileOf(xml)
 {
@@ -1312,7 +1312,7 @@ function byUri(downloads)
   return downloads.slice().sort(function(a, b) { return a.uri < b.uri ? -1 : 1; });
 }
 
-test("with nothing marked, Copy and Download take the whole diagram, as before", { skip: exportSkip }, function()
+test("with nothing marked, Copy and Export take the whole diagram, as before", { skip: exportSkip }, function()
 {
   const exp = results.exports;
   const done = exp.noneDone;
@@ -1321,8 +1321,8 @@ test("with nothing marked, Copy and Download take the whole diagram, as before",
   assert.deepEqual(exp.none.forSelection, []);
   assert.equal(exp.none.copy.title, "Copy diagram XML to clipboard");
   assert.equal(exp.none.copy.label, "Copy XML");
-  assert.equal(exp.none.download.title, "Download as a draw.io file");
-  assert.equal(exp.none.download.shown, true, "the host saves files, but there is no Download button");
+  assert.equal(exp.none.export.title, "Export as a draw.io file");
+  assert.equal(exp.none.export.shown, true, "the host saves files, but there is no Export button");
   assert.equal(exp.noneImages, 2, "the PNG and the SVG were not saved");
   assert.deepEqual(done.copied, [done.currentXml]);
 
@@ -1337,32 +1337,32 @@ test("with nothing marked, Copy and Download take the whole diagram, as before",
   assert.match(files[2].text, /Triage/);
 });
 
-test("with cells marked, Copy and Download say they take the selection, in their tooltips, menus and color", { skip: exportSkip }, function()
+test("with cells marked, Copy and Export say they take the selection, in their tooltips, menus and color", { skip: exportSkip }, function()
 {
   const exp = results.exports;
   const marked = exp.marked;
 
   assert.deepEqual(marked.ids, ["a", "b"]);
-  assert.deepEqual(marked.forSelection, ["copy-split", "download-split"]);
+  assert.deepEqual(marked.forSelection, ["copy-split", "export-split"]);
   assert.equal(marked.copy.title, "Copy selection (2 shapes) as XML");
   assert.equal(marked.copy.label, "Copy selection as XML");
-  assert.equal(marked.download.title, "Download selection (2 shapes) as a draw.io file");
-  assert.equal(marked.download.label, "Download selection");
-  assert.equal(marked.downloadMenu.title, "More ways to download the selection");
+  assert.equal(marked.export.title, "Export selection (2 shapes) as a draw.io file");
+  assert.equal(marked.export.label, "Export selection");
+  assert.equal(marked.exportMenu.title, "More ways to export the selection");
   assert.equal(marked.open.title, exp.none.open.title, "Open in draw.io still opens the whole diagram");
   assert.ok(["rgb(0, 134, 204)", "rgb(77, 184, 255)"].indexOf(marked.copy.color) >= 0,
     "Copy is not blue while cells are marked: " + marked.copy.color);
-  assert.ok(["rgb(0, 134, 204)", "rgb(77, 184, 255)"].indexOf(marked.download.color) >= 0);
+  assert.ok(["rgb(0, 134, 204)", "rgb(77, 184, 255)"].indexOf(marked.export.color) >= 0);
   assert.notEqual(exp.none.copy.color, marked.copy.color);
   assert.equal(exp.copyTip.shown, true);
   assert.equal(exp.copyTip.text, "Copy selection (2 shapes) as XML");
-  assert.equal(exp.menu.menu[0], "Download selection as .drawio");
-  assert.ok(exp.menu.menu.length >= 2 && exp.menu.menu.every(function(label) { return label.indexOf("Download selection as ") == 0; }),
+  assert.equal(exp.menu.menu[0], "Export selection as .drawio");
+  assert.ok(exp.menu.menu.length >= 2 && exp.menu.menu.every(function(label) { return label.indexOf("Export selection as ") == 0; }),
     "a menu entry doesn't say it takes the selection: " + exp.menu.menu.join(", "));
-  assert.deepEqual(exp.markedDone.ids, ["a", "b"], "Copy or Download changed the selection");
+  assert.deepEqual(exp.markedDone.ids, ["a", "b"], "Copy or Export changed the selection");
 });
 
-test("Copy and Download take the marked cells and the line between them, with their ids, cropped to them", { skip: exportSkip }, function()
+test("Copy and Export take the marked cells and the line between them, with their ids, cropped to them", { skip: exportSkip }, function()
 {
   const exp = results.exports;
   const done = exp.markedDone;
@@ -1402,7 +1402,7 @@ test("without marks again, Copy takes the whole diagram; a lane comes with its c
   assert.deepEqual(exp.cleared.ids, []);
   assert.deepEqual(exp.cleared.forSelection, []);
   assert.equal(exp.cleared.copy.title, "Copy diagram XML to clipboard");
-  assert.equal(exp.cleared.download.label, "Download");
+  assert.equal(exp.cleared.export.label, "Export");
   assert.equal(exp.lane.copied[2], exp.lane.currentXml);
 
   const cells = exp.laneCells;

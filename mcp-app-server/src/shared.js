@@ -394,7 +394,7 @@ export function buildHtml(appWithDepsJs, pakoDeflateJs, mermaidJs, options)
       }
 
       /* The toolbar is a row of groups (.group): the tools, zoom, open, copy
-         and download, layout, fullscreen and expand, help. Each group is a
+         and export, layout, fullscreen and expand, help. Each group is a
          pill, a rounded frame around its buttons, and a small gap sets the
          pills apart; a group with no button shown is left out (.empty,
          updateToolbarGroups). The pills are 34 px tall, so the toolbar's
@@ -517,7 +517,7 @@ export function buildHtml(appWithDepsJs, pakoDeflateJs, mermaidJs, options)
         padding: 0;
         flex-shrink: 0;
       }
-      /* Download and Copy are split buttons: the button does what it did
+      /* Export and Copy are split buttons: the button does what it did
          alone, the arrow beside it (shown only when there is an image
          format) opens a menu of that default and the image formats. The
          halves meet without a gap, their inner corners square. */
@@ -525,7 +525,7 @@ export function buildHtml(appWithDepsJs, pakoDeflateJs, mermaidJs, options)
         display: inline-flex;
         min-width: 0;
       }
-      #toolbar #download-split,
+      #toolbar #export-split,
       #toolbar.compact .split,
       #toolbar.compact .split > button {
         flex-shrink: 0;
@@ -556,7 +556,7 @@ export function buildHtml(appWithDepsJs, pakoDeflateJs, mermaidJs, options)
         width: 12px;
         height: 12px;
       }
-      /* While cells are marked, Copy and Download take only them
+      /* While cells are marked, Copy and Export take only them
          (updateExportButtons): their icons and labels turn the blue of the
          badge and the arrow tool, and their tooltips say so. */
       #toolbar .split.for-selection > button {
@@ -745,11 +745,11 @@ export function buildHtml(appWithDepsJs, pakoDeflateJs, mermaidJs, options)
             <svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="7 10 12 15 17 10"/></svg>
           </button>
         </div>
-        <div id="download-split" class="split" style="display:none">
-          <button id="download-btn" class="icon-only" title="Download as a draw.io file" aria-label="Download">
+        <div id="export-split" class="split" style="display:none">
+          <button id="export-btn" class="icon-only" title="Export as a draw.io file" aria-label="Export">
             <svg viewBox="0 -960 960 960" aria-hidden="true"><path fill="currentColor" stroke="none" d="M480-320 280-520l56-58 104 104v-326h80v326l104-104 56 58-200 200ZM240-160q-33 0-56.5-23.5T160-240v-120h80v120h480v-120h80v120q0 33-23.5 56.5T720-160H240Z"/></svg>
           </button>
-          <button id="download-menu-btn" class="split-arrow" style="display:none" title="More ways to download" aria-label="More ways to download" aria-haspopup="menu" aria-expanded="false">
+          <button id="export-menu-btn" class="split-arrow" style="display:none" title="More ways to export" aria-label="More ways to export" aria-haspopup="menu" aria-expanded="false">
             <svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="7 10 12 15 17 10"/></svg>
           </button>
         </div>
@@ -1480,9 +1480,9 @@ const openDrawioBtn  = document.getElementById("open-drawio");
 const fullscreenBtn  = document.getElementById("fullscreen-btn");
 const copyXmlBtn     = document.getElementById("copy-xml-btn");
 const copyMenuBtn    = document.getElementById("copy-menu-btn");
-const downloadSplit  = document.getElementById("download-split");
-const downloadBtn    = document.getElementById("download-btn");
-const downloadMenuBtn = document.getElementById("download-menu-btn");
+const exportSplit    = document.getElementById("export-split");
+const exportBtn      = document.getElementById("export-btn");
+const exportMenuBtn  = document.getElementById("export-menu-btn");
 const toolbarMenuEl  = document.getElementById("toolbar-menu");
 const layoutBtn     = document.getElementById("layout-btn");
 const fixLayoutBtn  = document.getElementById("fix-layout-btn");
@@ -2298,7 +2298,7 @@ function drawioFileText(xml)
   return xml;
 }
 
-// The ui/download-file request behind the Download button. The file is
+// The ui/download-file request behind the Export button. The file is
 // diagram.drawio, or selection.drawio (name) when only the marked cells go
 // (exportSubject).
 function drawioFileRequest(xml, name)
@@ -2308,7 +2308,7 @@ function drawioFileRequest(xml, name)
       text: drawioFileText(xml) } }] };
 }
 
-// The ui/download-file request behind the Download menu's image entries:
+// The ui/download-file request behind the Export menu's image entries:
 // an SVG goes as text, a PNG (a data URI) as the base64 blob. Both carry the
 // .drawio file (exportPng, exportSvg), so they are named as draw.io names
 // such files, diagram.drawio.png and diagram.drawio.svg (selection.drawio.png
@@ -2331,26 +2331,26 @@ function imageFileRequest(format, data, name)
   return { contents: [{ type: "resource", resource: resource }] };
 }
 
-// The image formats the Download and Copy menus offer, from what the host
+// The image formats the Export and Copy menus offer, from what the host
 // declares (caps, its MCP Apps capabilities) and what the browser can do. A
 // host that lacks something gets no entry for it, and an arrow without
-// entries is hidden: no host is recognized by name. Download needs the
+// entries is hidden: no host is recognized by name. Export needs the
 // host's downloadFile; Copy as Image and Copy as SVG need the host to grant
 // clipboardWrite and the browser to write a ClipboardItem. PNG needs a canvas
 // that an SVG with HTML labels doesn't taint (Editor.useCanvasForExport).
 function toolbarMenuFormats(caps, browser)
 {
-  var download = [];
+  var files = [];
   var copy = [];
 
   if (caps != null && caps.downloadFile != null)
   {
     if (browser.canvasExport)
     {
-      download.push("png");
+      files.push("png");
     }
 
-    download.push("svg");
+    files.push("svg");
   }
 
   var clipboardGranted = caps != null && caps.sandbox != null &&
@@ -2366,16 +2366,17 @@ function toolbarMenuFormats(caps, browser)
     copy.push("svg");
   }
 
-  return { download: download, copy: copy };
+  return { export: files, copy: copy };
 }
 
-// The entries of the Download and Copy menus, in draw.io's words (its Edit
-// menu has Copy, Copy as Image, Copy as SVG; its files are .drawio, PNG,
-// SVG). The first entry does what a click on the button does and is marked
-// as the default; the image formats (formats, from toolbarMenuFormats)
-// follow. A menu without an image format gets no entries, so its arrow stays
-// hidden: the default alone would only repeat the button. While cells are
-// marked (selected), every entry takes only them and says so.
+// The entries of the Export and Copy menus, in draw.io's words (its Edit
+// menu has Copy, Copy as Image, Copy as SVG; its File menu has Export as,
+// with PNG and SVG among the formats; the files are .drawio, PNG, SVG). The
+// first entry does what a click on the button does and is marked as the
+// default; the image formats (formats, from toolbarMenuFormats) follow. A
+// menu without an image format gets no entries, so its arrow stays hidden:
+// the default alone would only repeat the button. While cells are marked
+// (selected), every entry takes only them and says so.
 function toolbarMenuEntries(formats, selected)
 {
   function entries(defaultEntry, imageFormats, labels)
@@ -2394,22 +2395,22 @@ function toolbarMenuEntries(formats, selected)
   if (selected)
   {
     return {
-      download: entries({ action: "drawio", label: "Download selection as .drawio", isDefault: true },
-        formats.download, { png: "Download selection as PNG", svg: "Download selection as SVG" }),
+      export: entries({ action: "drawio", label: "Export selection as .drawio", isDefault: true },
+        formats.export, { png: "Export selection as PNG", svg: "Export selection as SVG" }),
       copy: entries({ action: "xml", label: "Copy selection as XML", isDefault: true },
         formats.copy, { png: "Copy selection as Image", svg: "Copy selection as SVG" })
     };
   }
 
   return {
-    download: entries({ action: "drawio", label: "Download .drawio", isDefault: true },
-      formats.download, { png: "Download PNG", svg: "Download SVG" }),
+    export: entries({ action: "drawio", label: "Export as .drawio", isDefault: true },
+      formats.export, { png: "Export as PNG", svg: "Export as SVG" }),
     copy: entries({ action: "xml", label: "Copy as XML", isDefault: true },
       formats.copy, { png: "Copy as Image", svg: "Copy as SVG" })
   };
 }
 
-// The tooltips and accessible names of Copy and Download and their arrows,
+// The tooltips and accessible names of Copy and Export and their arrows,
 // by button id. With nothing marked (count 0) they are those of the HTML:
 // both take the whole diagram. While cells are marked they say that only the
 // marked cells go, and how many.
@@ -2420,8 +2421,8 @@ function exportButtonTitles(count)
     return {
       "copy-xml-btn": { title: "Copy diagram XML to clipboard", label: "Copy XML" },
       "copy-menu-btn": { title: "More ways to copy", label: "More ways to copy" },
-      "download-btn": { title: "Download as a draw.io file", label: "Download" },
-      "download-menu-btn": { title: "More ways to download", label: "More ways to download" }
+      "export-btn": { title: "Export as a draw.io file", label: "Export" },
+      "export-menu-btn": { title: "More ways to export", label: "More ways to export" }
     };
   }
 
@@ -2430,8 +2431,8 @@ function exportButtonTitles(count)
   return {
     "copy-xml-btn": { title: "Copy selection (" + shapes + ") as XML", label: "Copy selection as XML" },
     "copy-menu-btn": { title: "More ways to copy the selection", label: "More ways to copy the selection" },
-    "download-btn": { title: "Download selection (" + shapes + ") as a draw.io file", label: "Download selection" },
-    "download-menu-btn": { title: "More ways to download the selection", label: "More ways to download the selection" }
+    "export-btn": { title: "Export selection (" + shapes + ") as a draw.io file", label: "Export selection" },
+    "export-menu-btn": { title: "More ways to export the selection", label: "More ways to export the selection" }
   };
 }
 
@@ -11426,7 +11427,7 @@ openDrawioBtn.addEventListener("click", function()
   }
 });
 
-// --- Copy and Download of the marked cells ---
+// --- Copy and Export of the marked cells ---
 
 // Whether a cell is on a shown layer and not hidden itself
 function isShownInModel(model, cell)
@@ -11444,7 +11445,7 @@ function isShownInModel(model, cell)
   return true;
 }
 
-// The cells Copy and Download take while cells are marked (ids), in the
+// The cells Copy and Export take while cells are marked (ids), in the
 // order they are drawn, or null while nothing is marked: each marked cell
 // with its contents (a container or lane brings what is inside it), and each
 // line that runs between them (both its ends inside what is taken), marked
@@ -11615,7 +11616,7 @@ function selectionDiagramXml(graph, cells, pageXml)
   return mxUtils.getXml(node);
 }
 
-// What Copy and Download take: while cells are marked, those cells
+// What Copy and Export take: while cells are marked, those cells
 // (selectionExportCells) as a diagram of their own named selection; else
 // the whole diagram as the viewer shows it (currentXml, so a Mermaid diagram
 // keeps its source), named diagram. Null when there is nothing to take, or
@@ -11652,7 +11653,7 @@ function exportSubject()
   }
 }
 
-// The tooltips, accessible names and color of Copy and Download follow the
+// The tooltips, accessible names and color of Copy and Export follow the
 // selection (exportButtonTitles): they say whether the whole diagram goes or
 // only the marked cells. Run whenever the selection changes.
 function updateExportButtons()
@@ -11671,7 +11672,7 @@ function updateExportButtons()
     }
   }
 
-  ['copy-split', 'download-split'].forEach(function(id)
+  ['copy-split', 'export-split'].forEach(function(id)
   {
     var split = document.getElementById(id);
 
@@ -11726,16 +11727,16 @@ function saveFile(request)
 {
   app.downloadFile(request).then(function(result)
   {
-    console.log('[download] result', JSON.stringify(result));
+    console.log('[export] result', JSON.stringify(result));
   }, function(e)
   {
-    console.log('[download] failed', e && e.message);
+    console.log('[export] failed', e && e.message);
   });
 }
 
-// The Download button, and the default entry of its menu: the diagram, or
+// The Export button, and the default entry of its menu: the diagram, or
 // the marked cells (exportSubject)
-function downloadDrawio()
+function exportDrawio()
 {
   var subject = exportSubject();
 
@@ -11744,9 +11745,9 @@ function downloadDrawio()
   saveFile(drawioFileRequest(subject.xml, subject.name));
 }
 
-downloadBtn.addEventListener("click", downloadDrawio);
+exportBtn.addEventListener("click", exportDrawio);
 
-// --- Image export (Download and Copy menus) ---
+// --- Image export (Export and Copy menus) ---
 
 // The exports run draw.io's own code from the viewer bundle (Graph.getSvg,
 // Editor.exportToCanvas). The Editor lends only its export methods: its
@@ -11952,9 +11953,9 @@ function exportSvg(graph, page, xml, callback, error, cells)
   }
 }
 
-// The Download menu's PNG and SVG: of the diagram, or of the marked cells
+// The Export menu's PNG and SVG: of the diagram, or of the marked cells
 // (exportSubject)
-function downloadImage(format)
+function exportImageFile(format)
 {
   var subject = (streamGraph != null) ? exportSubject() : null;
 
@@ -11967,7 +11968,7 @@ function downloadImage(format)
 
   var fail = function(e)
   {
-    console.log('[download] ' + format + ' export failed', e && e.message);
+    console.log('[export] ' + format + ' failed', e && e.message);
   };
 
   if (format === 'png')
@@ -12019,7 +12020,7 @@ function copyPng()
 }
 
 // Runs in the click on the menu entry, as copyPng. The SVG is the one
-// Download SVG saves: it carries the .drawio file and follows light or dark
+// Export as SVG saves: it carries the .drawio file and follows light or dark
 // mode wherever it is pasted. Of the diagram, or of the marked cells
 // (exportSubject).
 function copySvg()
@@ -12059,10 +12060,10 @@ var openMenuBtn = null;
 
 // What each menu entry (toolbarMenuEntries) runs
 var MENU_ACTIONS = {
-  download: {
-    drawio: downloadDrawio,
-    png: function() { downloadImage('png'); },
-    svg: function() { downloadImage('svg'); }
+  export: {
+    drawio: exportDrawio,
+    png: function() { exportImageFile('png'); },
+    svg: function() { exportImageFile('svg'); }
   },
   copy: {
     xml: copyXml,
@@ -12083,7 +12084,7 @@ function menuEntries()
 function updateToolbarMenus()
 {
   var entries = menuEntries();
-  var arrows = [[copyMenuBtn, entries.copy], [downloadMenuBtn, entries.download]];
+  var arrows = [[copyMenuBtn, entries.copy], [exportMenuBtn, entries.export]];
 
   for (var i = 0; i < arrows.length; i++)
   {
@@ -12172,10 +12173,10 @@ function toggleToolbarMenu(btn, entries, actions)
   }
 }
 
-downloadMenuBtn.addEventListener('click', function(e)
+exportMenuBtn.addEventListener('click', function(e)
 {
   e.stopPropagation();
-  toggleToolbarMenu(downloadMenuBtn, menuEntries().download, MENU_ACTIONS.download);
+  toggleToolbarMenu(exportMenuBtn, menuEntries().export, MENU_ACTIONS.export);
 });
 
 copyMenuBtn.addEventListener('click', function(e)
@@ -12823,11 +12824,11 @@ app.connect().then(function()
 
   var caps = app.getHostCapabilities();
 
-  console.log('[download] host capabilities', JSON.stringify(caps));
+  console.log('[export] host capabilities', JSON.stringify(caps));
 
   if (caps != null && caps.downloadFile != null)
   {
-    downloadSplit.style.display = '';
+    exportSplit.style.display = '';
   }
 
   updateToolbarMenus();
