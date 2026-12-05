@@ -641,6 +641,17 @@ describe("settings", function()
     assert.match(embedUrlFor("https://drawio.example.com/draw/?lang=de#x"),
       /^https:\/\/drawio\.example\.com\/draw\/\?embed=1&proto=json&/);
   });
+
+  test("refuses a base URL that isn't an absolute http(s) one", function()
+  {
+    // "localhost:8080" parses, with "localhost:" as its scheme
+    for (const value of ["app.diagrams.net", "localhost:8080", "/draw/", "file:///opt/drawio/index.html"])
+    {
+      assert.throws(function() { embedUrlFor(value); }, /not an absolute http\(s\) URL/, value);
+    }
+
+    assert.match(embedUrlFor("http://localhost:8080/"), /^http:\/\/localhost:8080\/\?embed=1&/);
+  });
 });
 
 // The page itself (src/live-editor/page.js) in a stub of the browser: the
@@ -978,6 +989,31 @@ describe("get_editor_selection over stdio", function()
       assert.ok(!result.isError);
       assert.match(text, /^Editor session unavailable: no live draw\.io editor is connected\. Nothing was read from a saved file\./);
       assert.match(text, /"openUrl":"http:\/\/127\.0\.0\.1:\d+\/#token=[0-9a-f]{48}"/);
+    }
+    finally
+    {
+      await client.close();
+    }
+  });
+
+  test("a DRAWIO_BASE_URL it can't embed keeps the server and its other tools running", async function()
+  {
+    // Not an absolute URL: the other tools' links only append to it, the
+    // live editor has to parse it
+    const client = await connect({ DRAWIO_LIVE_EDITOR: "on", DRAWIO_BASE_URL: "app.diagrams.net" });
+
+    try
+    {
+      const { tools } = await client.listTools();
+      assert.ok(tools.some(function(tool) { return tool.name === "open_drawio_xml"; }));
+      assert.ok(tools.some(function(tool) { return tool.name === "get_editor_selection"; }));
+
+      const result = await client.callTool({ name: "get_editor_selection", arguments: {} });
+      const text = result.content[0].text;
+
+      assert.ok(!result.isError);
+      assert.match(text, /^Editor session unavailable: DRAWIO_BASE_URL is not an absolute http\(s\) URL \(app\.diagrams\.net\)/);
+      assert.doesNotMatch(text, /openUrl/);
     }
     finally
     {

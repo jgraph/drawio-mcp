@@ -967,13 +967,31 @@ tools.push({
 // get_editor_selection, which reads the selection in that editor (#130).
 // Off by default: nothing listens and the tool isn't listed.
 // DRAWIO_LIVE_EDITOR_PORT fixes the port (default: any free port).
-const LIVE_EDITOR = isLiveEditorEnabled(process.env.DRAWIO_LIVE_EDITOR) ?
-  createLiveEditor(
+// A DRAWIO_BASE_URL the editor page can't embed (not an absolute http(s) URL;
+// the other tools only append to it) keeps the server and its other tools
+// running: nothing listens and get_editor_selection says why.
+function liveEditorOptions()
+{
+  const options =
   {
     port: parseLiveEditorPort(process.env.DRAWIO_LIVE_EDITOR_PORT),
-    embedUrl: embedUrlFor(process.env.DRAWIO_BASE_URL || DEFAULT_EMBED_URL),
     log: function(message) { console.error(message); },
-  }) : null;
+  };
+
+  try
+  {
+    options.embedUrl = embedUrlFor(process.env.DRAWIO_BASE_URL || DEFAULT_EMBED_URL);
+  }
+  catch (error)
+  {
+    options.configError = error.message;
+  }
+
+  return options;
+}
+
+const LIVE_EDITOR = isLiveEditorEnabled(process.env.DRAWIO_LIVE_EDITOR) ?
+  createLiveEditor(liveEditorOptions()) : null;
 
 if (LIVE_EDITOR != null)
 {

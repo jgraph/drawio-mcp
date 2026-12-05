@@ -321,7 +321,7 @@ To try it:
 |-----------|------|----------|-------------|
 | `session` | string | No | Editor session id from an earlier result; default: the editor tab you used last |
 
-The page listens on `127.0.0.1` only, on a free port (`DRAWIO_LIVE_EDITOR_PORT` fixes it), and its API needs the token in the link, which changes each time the server starts: after a restart the old tab says so within a few seconds; download the diagram there and open it in the new link. The editor itself comes from `embed.diagrams.net` (or from `DRAWIO_BASE_URL`, for a self-hosted draw.io) and runs in your browser; the diagram goes only to the local server, and only when the agent asks for the selection. A label you are still typing isn't in the selection until you finish editing it.
+The page listens on `127.0.0.1` only, on a free port (`DRAWIO_LIVE_EDITOR_PORT` fixes it), and its API needs the token in the link, which changes each time the server starts: after a restart the old tab says so within a few seconds; download the diagram there and open it in the new link. The editor itself comes from `embed.diagrams.net` (or from `DRAWIO_BASE_URL`, for a self-hosted draw.io, with `https://` or `http://` in front) and runs in your browser; the diagram goes only to the local server, and only when the agent asks for the selection. A label you are still typing isn't in the selection until you finish editing it.
 
 ## Example Prompts
 

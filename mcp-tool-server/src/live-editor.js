@@ -59,10 +59,28 @@ export function parseLiveEditorPort(value)
 
 // The embed URL of a draw.io deployment: DRAWIO_BASE_URL's instance when it is
 // self-hosted, otherwise embed.diagrams.net. Any draw.io build serves embed
-// mode at its base URL with embed=1.
+// mode at its base URL with embed=1. Throws for a value that isn't an
+// absolute http(s) URL ("localhost:8080" parses, with "localhost:" as scheme).
 export function embedUrlFor(baseUrl)
 {
-  const base = new URL(baseUrl || DEFAULT_EMBED_URL);
+  const value = baseUrl || DEFAULT_EMBED_URL;
+  let base = null;
+
+  try
+  {
+    base = new URL(value);
+  }
+  catch (error)
+  {
+    base = null;
+  }
+
+  if (base == null || (base.protocol !== "https:" && base.protocol !== "http:"))
+  {
+    throw new Error("DRAWIO_BASE_URL is not an absolute http(s) URL (" + value + "): " +
+      "the live editor needs it with https:// or http:// in front");
+  }
+
   base.search = "";
   base.hash = "";
 
@@ -220,6 +238,9 @@ export function createLiveEditor(options = {})
   const host = "127.0.0.1";
   const requestedPort = options.port || 0;
   const embedUrl = options.embedUrl || embedUrlFor(DEFAULT_EMBED_URL);
+  // A setting the live editor can't start with (an embed URL it can't use):
+  // nothing listens, and get_editor_selection says why
+  const configError = options.configError || null;
   const embedOrigin = new URL(embedUrl).origin;
   const timeoutMs = options.timeoutMs || 8000;
   const token = options.token || randomBytes(24).toString("hex");
@@ -565,6 +586,12 @@ export function createLiveEditor(options = {})
 
   function start()
   {
+    if (starting == null && configError != null)
+    {
+      log("live editor off: " + configError);
+      starting = Promise.resolve(null);
+    }
+
     if (starting == null)
     {
       starting = new Promise(function(resolve)
@@ -671,6 +698,11 @@ export function createLiveEditor(options = {})
   async function getSelection(args = {})
   {
     await start();
+
+    if (configError != null)
+    {
+      return unavailable(configError);
+    }
 
     if (startError != null)
     {
