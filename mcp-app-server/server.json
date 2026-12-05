@@ -7,7 +7,7 @@
     "url": "https://github.com/jgraph/drawio-mcp",
     "source": "github"
   },
-  "version": "1.11.0",
+  "version": "1.12.0",
   "websiteUrl": "https://www.drawio.com",
   "icons": [
     {
@@ -21,7 +21,7 @@
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "@drawio/mcp",
-      "version": "1.13.1",
+      "version": "1.13.2",
       "transport": {
         "type": "stdio"
       }

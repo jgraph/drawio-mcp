@@ -1,6 +1,6 @@
 {
   "name": "@drawio/mcp-app",
-  "version": "1.11.0",
+  "version": "1.12.0",
   "description": "Draw.io MCP App server - renders interactive diagrams inline in AI chat interfaces",
   "type": "module",
   "main": "src/index.js",
@@ -22,9 +22,9 @@
     "@modelcontextprotocol/sdk": "^1.27.1",
     "express": "^4",
     "pako": "^2.1.0",
-    "zod": "^3.25.0"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
-    "wrangler": "4.136.1"
+    "wrangler": "4.170.0"
   }
 }
