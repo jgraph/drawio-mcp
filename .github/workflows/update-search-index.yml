@@ -3,7 +3,7 @@ name: Update Shape Search Index
 # drawio-dev's trigger-mcp-index-update.yml dispatches drawio-release when a
 # release build has finished; the generator reads the released app.min.js from
 # app.diagrams.net, so the daily run is a fallback. A PR opens only when the
-# shapes changed.
+# shapes changed, and the workflow merges it itself (see the last step).
 on:
   schedule:
     - cron: "17 5 * * *"
@@ -52,3 +52,18 @@ jobs:
 
             Triggered by: `${{ github.event_name }}` ${{ github.event.client_payload.tag && format('(tag: {0})', github.event.client_payload.tag) || '' }}
           delete-branch: true
+
+      # Merge the index PR right away, but only while it changes nothing but
+      # the two generated files. main has no branch protection, so the
+      # workflow's own token may merge it.
+      - name: Merge the index PR
+        if: steps.diff.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          files=$(gh pr diff update-search-index --repo "$GITHUB_REPOSITORY" --name-only)
+          if echo "$files" | grep -vxE 'shape-search/search-index.json|shared/icon-table.js'; then
+            echo "The PR changes other files, not merging it."
+            exit 1
+          fi
+          gh pr merge update-search-index --repo "$GITHUB_REPOSITORY" --squash --delete-branch
