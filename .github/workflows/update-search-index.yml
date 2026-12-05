@@ -3,7 +3,8 @@ name: Update Shape Search Index
 # drawio-dev's trigger-mcp-index-update.yml dispatches drawio-release when a
 # release build has finished; the generator reads the released app.min.js from
 # app.diagrams.net, so the daily run is a fallback. A PR opens only when the
-# shapes changed.
+# shapes changed, and the workflow merges it itself while the new index passes
+# its check (see the last step).
 on:
   schedule:
     - cron: "17 5 * * *"
@@ -41,6 +42,7 @@ jobs:
           fi
 
       - name: Create pull request
+        id: cpr
         if: steps.diff.outputs.changed == 'true'
         uses: peter-evans/create-pull-request@v8
         with:
@@ -52,3 +54,37 @@ jobs:
 
             Triggered by: `${{ github.event_name }}` ${{ github.event.client_payload.tag && format('(tag: {0})', github.event.client_payload.tag) || '' }}
           delete-branch: true
+
+      # Merge the index PR right away, but only the PR the action left open,
+      # at the head it pushed, and only while that head changes nothing but
+      # the two generated files (a rename counts with both names) and its index
+      # passes shape-search/check-index.js against main's: generate-index.js
+      # writes what it caught when initPalettes throws, and every installed
+      # skill reads main's index. A failed check leaves the PR open for review.
+      # The shape-search tests run this step against a fake gh. main has no
+      # branch protection, so the workflow's own token may merge it.
+      - name: Merge the index PR
+        if: steps.cpr.outputs.pull-request-number != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ steps.cpr.outputs.pull-request-number }}
+          HEAD_SHA: ${{ steps.cpr.outputs.pull-request-head-sha }}
+        run: |
+          base=$(gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json baseRefName --jq .baseRefName)
+          others=$(gh api "repos/$GITHUB_REPOSITORY/compare/$base...$HEAD_SHA" \
+            --jq '[.files[] | (.filename, .previous_filename // empty)
+              | select(. != "shape-search/search-index.json" and . != "shared/icon-table.js")] | length')
+          if [ "$others" != 0 ]; then
+            echo "PR #$PR_NUMBER changes other files at $HEAD_SHA, not merging it."
+            exit 1
+          fi
+          # The index is above the contents API's 1 MB, so it comes raw.
+          index="repos/$GITHUB_REPOSITORY/contents/shape-search/search-index.json"
+          gh api -H 'Accept: application/vnd.github.raw+json' "$index?ref=$base" > "$RUNNER_TEMP/index-base.json"
+          gh api -H 'Accept: application/vnd.github.raw+json' "$index?ref=$HEAD_SHA" > "$RUNNER_TEMP/index-head.json"
+          if ! node shape-search/check-index.js "$RUNNER_TEMP/index-base.json" "$RUNNER_TEMP/index-head.json"; then
+            echo "PR #$PR_NUMBER's index at $HEAD_SHA fails the check, not merging it."
+            exit 1
+          fi
+          gh pr merge "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --squash --delete-branch \
+            --match-head-commit "$HEAD_SHA"
