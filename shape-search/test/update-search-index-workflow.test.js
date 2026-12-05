@@ -2,7 +2,7 @@
 // the way GitHub Actions does (its `if`, its `env`, its script in bash -eo
 // pipefail) against a fake gh that plays the repository's pull requests, and
 // checks that the step merges an index PR only at a head that changes nothing
-// but the two generated files.
+// but the two generated files, and only while that head's index is complete.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -12,8 +12,8 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-const WORKFLOW = path.join(path.dirname(fileURLToPath(import.meta.url)),
-  '..', '..', '.github', 'workflows', 'update-search-index.yml');
+const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+const WORKFLOW = path.join(ROOT, '.github', 'workflows', 'update-search-index.yml');
 const STEP = 'Merge the index PR';
 const REPO = 'jgraph/drawio-mcp';
 const HAS_JQ = spawnSync('jq', ['--version']).status === 0;
@@ -225,7 +225,9 @@ function interpolate(value, context)
 }
 
 // A gh that answers from a JSON state file: pull requests (number, headRef,
-// base, state, head) and commits (the files the compare API lists for a head).
+// base, state, head), commits (the files the compare API lists for a head)
+// and indexes (the text of search-index.json at a ref, which the contents API
+// returns raw only, as GitHub does for a file above 1 MB).
 // It logs every call, records merges, and can move a PR's head right before a
 // merge, as a push to its branch between the check and the merge would.
 const FAKE_GH = String.raw`
@@ -252,6 +254,24 @@ function option(name)
 {
   const i = args.indexOf(name);
   return i >= 0 ? args[i + 1] : undefined;
+}
+
+// gh api's endpoint: its one argument that is no option (each takes a value).
+function endpoint()
+{
+  for (let i = 1; i < args.length; i++)
+  {
+    if (args[i].startsWith('-'))
+    {
+      i++;
+    }
+    else
+    {
+      return args[i];
+    }
+  }
+
+  return '';
 }
 
 function findPr(selector)
@@ -355,9 +375,30 @@ if (args[0] === 'pr' && ['diff', 'view', 'merge'].includes(args[1]))
     state.merges.push({ number: pr.number, head: pr.head, base: pr.base });
   }
 }
+else if (args[0] === 'api' && /\/contents\//.test(endpoint()))
+{
+  const m = /^repos\/([^/]+\/[^/]+)\/contents\/([^?]+)\?ref=(.+)$/.exec(endpoint());
+
+  if (m == null || m[1] !== state.repo)
+  {
+    fail('fake gh: unexpected api call ' + args.join(' '));
+  }
+
+  if (!/^Accept: application\/vnd\.github\.raw(\+json)?$/.test(option('-H') || ''))
+  {
+    fail('gh: This API returns blobs up to 1 MB in size. The requested blob is too large to fetch via the API (HTTP 403)');
+  }
+
+  if (m[2] !== 'shape-search/search-index.json' || state.indexes[m[3]] == null)
+  {
+    fail('gh: Not Found (HTTP 404)');
+  }
+
+  process.stdout.write(state.indexes[m[3]]);
+}
 else if (args[0] === 'api')
 {
-  const m = /^repos\/([^/]+\/[^/]+)\/compare\/(.+)\.\.\.([^.]+)$/.exec(args[1] || '');
+  const m = /^repos\/([^/]+\/[^/]+)\/compare\/(.+)\.\.\.([^.]+)$/.exec(endpoint());
 
   if (m == null || m[1] !== state.repo)
   {
@@ -399,20 +440,24 @@ function runStep(context, world)
     fs.writeFileSync(path.join(bin, 'gh'), '#!/bin/sh\nexec "' + process.execPath +
       '" "$(dirname "$0")/gh.cjs" "$@"\n', { mode: 0o755 });
     const stateFile = path.join(dir, 'state.json');
-    fs.writeFileSync(stateFile, JSON.stringify(Object.assign({ repo: REPO, calls: [], merges: [] }, world)));
+    fs.writeFileSync(stateFile, JSON.stringify(Object.assign({ repo: REPO, calls: [], merges: [] },
+      world, { indexes: indexesFor(world) })));
     const script = path.join(dir, 'step.sh');
     fs.writeFileSync(script, step.run);
+    const temp = path.join(dir, 'runner-temp');
+    fs.mkdirSync(temp);
 
-    const env = { PATH: bin + path.delimiter + process.env.PATH, HOME: dir,
-      GITHUB_REPOSITORY: REPO, FAKE_GH_STATE: stateFile };
+    const env = { PATH: bin + path.delimiter + process.env.PATH, HOME: dir, TMPDIR: temp,
+      GITHUB_REPOSITORY: REPO, GITHUB_WORKSPACE: ROOT, RUNNER_TEMP: temp, FAKE_GH_STATE: stateFile };
 
     for (const key of Object.keys(step.env))
     {
       env[key] = interpolate(step.env[key], context);
     }
 
+    // A run step starts in the workspace, the checkout of main.
     const result = spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', script],
-      { cwd: dir, env: env, encoding: 'utf8' });
+      { cwd: ROOT, env: env, encoding: 'utf8' });
     const after = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
     return { ran: true, status: result.status, stdout: result.stdout, stderr: result.stderr,
       merges: after.merges, calls: after.calls };
@@ -434,6 +479,41 @@ function contextWith(cprOutputs)
       cpr: { outputs: cprOutputs, outcome: 'success', conclusion: 'success' }
     }
   };
+}
+
+// A generated index of count shapes, with the fields generate-index.js writes.
+function indexOf(count, change)
+{
+  const entries = [];
+
+  for (let i = 0; i < count; i++)
+  {
+    entries.push({ style: 'shape=mxgraph.test.s' + i + ';html=1;', w: 50, h: 40,
+      title: 'Shape ' + i, tags: 'test shape s' + i, type: 'vertex' });
+  }
+
+  if (change != null)
+  {
+    change(entries);
+  }
+
+  return JSON.stringify(entries, null, 2);
+}
+
+const MAIN_INDEX = indexOf(1000);
+
+// main's index, and at every head of the world a complete one with two new
+// shapes, unless the world gives that head's index itself.
+function indexesFor(world)
+{
+  const indexes = { main: MAIN_INDEX };
+
+  Object.keys(world.commits || {}).forEach(function(sha)
+  {
+    indexes[sha] = indexOf(1002);
+  });
+
+  return Object.assign(indexes, world.indexes);
 }
 
 const INDEX_ONLY = { files: [
@@ -542,4 +622,77 @@ test('does not merge another PR found by the branch name when the action opened 
   { prs: [openPr(160, 'a1', 'release-1.x')], commits: { a1: INDEX_ONLY } });
 
   assert.deepEqual(result.merges, [], 'merged a PR the action did not open: ' + describe(result));
+});
+
+// Claude's review of #142: the step checked only which files the PR changes,
+// never what they hold, while generate-index.js only warns when initPalettes
+// throws and writes the shapes it caught so far.
+for (const [title, index] of [
+  ['far fewer entries than main\'s, as when initPalettes threw partway through',
+    indexOf(400)],
+  ['text cut off, no valid JSON', indexOf(1002).slice(0, 5000)],
+  ['no list of shapes', JSON.stringify({ shapes: JSON.parse(indexOf(1002)) })],
+  ['no entries', '[]']].concat(['title', 'tags', 'w', 'h', 'style'].map(function(field)
+{
+  return ['entries without ' + field, indexOf(1002, function(entries)
+  {
+    for (let i = 0; i < entries.length; i += 7)
+    {
+      delete entries[i][field];
+    }
+  })];
+})).concat([
+  ['an entry whose w is a string', indexOf(1002, function(entries)
+  {
+    entries[3].w = '50';
+  })],
+  ['an entry whose style is empty', indexOf(1002, function(entries)
+  {
+    entries[3].style = '';
+  })],
+  ['far more entries without a title than main\'s', indexOf(1002, function(entries)
+  {
+    entries.forEach(function(entry)
+    {
+      entry.title = '';
+    });
+  })]]))
+{
+  test('does not merge a PR whose index has ' + title, { skip: !HAS_JQ && 'needs jq' }, function()
+  {
+    const result = runStep(contextWith(created(150, 'a1')),
+      { prs: [openPr(150, 'a1')], commits: { a1: INDEX_ONLY }, indexes: { a1: index } });
+
+    assert.deepEqual(result.merges, [], 'merged a broken index: ' + describe(result));
+    assert.notEqual(result.status, 0, describe(result));
+    assert.match(result.stdout + result.stderr, /Index check: /, 'failed without saying why: ' + describe(result));
+  });
+}
+
+test('merges a PR whose index lost a few entries, as a release that drops some shapes', { skip: !HAS_JQ && 'needs jq' }, function()
+{
+  const result = runStep(contextWith(created(150, 'a1')),
+    { prs: [openPr(150, 'a1')], commits: { a1: INDEX_ONLY }, indexes: { a1: indexOf(960) } });
+
+  assert.equal(result.status, 0, describe(result));
+  assert.deepEqual(result.merges, [{ number: 150, head: 'a1', base: 'main' }], describe(result));
+});
+
+test('checks the index at the head it merges, not at the branch', { skip: !HAS_JQ && 'needs jq' }, function()
+{
+  const result = runStep(contextWith(created(150, 'a1')),
+    { prs: [openPr(150, 'a1')], commits: { a1: INDEX_ONLY } });
+  const fetched = result.calls.filter(function(args)
+  {
+    return args[0] === 'api' && args.some(function(arg)
+    {
+      return /\/contents\//.test(arg);
+    });
+  }).map(function(args)
+  {
+    return args[args.length - 1].replace(/^.*\?ref=/, '');
+  });
+
+  assert.equal(result.status, 0, describe(result));
+  assert.deepEqual(fetched.sort(), ['a1', 'main'], describe(result));
 });
