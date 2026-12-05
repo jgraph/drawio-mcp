@@ -87,6 +87,12 @@ These and `create_drawio_file` are the only tools that read/write local files by
 
 **Use case**: Call `list_pages` first on any large multi-page file to find the page you need by name/index/id, then `get_page`/`set_page` to work on just that page instead of the whole file.
 
+## `get_editor_selection` (opt-in)
+
+- **Input**: `{ session?: string }`
+- **Output**: `{status: "ok", session: {id, title, unsavedChanges, lastActive}, page: {id, name, index}, selection: [{id, type, label, selected, parent?, source?, target?, metadata?}], editorVersion, omittedCells?, otherSessions?}`, or `{status: "editor session unavailable", reason, openUrl}`
+- **When**: the user points at something in the diagram open in the live editor page ("look at this", "which shape have I selected?"). Listed only with `DRAWIO_LIVE_EDITOR=on`; the page is served on 127.0.0.1 and embeds the draw.io editor. Labels are the editor's current ones, unsaved edits included; it never reads a saved file. Details in `mcp-tool-server/AGENTS.md`
+
 ## `get_drawio_reference`
 
 - **Input**: `{ format: "xml" | "mermaid" }`

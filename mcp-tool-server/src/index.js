@@ -9,6 +9,7 @@ import { layoutXml } from "./elk-pass.js";
 import { assertPagePath, assertCanCreate, createDiagramFile, expandPages, listPageMeta, readPageXml, writePageXml } from "./pages.js";
 import { SHAPE_INDEX } from "./cdn-cache.js";
 import { loadShapeIndex } from "./shape-index.js";
+import { createLiveEditor, embedUrlFor, isLiveEditorEnabled, parseLiveEditorPort, DEFAULT_EMBED_URL } from "./live-editor.js";
 import { spawn } from "child_process";
 import { existsSync, readFileSync, writeFileSync, unlinkSync } from "fs";
 import { join, dirname } from "path";
@@ -962,6 +963,67 @@ tools.push({
   },
 });
 
+// DRAWIO_LIVE_EDITOR=on serves a draw.io editor page on 127.0.0.1 and adds
+// get_editor_selection, which reads the selection in that editor (#130).
+// Off by default: nothing listens and the tool isn't listed.
+// DRAWIO_LIVE_EDITOR_PORT fixes the port (default: any free port).
+// A DRAWIO_BASE_URL the editor page can't embed (not an absolute http(s) URL;
+// the other tools only append to it) keeps the server and its other tools
+// running: nothing listens and get_editor_selection says why.
+function liveEditorOptions()
+{
+  const options =
+  {
+    port: parseLiveEditorPort(process.env.DRAWIO_LIVE_EDITOR_PORT),
+    log: function(message) { console.error(message); },
+  };
+
+  try
+  {
+    options.embedUrl = embedUrlFor(process.env.DRAWIO_BASE_URL || DEFAULT_EMBED_URL);
+  }
+  catch (error)
+  {
+    options.configError = error.message;
+  }
+
+  return options;
+}
+
+const LIVE_EDITOR = isLiveEditorEnabled(process.env.DRAWIO_LIVE_EDITOR) ?
+  createLiveEditor(liveEditorOptions()) : null;
+
+if (LIVE_EDITOR != null)
+{
+  tools.push({
+    name: "get_editor_selection",
+    description:
+      "Reads what the user has selected right now in the live draw.io editor this server " +
+      "serves on localhost. Use it when the user points at something in the diagram they have " +
+      "open there (\"look at this\", \"which shape have I selected?\"). Returns the editor " +
+      "session, the page (id and name) and every selected cell with its id, type, current " +
+      "label (edits not yet saved to a file included), its container and, for connectors, " +
+      "source and target with their labels. Read-only. Nothing selected returns an empty " +
+      "selection. Without a connected editor the result says \"editor session unavailable\" " +
+      "and gives the link the user opens to start one; it never reads a saved file instead. " +
+      "With several editor tabs open it reads the one the user used last; pass session to " +
+      "read another.",
+    annotations: { title: "Get editor selection", readOnlyHint: true, openWorldHint: false },
+    inputSchema:
+    {
+      type: "object",
+      properties:
+      {
+        session:
+        {
+          type: "string",
+          description: "Optional editor session id from an earlier result; default: the session the user used last.",
+        },
+      },
+    },
+  });
+}
+
 // Create the MCP server
 const server = new Server(
   {
@@ -989,6 +1051,11 @@ server.setRequestHandler(CallToolRequestSchema, async (request) =>
 
   try
   {
+    if (name === "get_editor_selection" && LIVE_EDITOR != null)
+    {
+      return { content: [{ type: "text", text: formatEditorSelection(await LIVE_EDITOR.getSelection(args || {})) }] };
+    }
+
     if (name === "get_drawio_reference")
     {
       const format = args?.format;
@@ -1306,9 +1373,43 @@ server.setRequestHandler(CallToolRequestSchema, async (request) =>
   }
 });
 
+// get_editor_selection's result: the JSON, after one sentence for the cases a
+// model might otherwise misread (unavailable, nothing selected).
+function formatEditorSelection(result)
+{
+  let lead = "";
+
+  if (result.status !== "ok")
+  {
+    lead = "Editor session unavailable: " + result.reason + ". Nothing was read from a saved file. " +
+      (result.openUrl != null ? "To connect an editor, the user opens openUrl in a browser, opens " +
+        "or draws the diagram there (Open file… loads a .drawio file), selects the shapes and asks again.\n\n" : "\n\n");
+  }
+  else if (result.selection.length === 0)
+  {
+    lead = "Nothing is selected in the editor.\n\n";
+  }
+  else if (result.omittedCells != null)
+  {
+    lead = "The selection has " + (result.selection.length + result.omittedCells) + " cells; the first " +
+      result.selection.length + " are listed, the selected ones first.\n\n";
+  }
+
+  return lead + JSON.stringify(result);
+}
+
 // Start the server
 async function main()
 {
+  if (LIVE_EDITOR != null)
+  {
+    LIVE_EDITOR.start();
+
+    // The page server would keep the process alive after the client is gone.
+    process.stdin.on("end", function() { LIVE_EDITOR.stop(); });
+    process.stdin.on("close", function() { LIVE_EDITOR.stop(); });
+  }
+
   const transport = new StdioServerTransport();
   await server.connect(transport);
   console.error("Draw.io MCP server running on stdio");

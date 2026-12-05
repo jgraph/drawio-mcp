@@ -30,7 +30,7 @@ Most subdirectories have their own `AGENTS.md` with implementation details. Ever
 ## Details, read only when needed
 
 - `docs/app-server-tools.md` — the MCP App Server's tools (`create_diagram`, `create_semantic_diagram`, `search_shapes`, `get_drawio_reference`): inputs, outputs and every pass an XML diagram goes through. Read it before changing those tools, their descriptions or results, or the `shared/` passes they run.
-- `docs/tool-server-tools.md` — the MCP Tool Server's tools (`open_drawio_*`, `create_drawio_file`, `search_shapes`, `list_pages` / `get_page` / `set_page`, `get_drawio_reference`), the quick decision guide and best practices for LLMs using them, and the troubleshooting table. Read it before changing those tools or their descriptions, or when a generated diagram fails.
+- `docs/tool-server-tools.md` — the MCP Tool Server's tools (`open_drawio_*`, `create_drawio_file`, `search_shapes`, `list_pages` / `get_page` / `set_page`, `get_drawio_reference`, the opt-in `get_editor_selection`), the quick decision guide and best practices for LLMs using them, and the troubleshooting table. Read it before changing those tools or their descriptions, or when a generated diagram fails.
 
 ## Shared References (Single Source of Truth)
 

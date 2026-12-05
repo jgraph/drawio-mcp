@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>draw.io live editor</title>
+<style>
+  html, body { margin: 0; height: 100%; font: 13px system-ui, sans-serif; color: #1f2328; background: #fff; }
+  body { display: flex; flex-direction: column; }
+  #bar { display: flex; align-items: center; gap: 10px; padding: 6px 10px; border-bottom: 1px solid #d0d7de; background: #f6f8fa; }
+  #bar strong { font-weight: 600; }
+  #status { flex: 1; color: #57606a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #status.lost { color: #cf222e; }
+  button { font: inherit; padding: 3px 10px; border: 1px solid #d0d7de; border-radius: 6px; background: #fff; cursor: pointer; }
+  button:disabled { opacity: 0.5; cursor: default; }
+  #file { display: none; }
+  #editor { flex: 1; width: 100%; border: 0; }
+  @media (prefers-color-scheme: dark)
+  {
+    html, body { color: #e6edf3; background: #0d1117; }
+    #bar { background: #161b22; border-color: #30363d; }
+    #status { color: #8b949e; }
+    #status.lost { color: #f85149; }
+    button { color: #e6edf3; background: #21262d; border-color: #30363d; }
+  }
+</style>
+</head>
+<body>
+<div id="bar">
+  <strong>draw.io live editor</strong>
+  <span id="status">Connecting…</span>
+  <button id="open" type="button" disabled>Open file…</button>
+  <button id="download" type="button" disabled>Download .drawio</button>
+  <input id="file" type="file" accept=".drawio,.xml,.svg,.png">
+</div>
+<iframe id="editor" title="draw.io editor"></iframe>
+<script type="application/json" id="config">__CONFIG__</script>
+<script src="/page.js"></script>
+</body>
+</html>
