@@ -361,6 +361,50 @@ describe("the live editor bridge", function()
     }
   });
 
+  test("a tab that reconnects keeps its last use: reconnecting is not use", async function()
+  {
+    await sessionsSettled(editor, 0);
+    const used = await openTab(editor);
+    const background = await openTab(editor);
+    let reconnected = null;
+
+    try
+    {
+      // The user works in the first tab; then the other one's stream drops
+      // (sleep, a network change) and it reconnects with its session id, as
+      // the page does
+      await new Promise(function(done) { setTimeout(done, 5); });
+      assert.equal((await post(editor, "/activity", { session: used.session })).status, 200);
+      background.close();
+      await sessionsSettled(editor, 1);
+      await new Promise(function(done) { setTimeout(done, 5); });
+      reconnected = await openTab(editor, { session: background.session });
+      assert.equal(reconnected.session, background.session);
+
+      // Nobody answers here: the result names the session that was asked
+      const result = await editor.getSelection({});
+      assert.equal(result.session, used.session);
+
+      // The page reports its title and changes on every hello, which is no use either
+      assert.equal((await post(editor, "/state",
+        { session: reconnected.session, title: "notes.drawio", unsaved: true })).status, 200);
+      const listed = await editor.getSelection({ session: "00000000" });
+      const info = listed.sessions.find(function(entry) { return entry.id === background.session; });
+      assert.equal(info.title, "notes.drawio");
+      assert.equal(info.unsavedChanges, true);
+      assert.equal((await editor.getSelection({})).session, used.session);
+    }
+    finally
+    {
+      used.close();
+
+      if (reconnected != null)
+      {
+        reconnected.close();
+      }
+    }
+  });
+
   test("a tab that doesn't answer, or closes, makes the session unavailable", async function()
   {
     const silent = await openTab(editor);
@@ -399,6 +443,41 @@ describe("the live editor bridge", function()
 
       assert.equal(result.status, UNAVAILABLE);
       assert.equal(result.reason, "the editor is still loading");
+    }
+    finally
+    {
+      tab.close();
+    }
+  });
+
+  test("an editor without the JSON export is unavailable, not an empty selection", async function()
+  {
+    const tab = await openTab(editor);
+
+    try
+    {
+      // An older draw.io (DRAWIO_BASE_URL) answers the export requests
+      // without a JSON export: nothing, its XML, or half of it
+      const replies =
+      [
+        {},
+        { selection: "<mxfile/>", page: "<mxfile/>" },
+        { selection: selectionExport(LABELS, ["a"]), page: "<mxfile/>" },
+        { selection: { version: "21.0.0" }, page: pageExport(LABELS) },
+      ];
+
+      for (const reply of replies)
+      {
+        const pending = editor.getSelection({});
+        const request = await tab.next();
+        await post(editor, "/reply", Object.assign({ session: tab.session, id: request.data.id }, reply));
+        const result = await pending;
+
+        assert.equal(result.status, UNAVAILABLE, JSON.stringify(reply));
+        assert.match(result.reason, /JSON export/);
+        assert.equal(result.session, tab.session);
+        assert.equal(result.selection, undefined);
+      }
     }
     finally
     {
@@ -566,13 +645,19 @@ describe("settings", function()
 
 // The page itself (src/live-editor/page.js) in a stub of the browser: the
 // editor frame is a window that records what the page posts to it, and the
-// file picker hands over a file whose text the stub FileReader returns.
+// file picker hands over a file whose text the stub FileReader returns. The
+// page's event streams and requests are recorded too; options.fetch answers
+// the requests, and with options.manualTimers the test runs the page's
+// timers itself (runTimers).
 function loadEditorPage(options = {})
 {
   const source = readFileSync(fileURLToPath(new URL("../src/live-editor/page.js", import.meta.url)), "utf8");
   const listeners = {};
   const posted = [];
   const confirms = [];
+  const sources = [];
+  const requests = [];
+  let timers = [];
   const editorWindow =
   {
     postMessage: function(data)
@@ -619,8 +704,13 @@ function loadEditorPage(options = {})
     JSON,
     Promise,
     URLSearchParams,
-    setTimeout,
-    clearTimeout,
+    setTimeout: options.manualTimers ? function(fn, ms)
+    {
+      timers.push({ fn, ms });
+
+      return timers.length;
+    } : setTimeout,
+    clearTimeout: options.manualTimers ? function() {} : clearTimeout,
     location: { hash: "#token=" + "ab".repeat(24), pathname: "/" },
     history: { replaceState: function() {} },
     sessionStorage:
@@ -644,14 +734,26 @@ function loadEditorPage(options = {})
 
       return options.confirm === true;
     },
-    fetch: function()
+    fetch: function(url, init)
     {
-      return Promise.resolve({ status: 200 });
+      requests.push({ url, body: (init && init.body != null) ? JSON.parse(init.body) : null });
+
+      return options.fetch ? options.fetch(url, init) : Promise.resolve({ status: 200 });
     },
-    EventSource: function()
+    EventSource: function(url)
     {
-      this.addEventListener = function() {};
+      const handlers = {};
+      this.url = url;
+      this.addEventListener = function(type, handler)
+      {
+        handlers[type] = handler;
+      };
       this.close = function() {};
+      this.fire = function(type, data)
+      {
+        handlers[type]({ data: JSON.stringify(data) });
+      };
+      sources.push(this);
     },
     FileReader: function()
     {
@@ -670,6 +772,18 @@ function loadEditorPage(options = {})
   return {
     posted,
     confirms,
+    sources,
+    requests,
+    status: elements.status,
+    // Runs the timers set so far (not the ones they set) and returns their delays.
+    runTimers: function()
+    {
+      const due = timers;
+      timers = [];
+      due.forEach(function(timer) { timer.fn(); });
+
+      return due.map(function(timer) { return timer.ms; });
+    },
     fromEditor: function(message)
     {
       listeners.message({ source: editorWindow, origin: "https://embed.diagrams.net", data: JSON.stringify(message) });
@@ -724,6 +838,91 @@ describe("the live editor page", function()
 
     assert.equal(page.confirms.length, 1);
     assert.deepEqual(page.posted.at(-1), { xml: other, action: "load", autosave: 1, title: "other.drawio" });
+  });
+
+  // Lets the page's promise callbacks run.
+  function settle()
+  {
+    return new Promise(function(done) { setImmediate(done); });
+  }
+
+  function paths(page)
+  {
+    return page.requests.map(function(request) { return request.url.split("?")[0]; });
+  }
+
+  test("says the MCP server is gone when nothing answers on its port any more", async function()
+  {
+    // Restarted, the server listens on another free port, so a ping to the
+    // old one fails like a network error instead of answering 403
+    const page = loadEditorPage({ manualTimers: true, fetch: function()
+    {
+      return Promise.reject(new TypeError("Failed to fetch"));
+    } });
+    page.sources[0].fire("hello", { session: "0a1b2c3d" });
+    let waited = 0;
+
+    for (let i = 0; i < 20 && !/restarted/.test(page.status.textContent); i++)
+    {
+      page.sources.at(-1).onerror();
+      await settle();
+
+      if (!/restarted/.test(page.status.textContent))
+      {
+        waited += page.runTimers().reduce(function(sum, ms) { return sum + ms; }, 0);
+      }
+    }
+
+    assert.equal(page.status.textContent, "Disconnected: the MCP server stopped or restarted. " +
+      "Download your diagram, then open the new live editor link from the assistant and open the file there.");
+    assert.equal(page.status.className, "lost");
+    assert.ok(waited <= 10000, "gave up after " + waited + " ms");
+
+    // It still tries now and then, in case the server comes back
+    const streams = page.sources.length;
+    page.runTimers();
+    assert.equal(page.sources.length, streams + 1);
+  });
+
+  test("says the MCP server restarted as soon as a new one answers on the same port", async function()
+  {
+    const page = loadEditorPage({ manualTimers: true, fetch: function()
+    {
+      return Promise.resolve({ status: 403 });
+    } });
+    page.sources[0].fire("hello", { session: "0a1b2c3d" });
+    page.sources[0].onerror();
+    await settle();
+
+    assert.match(page.status.textContent, /^Disconnected: the MCP server restarted\./);
+    assert.equal(page.status.className, "lost");
+    assert.deepEqual(page.runTimers(), []);
+  });
+
+  test("a dropped stream reconnects with its session, and a reconnect is not use", async function()
+  {
+    const page = loadEditorPage({ manualTimers: true, fetch: function()
+    {
+      return Promise.resolve({ status: 204 });
+    } });
+    page.sources[0].fire("hello", { session: "0a1b2c3d" });
+    page.sources[0].onerror();
+    await settle();
+    page.runTimers();
+
+    assert.equal(page.sources.length, 2);
+    assert.match(page.sources[1].url, /&session=0a1b2c3d$/);
+    page.sources[1].fire("hello", { session: "0a1b2c3d" });
+    await settle();
+
+    assert.match(page.status.textContent, /^Session 0a1b2c3d/);
+    assert.ok(paths(page).indexOf("/activity") < 0, "a hello is not use: " + paths(page).join(", "));
+    assert.deepEqual(page.requests.filter(function(request) { return request.url.startsWith("/state?"); })
+      .map(function(request) { return request.body; }),
+    [
+      { session: "0a1b2c3d", title: "Untitled", unsaved: false },
+      { session: "0a1b2c3d", title: "Untitled", unsaved: false },
+    ]);
   });
 });
 

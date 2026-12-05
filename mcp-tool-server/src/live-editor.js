@@ -34,6 +34,9 @@ const SESSION_ID = /^[0-9a-f]{8}$/;
 const MAX_BODY_BYTES = 32 * 1024 * 1024;
 const KEEPALIVE_MS = 25000;
 
+// The last use of this many closed sessions is kept for a tab that reconnects.
+const MAX_CLOSED_SESSIONS = 100;
+
 export const UNAVAILABLE = "editor session unavailable";
 
 // At most this many cells in a result: Select All on a large diagram would
@@ -205,6 +208,13 @@ export function composeSelection(selectionExport, pageExport, limit = MAX_SELECT
   return result;
 }
 
+// The editor's JSON export ({version, pages: [{id, name, cells}]}), as
+// opposed to nothing or the XML an editor without it may answer.
+function isJsonExport(value)
+{
+  return value != null && typeof value === "object" && Array.isArray(value.pages);
+}
+
 export function createLiveEditor(options = {})
 {
   const host = "127.0.0.1";
@@ -220,6 +230,9 @@ export function createLiveEditor(options = {})
   const pageScript = readAsset("page.js");
 
   const sessions = new Map();
+  // The last use of sessions whose stream closed, for a tab that reconnects:
+  // reconnecting is no use, so it doesn't make the tab the one read.
+  const closedSessions = new Map();
   let server = null;
   let port = 0;
   let startError = null;
@@ -355,6 +368,8 @@ export function createLiveEditor(options = {})
   function openEvents(req, res, url)
   {
     let id = url.searchParams.get("session");
+    // Opening a tab counts as use; a tab that reconnects keeps its last use
+    let lastActive = Date.now();
 
     if (id == null || !SESSION_ID.test(id) || sessions.has(id))
     {
@@ -362,7 +377,12 @@ export function createLiveEditor(options = {})
       {
         id = randomBytes(4).toString("hex");
       }
-      while (sessions.has(id));
+      while (sessions.has(id) || closedSessions.has(id));
+    }
+    else if (closedSessions.has(id))
+    {
+      lastActive = closedSessions.get(id);
+      closedSessions.delete(id);
     }
 
     const session =
@@ -372,7 +392,7 @@ export function createLiveEditor(options = {})
       title: "Untitled",
       unsaved: false,
       connectedAt: Date.now(),
-      lastActive: Date.now(),
+      lastActive,
       pending: new Map(),
     };
 
@@ -402,6 +422,12 @@ export function createLiveEditor(options = {})
       if (sessions.get(id) === session)
       {
         sessions.delete(id);
+        closedSessions.set(id, session.lastActive);
+
+        if (closedSessions.size > MAX_CLOSED_SESSIONS)
+        {
+          closedSessions.delete(closedSessions.keys().next().value);
+        }
       }
 
       for (const pending of session.pending.values())
@@ -418,7 +444,8 @@ export function createLiveEditor(options = {})
   {
     const url = new URL(req.url, "http://" + host + ":" + port);
     const path = url.pathname;
-    const api = path === "/events" || path === "/reply" || path === "/activity" || path === "/ping";
+    const api = path === "/events" || path === "/reply" || path === "/activity" || path === "/state" ||
+      path === "/ping";
 
     if (!checkRequest(req, api))
     {
@@ -508,9 +535,15 @@ export function createLiveEditor(options = {})
 
     updateSession(session, body);
 
-    if (path === "/activity")
+    // Use of the tab (focus, an edit, a file opened); /state only reports the
+    // title and changes, as the page does on connecting
+    if (path === "/activity" || path === "/state")
     {
-      session.lastActive = Date.now();
+      if (path === "/activity")
+      {
+        session.lastActive = Date.now();
+      }
+
       sendJson(res, 200, { ok: true });
 
       return;
@@ -679,6 +712,17 @@ export function createLiveEditor(options = {})
     if (reply.error != null)
     {
       const result = unavailable(String(reply.error));
+      result.session = session.id;
+
+      return result;
+    }
+
+    // An editor without embed mode's JSON export (an older draw.io through
+    // DRAWIO_BASE_URL) answers something else: that is no empty selection
+    if (!isJsonExport(reply.selection) || !isJsonExport(reply.page))
+    {
+      const result = unavailable("the editor answered without a JSON export of the selection " +
+        "(a draw.io too old for get_editor_selection? DRAWIO_BASE_URL must name a current one)");
       result.session = session.id;
 
       return result;

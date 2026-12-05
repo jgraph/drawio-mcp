@@ -22,6 +22,12 @@
   var requestCounter = 0;
   var pending = {};
   var activityTimer = null;
+  var failedPings = 0;
+
+  // A ping that reaches no server: on a free port, a restarted server listens
+  // on another one, so the old port never answers 403. After this many in a
+  // row (about 4 s) the server is taken as gone.
+  var MAX_FAILED_PINGS = 3;
 
   // Keeps the token out of the address bar, history and bookmarks, and in
   // this tab's session storage, so a reload still connects.
@@ -309,12 +315,16 @@
     var source = new EventSource(api("/events") +
       (sessionId != null ? "&session=" + encodeURIComponent(sessionId) : ""));
 
+    // Connecting, or reconnecting after a drop, is no use of the tab: the
+    // page only reports its title and changes (the server counts a new
+    // session as used, a reconnected one keeps its last use).
     source.addEventListener("hello", function(evt)
     {
       sessionId = JSON.parse(evt.data).session;
       lost = false;
+      failedPings = 0;
       connectedStatus();
-      post("/activity", {});
+      post("/state", {});
     });
 
     source.addEventListener("request", function(evt)
@@ -328,13 +338,17 @@
     });
 
     // A lost connection is retried with the same session id. A link of an
-    // earlier server (restarted, new token) can't connect again.
+    // earlier server (restarted, new token) can't connect again: a server on
+    // the same port says so with 403, and a port where nothing answers any
+    // more means the server stopped or moved to another port.
     source.onerror = function()
     {
       source.close();
 
       fetch(api("/ping"), { credentials: "omit" }).then(function(response)
       {
+        failedPings = 0;
+
         if (response.status === 403)
         {
           lost = true;
@@ -348,8 +362,21 @@
         }
       }, function()
       {
-        setStatus("Reconnecting to the MCP server…", true);
-        setTimeout(connect, 2000);
+        failedPings++;
+
+        if (failedPings >= MAX_FAILED_PINGS)
+        {
+          // Still tried now and then: a server that comes back takes the tab again
+          lost = true;
+          setStatus("Disconnected: the MCP server stopped or restarted. Download your diagram, then open " +
+            "the new live editor link from the assistant and open the file there.", true);
+          setTimeout(connect, 5000);
+        }
+        else
+        {
+          setStatus("Reconnecting to the MCP server…", true);
+          setTimeout(connect, 2000);
+        }
       });
     };
   }
