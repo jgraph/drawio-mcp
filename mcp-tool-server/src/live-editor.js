@@ -141,7 +141,9 @@ export function composeSelection(selectionExport, pageExport, limit = MAX_SELECT
       continue;
     }
 
-    const entry = { id: String(cell.id), type: cell.type || "node" };
+    // The export says "group" for a cell that is neither a shape nor a
+    // connector; the tool, like the app server's viewer, only knows the two
+    const entry = { id: String(cell.id), type: (cell.type === "edge") ? "edge" : "node" };
 
     entry.label = (cell.label != null) ? cell.label : "";
     entry.selected = cell.parent == null || !exported.has(String(cell.parent));
