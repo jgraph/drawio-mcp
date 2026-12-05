@@ -41,6 +41,7 @@ jobs:
           fi
 
       - name: Create pull request
+        id: cpr
         if: steps.diff.outputs.changed == 'true'
         uses: peter-evans/create-pull-request@v8
         with:
@@ -53,17 +54,25 @@ jobs:
             Triggered by: `${{ github.event_name }}` ${{ github.event.client_payload.tag && format('(tag: {0})', github.event.client_payload.tag) || '' }}
           delete-branch: true
 
-      # Merge the index PR right away, but only while it changes nothing but
-      # the two generated files. main has no branch protection, so the
-      # workflow's own token may merge it.
+      # Merge the index PR right away, but only the PR the action left open,
+      # at the head it pushed, and only while that head changes nothing but
+      # the two generated files (a rename counts with both names). The
+      # shape-search tests run this step against a fake gh. main has no branch
+      # protection, so the workflow's own token may merge it.
       - name: Merge the index PR
-        if: steps.diff.outputs.changed == 'true'
+        if: steps.cpr.outputs.pull-request-number != ''
         env:
           GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ steps.cpr.outputs.pull-request-number }}
+          HEAD_SHA: ${{ steps.cpr.outputs.pull-request-head-sha }}
         run: |
-          files=$(gh pr diff update-search-index --repo "$GITHUB_REPOSITORY" --name-only)
-          if echo "$files" | grep -vxE 'shape-search/search-index.json|shared/icon-table.js'; then
-            echo "The PR changes other files, not merging it."
+          base=$(gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json baseRefName --jq .baseRefName)
+          others=$(gh api "repos/$GITHUB_REPOSITORY/compare/$base...$HEAD_SHA" \
+            --jq '[.files[] | (.filename, .previous_filename // empty)
+              | select(. != "shape-search/search-index.json" and . != "shared/icon-table.js")] | length')
+          if [ "$others" != 0 ]; then
+            echo "PR #$PR_NUMBER changes other files at $HEAD_SHA, not merging it."
             exit 1
           fi
-          gh pr merge update-search-index --repo "$GITHUB_REPOSITORY" --squash --delete-branch
+          gh pr merge "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --squash --delete-branch \
+            --match-head-commit "$HEAD_SHA"
