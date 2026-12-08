@@ -17,7 +17,7 @@ This repository offers four approaches for integrating draw.io with AI assistant
 | **Requires installation** | No (hosted at `mcp.draw.io`) | Yes (npm package) | One-line plugin install (draw.io Desktop only for PNG/SVG/PDF export) | No — just paste instructions |
 | **Supports XML, CSV, Mermaid** | ✅ All three, and PlantUML | ✅ All three | XML and Mermaid (Mermaid converted by draw.io Desktop or an installed Chrome, Edge or Chromium) | ✅ All three |
 | **Editable in draw.io** | Via "Open in draw.io" button | ✅ Directly | ✅ Directly | Via link |
-| **Works with** | Claude.ai, ChatGPT, VS Code, Cursor, GitHub Copilot CLI, any MCP Apps host | Claude Desktop, Cursor, OpenCode, Gemini CLI, any MCP client | Claude Code, Codex CLI, GitHub Copilot, Cursor, Antigravity, OpenCode | Claude.ai (with Projects) |
+| **Works with** | Claude.ai, ChatGPT, VS Code, Grok Build (formerly Cursor), GitHub Copilot CLI, any MCP Apps host | Claude Desktop, Grok Build (formerly Cursor), OpenCode, Gemini CLI, any MCP client | Claude Code, Codex CLI, GitHub Copilot, Grok Build (Desktop & TUI), Antigravity, OpenCode | Claude.ai (with Projects) |
 | **Best for** | Inline previews in chat | Local desktop workflows | Local development workflows | Quick setup, no install needed |
 
 ### Mermaid in, editable draw.io out
@@ -56,7 +56,7 @@ The official hosted endpoint is available at:
 https://mcp.draw.io/mcp
 ```
 
-Add this URL as a remote MCP server in Claude.ai, ChatGPT, VS Code (GitHub Copilot), Cursor, GitHub Copilot CLI, or any MCP Apps-compatible host — no installation required. On Claude.ai, draw.io is also listed in the [connector directory](https://claude.ai/directory/draw-io) and can be added from there in one click; in ChatGPT and Codex, in the [plugin directory](https://chatgpt.com/plugins/plugin_asdk_app_6abea666ca5081919375ed8d1d38da95). In Cursor (≥ 2.6), diagrams render inline in the Agent chat ([one-click install](https://cursor.com/en/install-mcp?name=drawio&config=eyJ1cmwiOiJodHRwczovL21jcC5kcmF3LmlvL21jcCJ9)); on older builds, use the stdio [`@drawio/mcp`](mcp-tool-server/README.md) tool server instead. In GitHub Copilot CLI, run `copilot mcp add --transport http drawio https://mcp.draw.io/mcp`; a terminal can't show diagrams inline, so it gets a link that opens each diagram in draw.io.
+Add this URL as a remote MCP server in Claude.ai, ChatGPT, VS Code (GitHub Copilot), Grok Build (formerly Cursor), GitHub Copilot CLI, or any MCP Apps-compatible host — no installation required. On Claude.ai, draw.io is also listed in the [connector directory](https://claude.ai/directory/draw-io) and can be added from there in one click; in ChatGPT and Codex, in the [plugin directory](https://chatgpt.com/plugins/plugin_asdk_app_6abea666ca5081919375ed8d1d38da95). In Grok Build Desktop (formerly Cursor ≥ 2.6), diagrams render inline in the Agent chat ([one-click install](https://cursor.com/en/install-mcp?name=drawio&config=eyJ1cmwiOiJodHRwczovL21jcC5kcmF3LmlvL21jcCJ9)); on older Cursor builds, use the stdio [`@drawio/mcp`](mcp-tool-server/README.md) tool server instead. In Grok Build TUI, run `grok mcp add --transport http drawio https://mcp.draw.io/mcp`, or in GitHub Copilot CLI, run `copilot mcp add --transport http drawio https://mcp.draw.io/mcp`; a terminal can't show diagrams inline, so it gets a link that opens each diagram in draw.io.
 
 You can also run the server locally via Node.js or the [`jgraph/drawio-mcp`](https://hub.docker.com/r/jgraph/drawio-mcp) Docker image, or deploy your own instance to Cloudflare Workers. Self-hosted, it listens on loopback only, checks the `Origin` header against DNS rebinding and can require a bearer token (`AUTH_TOKEN`), which a machine shared with other users or agents needs; publish the Docker port as `-p 127.0.0.1:3001:3001`, since a plain `-p 3001:3001` bypasses ufw and firewalld ([Security](mcp-app-server/README.md#security)).
 
@@ -120,7 +120,7 @@ CFO,CEO
 
 **[Full documentation →](mcp-app-server/README.md)**
 
-> **Note:** Diagrams appear inline in hosts that support the MCP Apps extension, such as Claude.ai, ChatGPT, VS Code with GitHub Copilot and Cursor. In other hosts, such as GitHub Copilot CLI, the tool still works and answers with a link that opens the diagram in draw.io.
+> **Note:** Diagrams appear inline in hosts that support the MCP Apps extension, such as Claude.ai, ChatGPT, VS Code with GitHub Copilot and Grok Build Desktop (formerly Cursor). In other hosts, such as Grok Build TUI and GitHub Copilot CLI, the tool still works and answers with a link that opens the diagram in draw.io.
 
 ---
 
@@ -130,7 +130,7 @@ The original MCP server that opens diagrams directly in the draw.io editor. Supp
 
 Quick start: `npx @drawio/mcp`
 
-Setup instructions are available for Claude Desktop, Claude Code, VS Code (GitHub Copilot), Cursor (with one-click install), OpenCode, and Gemini CLI (as an extension of this repository).
+Setup instructions are available for Claude Desktop, Claude Code, VS Code (GitHub Copilot), Grok Build (Desktop with one-click install, and TUI), OpenCode, and Gemini CLI (as an extension of this repository).
 
 **[Full documentation →](mcp-tool-server/README.md)**
 
@@ -138,7 +138,7 @@ Setup instructions are available for Claude Desktop, Claude Code, VS Code (GitHu
 
 ## Assistant Plugins (Claude Code, Codex CLI, GitHub Copilot)
 
-The `drawio` skill packaged as a plugin for AI coding assistants (under [`plugins/`](plugins/README.md)): it generates native `.drawio` files, with optional export to PNG, SVG, or PDF (with embedded XML so the exported file remains editable in draw.io) — or a browser URL that opens the diagram directly in `app.diagrams.net`. The Claude Code and Cursor plugins also bundle the hosted MCP App Server, so diagrams show inline where the host supports it; the Codex and Copilot ports need no MCP setup. The same skill ships for four hosts:
+The `drawio` skill packaged as a plugin for AI coding assistants (under [`plugins/`](plugins/README.md)): it generates native `.drawio` files, with optional export to PNG, SVG, or PDF (with embedded XML so the exported file remains editable in draw.io) — or a browser URL that opens the diagram directly in `app.diagrams.net`. The Claude Code and Grok Build Desktop plugins also bundle the hosted MCP App Server, so diagrams show inline where the host supports it; the Codex, Copilot, Grok Build TUI, and Antigravity ports need no MCP setup. The same skill ships for these hosts:
 
 **Claude Code** ([full documentation →](plugins/claude-code/README.md)) — install from this repo's marketplace:
 
@@ -165,7 +165,14 @@ copilot plugin install drawio@drawio
 
 Other Copilot surfaces (VS Code agent mode, the coding agent, code review) load the same skill from a repo's `.github/skills/` directory instead — see the [plugin README](plugins/copilot/README.md).
 
-**Cursor** ([full documentation →](plugins/cursor/README.md)) — the same skill plus the hosted MCP App Server, so diagrams also render inline in Cursor's Agent chat. Install it from the Cursor Marketplace (**Customize** → **drawio** → **Install**), or copy `plugins/cursor` to `~/.cursor/plugins/local/drawio` and reload the window.
+**Grok Build Desktop (formerly Cursor)** ([full documentation →](plugins/cursor/README.md)) — the same skill plus the hosted MCP App Server, so diagrams also render inline in Grok Build's Agent chat. Install it from the Marketplace (**Customize** → **drawio** → **Install**), or copy `plugins/cursor` to `~/.cursor/plugins/local/drawio` and reload the window.
+
+**Grok Build TUI** ([full documentation →](plugins/grok-build/README.md)) — install from this repo's marketplace:
+
+```bash
+grok plugin marketplace add jgraph/drawio-mcp
+grok plugin install drawio --trust
+```
 
 **Antigravity** ([full documentation →](plugins/antigravity/README.md)) — install from the plugin's directory on GitHub:
 
@@ -223,7 +230,7 @@ nothing is sent.
 | **MCP App Server — hosted (`mcp.draw.io`)** | **Yes** — it is sent to the draw.io server as the MCP request. Self-host instead (below) to keep it local. |
 | **MCP App Server — self-hosted** (local Node, the `jgraph/drawio-mcp` Docker image, or your own Cloudflare) | No — processed by your server and embedded in HTML that renders client-side. |
 | **MCP Tool Server** (`@drawio/mcp`) | No — carried in the URL `#fragment`, which browsers do not transmit to the server. |
-| **Assistant Plugins** (Claude Code, Codex CLI, GitHub Copilot, Cursor, Antigravity) | No — written locally and exported by your local draw.io Desktop CLI. Without Desktop, Mermaid is converted in a local headless browser, which downloads only draw.io's scripts (viewer.diagrams.net) and fonts (Google Fonts); its `--link` fallback carries the Mermaid in the URL `#fragment`. The Claude Code and Cursor plugins also bundle the hosted App Server: diagrams drawn with it are sent to `mcp.draw.io` (row above). |
+| **Assistant Plugins** (Claude Code, Codex CLI, GitHub Copilot, Grok Build Desktop & TUI, Antigravity) | No — written locally and exported by your local draw.io Desktop CLI. Without Desktop, Mermaid is converted in a local headless browser, which downloads only draw.io's scripts (viewer.diagrams.net) and fonts (Google Fonts); its `--link` fallback carries the Mermaid in the URL `#fragment`. The Claude Code and Grok Build Desktop plugins also bundle the hosted App Server: diagrams drawn with it are sent to `mcp.draw.io` (row above). |
 
 By default the servers do not write diagram content to their logs — only request
 metadata (method, session, status, timing). The Cloudflare-hosted App Server logs

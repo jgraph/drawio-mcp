@@ -8,6 +8,7 @@ on:
       - "plugins/codex/drawio/skills/drawio/**"
       - "plugins/copilot/skills/drawio/**"
       - "plugins/cursor/skills/drawio/**"
+      - "plugins/grok-build/skills/drawio/**"
       - "plugins/antigravity/skills/drawio/**"
   pull_request:
     paths:
@@ -15,6 +16,7 @@ on:
       - "plugins/codex/drawio/skills/drawio/**"
       - "plugins/copilot/skills/drawio/**"
       - "plugins/cursor/skills/drawio/**"
+      - "plugins/grok-build/skills/drawio/**"
       - "plugins/antigravity/skills/drawio/**"
   workflow_dispatch:
 
@@ -37,6 +39,7 @@ jobs:
             "plugins/codex/drawio/skills/drawio" \
             "plugins/copilot/skills/drawio" \
             "plugins/cursor/skills/drawio" \
+            "plugins/grok-build/skills/drawio" \
             "plugins/antigravity/skills/drawio"; do
 
             if [ ! -d "$port" ]; then

@@ -1,18 +1,22 @@
-# Draw.io Plugin for Cursor
+# Draw.io Plugin for Grok Build Desktop (formerly Cursor)
 
-The official draw.io plugin for [Cursor](https://cursor.com). It bundles two things:
+The official draw.io plugin for [Grok Build Desktop](https://grok.com/news/cursor-is-now-grok-build)
+(formerly Cursor). It bundles two things:
 
 - **The hosted draw.io MCP server** (`https://mcp.draw.io/mcp`), so diagrams appear right in
-  Cursor's Agent chat as interactive draw.io diagrams you can zoom, pan, copy or open in the
-  draw.io editor (Cursor 2.6 or later).
+  Grok Build's Agent chat (IDE and Agents Window; formerly Cursor 2.6 or later) as interactive
+  draw.io diagrams you can zoom, pan, copy or open in the draw.io editor.
 - **The `drawio` skill**, which writes native `.drawio` files into your project when you ask for
   a file or an export: authored as **Mermaid** (converted to editable draw.io shapes and laid out by the draw.io desktop CLI or, without it, by draw.io's converter in a headless Chrome, Edge or Chromium) or as **draw.io XML**, with optional **ELK auto-layout**, export to PNG/SVG/PDF (with the
   diagram embedded, so the file stays editable in draw.io), or a browser URL that opens the
   diagram in `app.diagrams.net`.
 
-This is the Cursor port of the [Claude Code plugin](../claude-code/README.md); the skill is the
-same file, and the draw.io guidance itself is the shared single source of truth in
-[`shared/`](../../shared).
+For **Grok Build TUI** (`grok`), use the [Grok Build TUI plugin](../grok-build/README.md) instead.
+
+This is the Grok Build Desktop port of the [Claude Code plugin](../claude-code/README.md); the
+skill is the same file, and the draw.io guidance itself is the shared single source of truth in
+[`shared/`](../../shared). The `plugins/cursor/` directory and `.cursor-plugin/` manifest paths
+are kept for compatibility with Grok Build Desktop.
 
 ## How It Works
 
@@ -28,14 +32,15 @@ same file, and the draw.io guidance itself is the shared single source of truth 
 
 ## Prerequisites
 
-- [Cursor](https://cursor.com) 2.6 or later for inline diagrams in the chat
+- [Grok Build Desktop](https://grok.com/news/cursor-is-now-grok-build) (formerly Cursor 2.6 or
+  later) for inline diagrams in the chat
 - [draw.io Desktop](https://github.com/jgraph/drawio-desktop/releases) for ELK layout and
   PNG/SVG/PDF export. Not needed for inline diagrams, `.drawio` files or `url` output: without
   it, Mermaid files are converted in an installed Chrome, Edge or Chromium
 
 ## Installation
 
-### From the Cursor Marketplace
+### From the Marketplace
 
 Open **Customize** in the sidebar, find **drawio**, select **Install** and choose the project or
 user scope.
@@ -51,9 +56,9 @@ mkdir -p ~/.cursor/plugins/local
 cp -r drawio-mcp/plugins/cursor ~/.cursor/plugins/local/drawio
 ```
 
-Then run **Developer: Reload Window** (or restart Cursor) and check under **Customize** that the
-skill and the MCP server loaded. On Teams and Enterprise plans an admin may first need to allow
-**Allow Local Plugin Imports**.
+Then run **Developer: Reload Window** (or restart Grok Build) and check under **Customize** that
+the skill and the MCP server loaded. On Teams and Enterprise plans an admin may first need to
+allow **Allow Local Plugin Imports**.
 
 ### As a team marketplace (Teams and Enterprise)
 
@@ -79,6 +84,8 @@ exports with your local draw.io Desktop.
 
 ## Other Variants
 
+- **[Grok Build TUI Plugin](../grok-build/README.md)** — the same `drawio` skill for Grok Build
+  TUI (`grok`)
 - **[Claude Code Plugin](../claude-code/README.md)**, **[Codex Plugin](../codex/drawio/README.md)**
   and **[GitHub Copilot Plugin](../copilot/README.md)**: the same `drawio` skill for those hosts
 - **[MCP App Server](../../mcp-app-server/README.md)**: the inline viewer on its own, for any

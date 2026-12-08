@@ -142,7 +142,7 @@ jobs:
           password: ${{ secrets.DOCKERHUB_TOKEN }}
           repository: ${{ env.IMAGE }}
           # Docker Hub caps this at 100 bytes and truncates silently past it.
-          short-description: "The draw.io MCP server (create_diagram, search_shapes) for MCP Apps hosts like Claude.ai and Cursor"
+          short-description: "The draw.io MCP server (create_diagram, search_shapes) for MCP Apps hosts (Claude.ai, Grok Build)"
           readme-filepath: mcp-app-server/DOCKER_HUB.md
 
       - name: Summary
