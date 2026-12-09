@@ -62,7 +62,7 @@ points at this directory (`./plugins/grok-build`); the plugin's own manifest is
 Refresh the marketplace and update the installed plugin:
 
 ```bash
-grok plugin marketplace update drawio
+grok plugin marketplace update drawio-mcp
 grok plugin update drawio
 ```
 
