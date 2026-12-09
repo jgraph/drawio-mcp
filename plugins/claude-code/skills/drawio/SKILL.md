@@ -53,7 +53,7 @@ If the script finds no browser (exit code 3), `node <skill-folder>/scripts/merma
 
 ## ELK layout for XML
 
-The CLI's `--layout` step auto-positions XML-authored diagrams with the same ELK layouts as the editor's *Arrange ▸ Layout* menu and the draw.io MCP app server. Generate the cells with approximate (or even `0,0`) positions and get the graph *structure* — nodes and edges — right. Use `verticalFlow` / `horizontalFlow` for flow-style diagrams and `organic` for networks. Mermaid-authored diagrams are already laid out — don't add `--layout`.
+The CLI's `--layout` step auto-positions XML-authored diagrams with the same ELK layouts as the editor's *Arrange ▸ Layout* menu. Generate the cells with approximate (or even `0,0`) positions and get the graph *structure* — nodes and edges — right. Use `verticalFlow` / `horizontalFlow` for flow-style diagrams and `organic` for networks. Mermaid-authored diagrams are already laid out — don't add `--layout`.
 
 Lay out in place after you write the file (reading and overwriting the same path is supported), or combine layout with export in one call:
 
@@ -111,7 +111,7 @@ Check the user's request for a format preference. Examples:
 
 If no format is mentioned, produce the `.drawio` file and open it; the user can ask to export later.
 
-PNG, SVG and PDF are exported with `-e` (`--embed-diagram`): the file contains the full diagram XML, so opening it in draw.io recovers the editable diagram. `jpg` is lossy and can't embed the XML.
+PNG, SVG and PDF are exported with `-e` (`--embed-diagram`), so draw.io opens them as editable diagrams; `jpg` can't embed the XML.
 
 ## Browser URL output
 
@@ -131,7 +131,7 @@ console.log("https://app.diagrams.net/?grid=0&pv=0&border=10&edit=_blank#R" + en
 ' "DIAGRAM.drawio")
 ```
 
-This is the MCP Tool Server's XML link format. Don't use a `#create=` URL for XML: draw.io rewrites that hash after loading it, and when the rewrite differs from the link (it does for Node's `zlib` output, which isn't byte-identical to draw.io's pako) it asks "All changes will be lost!".
+Don't use a `#create=` URL for XML: draw.io rewrites that hash after loading it, and as Node's `zlib` output differs from draw.io's own, it then asks "All changes will be lost!".
 
 ### Opening the URL
 
@@ -152,7 +152,7 @@ printf '[InternetShortcut]\r\nURL=%s\r\n' "$URL" > "$TMPFILE"
 cmd.exe /c start "" "$(wslpath -w "$TMPFILE")"
 ```
 
-**Windows (native):** do **not** build the `.url` file with `echo URL=%URL%` — the `&` characters (`?grid=0&pv=0&...`) cut the shortcut short and the diagram is lost. Let Node write the file and open only its path, which never contains `&`:
+**Windows (native):** do **not** build the `.url` file with `echo URL=%URL%`: the URL's `&` characters cut the shortcut short and the diagram is lost. Let Node write the file and open only its path:
 
 ```bash
 TMPFILE=$(node -e '
@@ -173,7 +173,7 @@ Opened in browser: <URL>
 Local file: DIAGRAM.drawio
 ```
 
-Very large diagrams may exceed the browser's URL length limit (roughly 32K–2MB depending on the browser); then open the `.drawio` file locally instead.
+If a very large diagram exceeds the browser's URL length limit, open the `.drawio` file locally instead.
 
 ## draw.io CLI
 
@@ -199,17 +199,7 @@ DRAWIO_CMD="/mnt/c/Program Files/draw.io/draw.io.exe"
 
 Double-quote the path so the space in `Program Files` stays part of it. Do **not** wrap it in backticks — in bash that is command substitution, which would *execute* the binary instead of storing its path.
 
-If draw.io is installed in a non-default location, check common alternatives:
-
-```bash
-# Default install path
-"/mnt/c/Program Files/draw.io/draw.io.exe"
-
-# Per-user install (if the above does not exist)
-"/mnt/c/Users/$WIN_USER/AppData/Local/Programs/draw.io/draw.io.exe"
-```
-
-If neither exists, the install is on another drive or in a custom directory — scan the other mounted drives, then ask the registry:
+If the default path doesn't exist, try the per-user install `"/mnt/c/Users/$WIN_USER/AppData/Local/Programs/draw.io/draw.io.exe"`. If neither exists, the install is on another drive or in a custom directory:
 
 ```bash
 # Program Files on the other drives (D:, E:, …)
@@ -240,14 +230,7 @@ Call the binary inside the `.app`: a copy or symlink outside it dies with `Unabl
 
 #### Windows (native, non-WSL2)
 
-Check, in order — a missing PATH entry or a non-`C:` install drive is normal, not a sign that draw.io is missing:
-
-1. **PATH**: `where.exe draw.io` (note the dot — the executable is `draw.io.exe`, not `drawio.exe`)
-2. **Default install paths**: `C:\Program Files\draw.io\draw.io.exe`, then the per-user install `%LOCALAPPDATA%\Programs\draw.io\draw.io.exe`
-3. **The registry** uninstall entries, which record the directory the user picked
-4. **The other drives**: `Program Files\draw.io\draw.io.exe` on `D:`, `E:`, …
-
-Save this as `find-drawio.ps1` to run the whole chain at once — it prints the first executable it finds, and nothing at all if draw.io really is not installed:
+A missing PATH entry or a non-`C:` install drive is normal, not a sign that draw.io is missing. Save this as `find-drawio.ps1`: it checks PATH (the executable is `draw.io.exe`, with a dot), the default and per-user install paths, the registry's uninstall entries and `Program Files\draw.io` on every drive, in that order, and prints the first executable it finds, or nothing if draw.io really is not installed:
 
 ```powershell
 $c = @()
@@ -316,13 +299,13 @@ PDFs and `url` mode always use the platform's command:
 | WSL2 | `cmd.exe /c start "" "$(wslpath -w <file>)"` |
 | Windows | `start <file>` |
 
-On WSL2, `wslpath -w` turns the path into a Windows path, since `cmd.exe` can't resolve `/mnt/c/...`, and the empty `""` keeps `start` from reading the filename as a window title.
+On WSL2, `wslpath -w` gives `cmd.exe` a Windows path, and the empty `""` keeps `start` from reading the filename as a window title.
 
 ## File naming
 
 - Use a descriptive, lowercase, hyphenated name based on the content (e.g., `login-flow`, `database-schema`)
 - Exports use double extensions — `name.drawio.png`, `name.drawio.svg`, `name.drawio.pdf` — to signal the embedded diagram XML
-- For `url` mode, keep the `.drawio` file (no double extension) — the URL is a view/edit handle and the local file is the persistent copy
+- For `url` mode, the local copy is a plain `.drawio` file (no double extension)
 
 ## XML format
 
@@ -356,7 +339,7 @@ Every diagram must have this structure:
 
 ### Repair pass
 
-Run this right after writing XML to a `.drawio` file, before any layout, export or URL step. It fixes the mechanical slips that make draw.io reject a diagram: text around the diagram (a code fence, a sentence, a stray closing tag), `<` or a stray `&` inside an attribute value (an unescaped HTML label, "R&D", `&nbsp;`), and the default layer written as its own parent (`<mxCell id="1" parent="1"/>`, which hides everything). It changes nothing in a well-formed file, and needs only Node.js (skip it if `node` isn't installed). Replace `DIAGRAM.drawio` with the actual filename:
+Run this right after writing XML to a `.drawio` file, before any layout, export or URL step. It fixes the slips that make draw.io reject a diagram: text around the diagram (a code fence, a sentence, a stray closing tag), `<` or a stray `&` in an attribute value (an HTML label, "R&D", `&nbsp;`), and the default layer as its own parent (`<mxCell id="1" parent="1"/>`, which hides everything). It changes nothing in a well-formed file and needs only Node.js (skip it without `node`). Replace `DIAGRAM.drawio` with the actual filename:
 
 ```bash
 node -e '

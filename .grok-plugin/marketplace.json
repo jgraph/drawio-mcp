@@ -8,7 +8,6 @@
     {
       "name": "drawio",
       "description": "Generate native .drawio diagrams from Grok Build TUI — author as Mermaid or XML with optional ELK auto-layout, export PNG/SVG/PDF with embedded XML, or open via app.diagrams.net URL.",
-      "version": "1.3.2",
       "category": "diagrams",
       "author": {
         "name": "draw.io"
