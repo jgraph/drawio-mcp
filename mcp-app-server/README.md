@@ -107,9 +107,9 @@ The official draw.io MCP App server is hosted at:
 https://mcp.draw.io/mcp
 ```
 
-Add this URL as a remote MCP server in Claude.ai, ChatGPT, VS Code (GitHub Copilot), Cursor, or any MCP Apps-compatible host — no installation or setup required.
+Add this URL as a remote MCP server in Claude.ai, ChatGPT, VS Code (GitHub Copilot), Grok Build (formerly Cursor), or any MCP Apps-compatible host — no installation or setup required.
 
-> **Note:** Diagrams appear **inline**, right in the chat, in hosts that support [MCP Apps](https://modelcontextprotocol.io/docs/extensions/apps): Claude.ai, ChatGPT, VS Code with GitHub Copilot (1.109 or later) and Cursor (2.6 or later). In other hosts, such as Claude Code, the server answers with a link that opens the diagram in draw.io. If you'd rather have diagrams open in your browser automatically, use the stdio [`@drawio/mcp`](../mcp-tool-server) tool server.
+> **Note:** Diagrams appear **inline**, right in the chat, in hosts that support [MCP Apps](https://modelcontextprotocol.io/docs/extensions/apps): Claude.ai, ChatGPT, VS Code with GitHub Copilot (1.109 or later) and Grok Build Desktop (formerly Cursor 2.6 or later). In other hosts, such as Claude Code and Grok Build TUI, the server answers with a link that opens the diagram in draw.io. If you'd rather have diagrams open in your browser automatically, use the stdio [`@drawio/mcp`](../mcp-tool-server) tool server.
 
 ### Using with ChatGPT
 
@@ -166,9 +166,11 @@ Copilot CLI doesn't read VS Code's `.vscode/mcp.json`. To share the server with 
 
 A terminal can't show the diagram inline, so `create_diagram` returns an `app.diagrams.net` link that opens it in the draw.io editor. If you'd rather have diagrams open in your browser directly, use the stdio [`@drawio/mcp`](../mcp-tool-server) tool server: `copilot mcp add drawio -- npx -y @drawio/mcp`. To create `.drawio` files and PNG, SVG or PDF exports in your project instead, install the [draw.io plugin for Copilot CLI](../plugins/copilot/README.md).
 
-### Using with Cursor
+### Using with Grok Build (formerly Cursor)
 
-Cursor supports the MCP Apps extension (Cursor **≥ 2.6**), so diagrams render inline in the Agent chat. On older builds the server still connects, but there's nothing to render inline; use the stdio [`@drawio/mcp`](../mcp-tool-server) tool server instead, which opens diagrams in the browser.
+#### Grok Build Desktop
+
+Grok Build Desktop (both the IDE and the rewritten Agents Window; formerly Cursor **≥ 2.6**) supports the MCP Apps extension, so diagrams render inline in the Agent chat. On older Cursor builds the server still connects, but there's nothing to render inline; use the stdio [`@drawio/mcp`](../mcp-tool-server) tool server instead, which opens diagrams in the browser.
 
 [![Install MCP Server](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/en/install-mcp?name=drawio&config=eyJ1cmwiOiJodHRwczovL21jcC5kcmF3LmlvL21jcCJ9)
 
@@ -184,7 +186,24 @@ Click the button above for one-click install, or add the hosted endpoint manuall
 }
 ```
 
-Enable the server when prompted (or under **Cursor Settings → MCP**), then ask the Agent to create a diagram.
+Enable the server when prompted (or under **Settings → MCP**), then ask the Agent to create a diagram.
+
+#### Grok Build TUI (CLI)
+
+Add the hosted endpoint from your terminal:
+
+```bash
+grok mcp add --transport http drawio https://mcp.draw.io/mcp
+```
+
+Pass `--scope project` to write to `.grok/config.toml` instead of `~/.grok/config.toml`. You can also add it directly to `config.toml`:
+
+```toml
+[mcp_servers.drawio]
+url = "https://mcp.draw.io/mcp"
+```
+
+Grok Build TUI also reads `~/.cursor/mcp.json` and `.cursor/mcp.json` automatically for compatibility. Because a terminal can't show diagrams inline, `create_diagram` returns an `app.diagrams.net` link that opens the diagram in draw.io. If you'd rather have diagrams open in your browser directly, use the stdio [`@drawio/mcp`](../mcp-tool-server/README.md#grok-build-formerly-cursor) tool server (`grok mcp add drawio -- npx -y @drawio/mcp`); to create `.drawio` files and PNG, SVG or PDF exports in your project instead, install the [draw.io plugin for Grok Build TUI](../plugins/grok-build/README.md).
 
 ### Using with OpenCode
 
@@ -249,7 +268,7 @@ The Node server and the Docker image are built for one person on their own machi
 
 - **Loopback is not an auth boundary.** `127.0.0.1` keeps the server off the network, not off the machine: every user and every process on it (another agent, a script, a package's install script) can call the port. On a shared dev box or a team server, set a token. With `AUTH_TOKEN`, or `AUTH_TOKEN_FILE` naming a file that holds it (a Docker or Compose secret), `/mcp` answers only requests that send `Authorization: Bearer <token>`; others get `401` with a `WWW-Authenticate: Bearer` header. The token is compared in constant time and never logged, `GET /health` stays open for health checks, and a setting that would leave authentication off by mistake (both variables, an empty token, a file it can't read) stops the server at startup. It is off by default, so existing setups keep working. What it can't do: a process running as your own user can read the token from your MCP client's configuration, as it can read anything else of yours, so the token keeps out other users, the network and callers that don't have it, not code you run yourself.
 - **Docker publishes past your firewall.** `-p 3001:3001` (or `ports: ["3001:3001"]` in Compose) publishes the port on every interface of the host, and Docker inserts its own packet filter rules ahead of ufw and firewalld, so the firewall doesn't block it. Always name the address, `-p 127.0.0.1:3001:3001`. The image has to listen on all interfaces inside the container for `-p` to work, so it can't see how you published it, and it warns at startup whenever no token is set.
-- **The Origin check stops DNS rebinding.** A web page you open can point its own hostname at `127.0.0.1` and call a local server from your browser. As the [MCP Streamable HTTP transport](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports#security-warning) requires, the server checks the `Origin` header: requests that carry one are answered only from `http(s)://localhost`, `127.0.0.1` or `[::1]` (any port), others get `403`. Requests without an `Origin` pass, since MCP clients outside a browser (Claude Code, VS Code, Cursor, Copilot CLI, and the cloud hosts behind a tunnel) send none. For a client that runs in a browser, list its origins in `ALLOWED_ORIGINS` (comma-separated, e.g. `https://chat.example.com`), which replaces the default; `*` turns the check off. A page from an allowed origin gets CORS headers that name it, so it can read the answers, and its preflight is answered before the token check, since browsers send it without the token.
+- **The Origin check stops DNS rebinding.** A web page you open can point its own hostname at `127.0.0.1` and call a local server from your browser. As the [MCP Streamable HTTP transport](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports#security-warning) requires, the server checks the `Origin` header: requests that carry one are answered only from `http(s)://localhost`, `127.0.0.1` or `[::1]` (any port), others get `403`. Requests without an `Origin` pass, since MCP clients outside a browser (Claude Code, VS Code, Grok Build, Copilot CLI, and the cloud hosts behind a tunnel) send none. For a client that runs in a browser, list its origins in `ALLOWED_ORIGINS` (comma-separated, e.g. `https://chat.example.com`), which replaces the default; `*` turns the check off. A page from an allowed origin gets CORS headers that name it, so it can read the answers, and its preflight is answered before the token check, since browsers send it without the token.
 - **`ALLOWED_HOSTS` checks the `Host` header.** With a comma-separated list of hostnames, the server refuses requests addressed to any other name. That stops DNS rebinding too, since a rebound page sends its own name, and pins a team server to the name it is reached by. It is off by default because tunnels such as cloudflared and Tailscale Funnel connect to localhost but forward their public hostname. A value that names no hostname (only commas or spaces) stops the server at startup rather than turning the check off.
 - **For a team, put a reverse proxy in front.** Let a reverse proxy terminate TLS (the token travels in plain HTTP otherwise) and authenticate clients in a way your MCP clients support, keep the server on loopback or an internal network behind it, and set `ALLOWED_HOSTS` to the proxy's hostname. The token can stay on as a second check.
 - **The hosted endpoint and the Worker are public by design.** `https://mcp.draw.io/mcp` and the [Cloudflare Workers](#deploying-to-cloudflare-workers) entry have none of these settings; to restrict a Worker of your own, put Cloudflare Access in front of it.
@@ -311,7 +330,8 @@ The client then sends the header. Give it the token from the environment or a pr
 |---|---|
 | Claude Code | `"headers": { "Authorization": "Bearer ${DRAWIO_MCP_TOKEN}" }` next to `"type": "http"` and `"url"` in the server's entry under `mcpServers` in the project's `.mcp.json`; Claude Code fills in the variable when it connects, so the token is neither in the file nor on a command line |
 | GitHub Copilot CLI | `"headers": { "Authorization": "Bearer <token>" }` in the server's entry in `~/.copilot/mcp-config.json` |
-| Cursor | `"headers": { "Authorization": "Bearer ${env:DRAWIO_MCP_TOKEN}" }` next to `"url"` in `mcp.json` |
+| Grok Build Desktop (formerly Cursor) | `"headers": { "Authorization": "Bearer ${env:DRAWIO_MCP_TOKEN}" }` next to `"url"` in `mcp.json` |
+| Grok Build TUI | `headers = { "Authorization" = "Bearer ${DRAWIO_MCP_TOKEN}" }` under `[mcp_servers.drawio]` in `~/.grok/config.toml` or `.grok/config.toml` |
 | OpenCode | `"headers": { "Authorization": "Bearer {env:DRAWIO_MCP_TOKEN}" }` in the remote server's entry in `opencode.json` |
 | Claude.ai, through a tunnel | Not possible: custom connectors sign in with OAuth or not at all (see [Connecting to Claude.ai](#connecting-to-claudeai)) |
 

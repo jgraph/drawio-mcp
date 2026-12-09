@@ -125,5 +125,5 @@ This repository offers multiple ways to integrate draw.io with AI assistants:
 - **[Claude Code Plugin](../claude-code/README.md)** — the same `drawio` skill for Claude Code
 - **[Codex Plugin](../codex/drawio/README.md)** — the same `drawio` skill for Codex CLI
 - **[Copilot Plugin](../copilot/README.md)** — the same `drawio` skill for GitHub Copilot CLI
-- **[MCP App Server](../../mcp-app-server/README.md)** — Inline diagrams in chat (Claude.ai, ChatGPT, VS Code, Cursor)
+- **[MCP App Server](../../mcp-app-server/README.md)** — Inline diagrams in chat (Claude.ai, ChatGPT, VS Code, Grok Build Desktop)
 - **[MCP Tool Server](../../mcp-tool-server/README.md)** — Opens diagrams in browser via MCP

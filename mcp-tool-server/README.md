@@ -101,7 +101,9 @@ Other clients that use stdio (Windsurf, etc.) use the same config shape as above
 
 > **Tip:** VS Code 1.109 and later also supports the [MCP Apps](https://modelcontextprotocol.io/docs/extensions/apps) extension, so the hosted [MCP App Server](../mcp-app-server) at `https://mcp.draw.io/mcp` works in Copilot Chat too, rendering diagrams *inline* in chat instead of opening a browser tab. To use it, replace `command` and `args` above with `"type": "http"` and `"url": "https://mcp.draw.io/mcp"`. Use this stdio server if you prefer diagrams to open in the full draw.io editor.
 
-### Cursor
+### Grok Build (formerly Cursor)
+
+#### Grok Build Desktop
 
 [![Install MCP Server](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/en/install-mcp?name=drawio&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsIkBkcmF3aW8vbWNwIl19)
 
@@ -118,9 +120,25 @@ Click the button above for one-click install, or add the server manually to `~/.
 }
 ```
 
-Enable the server when prompted (or under **Cursor Settings → MCP**), then ask the Agent to create a diagram — it opens in the draw.io editor in your browser.
+Enable the server when prompted (or under **Settings → MCP**), then ask the Agent to create a diagram — it opens in the draw.io editor in your browser.
 
-> **Tip:** Cursor also supports the [MCP Apps](https://modelcontextprotocol.io/docs/extensions/apps) extension, so the hosted [MCP App Server](../mcp-app-server) at `https://mcp.draw.io/mcp` works in Cursor too, rendering diagrams *inline* in chat instead of opening a browser tab. Use this stdio server if you prefer diagrams to open in the full draw.io editor.
+> **Tip:** Grok Build Desktop (both the IDE and Agents Window) also supports the [MCP Apps](https://modelcontextprotocol.io/docs/extensions/apps) extension, so the hosted [MCP App Server](../mcp-app-server) at `https://mcp.draw.io/mcp` works in Grok Build Desktop too, rendering diagrams *inline* in chat instead of opening a browser tab. Use this stdio server if you prefer diagrams to open in the full draw.io editor.
+
+#### Grok Build TUI (CLI)
+
+```bash
+grok mcp add drawio -- npx -y @drawio/mcp
+```
+
+Pass `--scope project` to write to `.grok/config.toml` instead of `~/.grok/config.toml`. You can also add it directly to `config.toml`:
+
+```toml
+[mcp_servers.drawio]
+command = "npx"
+args = ["-y", "@drawio/mcp"]
+```
+
+Grok Build TUI also reads `~/.cursor/mcp.json` and `.cursor/mcp.json` automatically for compatibility.
 
 ### OpenCode
 
