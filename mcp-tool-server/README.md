@@ -82,24 +82,28 @@ Or manually in `.claude/settings.json`:
 
 ### VS Code (GitHub Copilot)
 
-Add to `.vscode/mcp.json` in your workspace (or run **MCP: Open User Configuration** for a global config):
+With **Copilot** selected as the chat's session target, run **Chat: Open Customizations**, select **MCP Servers** and **Add Server**, choose **Command (stdio)** and enter `npx -y @drawio/mcp`. Or add the entry yourself: to `.mcp.json` at the root of your workspace to share it with everyone working there, or to `~/.copilot/mcp-config.json` for all your workspaces (the file Copilot CLI reads too):
 
 ```json
 {
-  "servers": {
+  "mcpServers": {
     "drawio": {
+      "type": "stdio",
       "command": "npx",
-      "args": ["-y", "@drawio/mcp"]
+      "args": ["-y", "@drawio/mcp"],
+      "tools": ["*"]
     }
   }
 }
 ```
 
-Then click **Start** above the server entry, **trust** the server when prompted, switch Copilot Chat to **Agent mode**, and make sure the drawio tools are enabled under **Configure Tools** (🔧) in the chat input.
+To open diagrams in a [self-hosted draw.io](#self-hosted-drawio), add `"env": { "DRAWIO_BASE_URL": "http://localhost:8080" }` to the entry, with your instance's URL. Then ask Copilot for a diagram, and approve the server's start and its tool calls when VS Code asks.
+
+Configurations written before, in `.vscode/mcp.json` with a top-level `"servers"` object, still work: VS Code passes their entries on to Copilot. That format belongs to VS Code's Local agent harness, which is deprecated and will be removed in February 2027, so use the one above for new setups ([MCP configuration reference](https://code.visualstudio.com/docs/agents/reference/mcp-configuration)).
 
 Other clients that use stdio (Windsurf, etc.) use the same config shape as above.
 
-> **Tip:** VS Code 1.109 and later also supports the [MCP Apps](https://modelcontextprotocol.io/docs/extensions/apps) extension, so the hosted [MCP App Server](../mcp-app-server) at `https://mcp.draw.io/mcp` works in Copilot Chat too, rendering diagrams *inline* in chat instead of opening a browser tab. To use it, replace `command` and `args` above with `"type": "http"` and `"url": "https://mcp.draw.io/mcp"`. Use this stdio server if you prefer diagrams to open in the full draw.io editor.
+> **Tip:** VS Code 1.109 and later also supports the [MCP Apps](https://modelcontextprotocol.io/docs/extensions/apps) extension, so the hosted [MCP App Server](../mcp-app-server) at `https://mcp.draw.io/mcp` works in Copilot Chat too, rendering diagrams *inline* in chat instead of opening a browser tab. To use it, replace `"type": "stdio"`, `command` and `args` above with `"type": "http"` and `"url": "https://mcp.draw.io/mcp"`. Use this stdio server if you prefer diagrams to open in the full draw.io editor.
 
 ### Grok Build (formerly Cursor)
 
