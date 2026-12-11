@@ -141,7 +141,7 @@ VS Code 1.109 and later shows diagrams inline in GitHub Copilot Chat. With **Cop
 
 For a [server you run yourself](#self-hosting), the `url` is `http://localhost:3001/mcp`. Then ask Copilot for a diagram, and approve the tool call when VS Code asks.
 
-Configurations written before, in `.vscode/mcp.json` with a top-level `"servers"` object, still work: VS Code passes their entries on to Copilot. That format belongs to VS Code's Local agent harness, which is deprecated and will be removed in February 2027, so use the one above for new setups ([MCP configuration reference](https://code.visualstudio.com/docs/agents/reference/mcp-configuration)).
+Configurations written before, in `.vscode/mcp.json` with a top-level `"servers"` object, still work: VS Code passes their entries on to Copilot. That format belongs to VS Code's Local agent harness, which is deprecated and will be removed in February 2027, so use the one above for new setups ([MCP configuration reference](https://code.visualstudio.com/docs/agents/reference/mcp-configuration)). Copilot doesn't get the entries that ask for a value with `${input:…}`, such as the token prompt this README used to show for a server with a token: move those to the format above, with the token from the environment ([Security](#security)).
 
 ### Using with GitHub Copilot CLI
 
@@ -312,7 +312,7 @@ secrets:
 
 With plain `docker run`, mount the file instead: `docker run --rm --pull always -v "$PWD/drawio-mcp-token:/run/secrets/drawio_mcp_token:ro" -e AUTH_TOKEN_FILE=/run/secrets/drawio_mcp_token -p 127.0.0.1:3001:3001 jgraph/drawio-mcp`.
 
-The client then sends the header. Give it the token from the environment, as below, never as a command-line argument (such as `--header` of `claude mcp add` with the token expanded by the shell): on a shared machine other users can read the arguments of running processes. In VS Code, put a reference to the variable in the entry's header, in `.mcp.json` at the workspace root or in `~/.copilot/mcp-config.json`; Copilot fills it in from the environment of the machine it runs on, so the token is neither in the file nor on a command line:
+The client then sends the header. Give it the token from the environment, as below, never as a command-line argument (such as `--header` of `claude mcp add` with the token expanded by the shell): on a shared machine other users can read the arguments of running processes. In VS Code, put a reference to the variable in the entry's header, in `.mcp.json` at the workspace root or in `~/.copilot/mcp-config.json`; Copilot fills it in from VS Code's environment, so the token is neither in the file nor on a command line:
 
 ```json
 {
@@ -326,6 +326,8 @@ The client then sends the header. Give it the token from the environment, as bel
   }
 }
 ```
+
+Each client reads the variable from the environment it was started with, which the server's doesn't reach, so give it the same token there: start the client from the shell where you exported it, or export it again where you start the client, for a token in a file such as the Compose secret with `export DRAWIO_MCP_TOKEN="$(cat drawio-mcp-token)"`. VS Code keeps the environment it started with, and `code` only opens a window in a VS Code that is already running, so quit VS Code and start it from that shell with `code .`. A client without the token gets `401` from the server.
 
 The older `.vscode/mcp.json` could ask for the token with an `inputs` prompt (`${input:…}`), but VS Code doesn't pass entries that use one on to Copilot; they work only in the deprecated Local agent harness.
 
