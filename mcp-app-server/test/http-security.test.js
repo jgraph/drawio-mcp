@@ -657,4 +657,36 @@ describe("the security docs", function()
       }
     }
   });
+
+  /** The README's text from the heading or line that starts with `from` up to the next one starting with `to`. */
+  function readmeSection(from, to)
+  {
+    const text = DOCS.find(function(doc) { return doc.name === "README.md"; }).text;
+    const start = text.indexOf(from);
+
+    assert.ok(start >= 0, from);
+
+    return text.slice(start, text.indexOf(to, start + from.length));
+  }
+
+  test("they say the client needs the token in its own environment, which isn't the server's shell", function()
+  {
+    const clients = readmeSection("The client then sends the header", "| Client |");
+
+    // The Compose secret puts the token only in the container: the client's shell reads it from the file
+    assert.match(clients, /export DRAWIO_MCP_TOKEN="\$\(cat drawio-mcp-token\)"/);
+    // VS Code keeps the environment it started with, so it starts again from a shell that has the token
+    assert.match(clients, /\bcode \./);
+    assert.match(clients, /\bquit VS Code\b/i);
+    assert.match(clients, /\b401\b/);
+  });
+
+  test("the VS Code setup says that Copilot skips old entries with a token prompt, and where to move them", function()
+  {
+    const setup = readmeSection("### Using with VS Code", "\n### ");
+
+    assert.match(setup, /\.vscode\/mcp\.json/);
+    assert.match(setup, /\$\{input:/);
+    assert.match(setup, /\]\(#security\)/);
+  });
 });
