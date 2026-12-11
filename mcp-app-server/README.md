@@ -332,7 +332,7 @@ The older `.vscode/mcp.json` could ask for the token with an `inputs` prompt (`$
 | Client | Where the header goes |
 |---|---|
 | Claude Code | `"headers": { "Authorization": "Bearer ${DRAWIO_MCP_TOKEN}" }` next to `"type": "http"` and `"url"` in the server's entry under `mcpServers` in the project's `.mcp.json`; Claude Code fills in the variable when it connects, so the token is neither in the file nor on a command line |
-| GitHub Copilot CLI | `"headers": { "Authorization": "Bearer <token>" }` in the server's entry in `~/.copilot/mcp-config.json` |
+| GitHub Copilot CLI | `"headers": { "Authorization": "Bearer ${DRAWIO_MCP_TOKEN}" }` in the server's entry in `~/.copilot/mcp-config.json`; Copilot CLI fills in the variable from the environment, so the token is not in the file |
 | Grok Build Desktop (formerly Cursor) | `"headers": { "Authorization": "Bearer ${env:DRAWIO_MCP_TOKEN}" }` next to `"url"` in `mcp.json` |
 | Grok Build TUI | `headers = { "Authorization" = "Bearer ${DRAWIO_MCP_TOKEN}" }` under `[mcp_servers.drawio]` in `~/.grok/config.toml` or `.grok/config.toml` |
 | OpenCode | `"headers": { "Authorization": "Bearer {env:DRAWIO_MCP_TOKEN}" }` in the remote server's entry in `opencode.json` |

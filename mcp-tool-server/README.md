@@ -101,7 +101,7 @@ To open diagrams in a [self-hosted draw.io](#self-hosted-drawio), add `"env": { 
 
 Configurations written before, in `.vscode/mcp.json` with a top-level `"servers"` object, still work: VS Code passes their entries on to Copilot. That format belongs to VS Code's Local agent harness, which is deprecated and will be removed in February 2027, so use the one above for new setups ([MCP configuration reference](https://code.visualstudio.com/docs/agents/reference/mcp-configuration)).
 
-Other clients that use stdio (Windsurf, etc.) use the same config shape as above.
+Devin Desktop (formerly Windsurf) takes the entry without `type` and `tools`, as in the [Claude Desktop](#claude-desktop) config above, under `mcpServers` in `.devin/mcp_config.json` in your project or in `~/.config/devin/mcp_config.json` (`%APPDATA%\devin\mcp_config.json` on Windows) for all of them ([Devin Local MCP docs](https://docs.devin.ai/desktop/devin-local/customizations)). Other stdio clients: see [Other MCP Clients](#other-mcp-clients).
 
 > **Tip:** VS Code 1.109 and later also supports the [MCP Apps](https://modelcontextprotocol.io/docs/extensions/apps) extension, so the hosted [MCP App Server](../mcp-app-server) at `https://mcp.draw.io/mcp` works in Copilot Chat too, rendering diagrams *inline* in chat instead of opening a browser tab. To use it, replace `"type": "stdio"`, `command` and `args` above with `"type": "http"` and `"url": "https://mcp.draw.io/mcp"`. Use this stdio server if you prefer diagrams to open in the full draw.io editor.
 
