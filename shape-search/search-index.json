@@ -36640,7 +36640,7 @@
     "type": "vertex"
   },
   {
-    "style": "image;sketch=0;aspect=fixed;html=1;align=center;fontSize=12;image=img/lib/mscae/aspect=fixed;html=1;perimeter=none;align=center;shadow=0;dashed=0;fontSize=12;image=img/lib/mscae/Azure_Database_for_MariaDB_servers.svg;points=[[0.503,0,0],[0.507,1,0],[0,0.5,0],[1,0.502,0],[0.99,0.105,0],[0.98,0.91,0],[0.02,0.907,0],[0.02,0.095,0]];",
+    "style": "image;sketch=0;aspect=fixed;html=1;align=center;fontSize=12;image=img/lib/mscae/Azure_Database_for_MariaDB_servers.svg;perimeter=none;shadow=0;dashed=0;points=[[0.503,0,0],[0.507,1,0],[0,0.5,0],[1,0.502,0],[0.99,0.105,0],[0.98,0.91,0],[0.02,0.907,0],[0.02,0.095,0]];",
     "w": 38,
     "h": 50,
     "title": "Azure Database for MariaDB servers",
@@ -77808,7 +77808,7 @@
     "type": "vertex"
   },
   {
-    "style": "verticalLabelPosition=bottom;shadow=0;dashed=0;align=center;html=1;verticalAlign=top;shape=mxgraph.electrical.rot_mech.verticalLabelPosition=bottom;shadow=0;dashed=0;align=center;fillColor=strokeColor;html=1;verticalAlign=top;strokeWidth=1;shape=mxgraph.electrical.rot_mech.rotation;",
+    "style": "verticalLabelPosition=bottom;shadow=0;dashed=0;align=center;html=1;verticalAlign=top;shape=mxgraph.electrical.rot_mech.rotation;fillColor=strokeColor;strokeWidth=1;",
     "w": 69,
     "h": 54,
     "title": "Rotation",
@@ -82496,11 +82496,11 @@
     "type": "vertex"
   },
   {
-    "style": "verticalLabelPosition=bottom;align=center;dashed=0;html=1;verticalAlign=top;shape=mxgraph.pid.filters.liquid_Filter_(bag,_candle,_cartridge);",
+    "style": "verticalLabelPosition=bottom;align=center;dashed=0;html=1;verticalAlign=top;shape=mxgraph.pid.filters.liquid_filter_(bag,_candle,_cartridge);",
     "w": 50,
     "h": 100,
     "title": "Liquid Filter (Bag, Candle, Cartridge)",
-    "tags": "pid filters liquid Filter (bag, candle, cartridge) pid process instrumentation filter  filter Liquid Filter (Bag, Candle, Cartridge)",
+    "tags": "pid filters liquid filter (bag, candle, cartridge) pid process instrumentation filter  filter Liquid Filter (Bag, Candle, Cartridge)",
     "type": "vertex"
   },
   {
