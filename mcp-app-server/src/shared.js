@@ -588,6 +588,73 @@ export function buildHtml(appWithDepsJs, pakoDeflateJs, mermaidJs, options)
       #toolbar-menu.shown {
         display: block;
       }
+      /* Where the host refused to open a link (showOpenFallback): the link
+         to copy, above the button, in the colors of the toolbar's menus. */
+      #open-fallback {
+        display: none;
+        position: fixed;
+        z-index: 15;
+        box-sizing: border-box;
+        width: min(360px, calc(100vw - 8px));
+        padding: 8px;
+        font: 12px/16px system-ui, -apple-system, "Segoe UI", sans-serif;
+        color: var(--color-text-primary, var(--viewer-btn-fg));
+        background: var(--viewer-card-bg);
+        border: 1px solid var(--color-border, var(--viewer-btn-border));
+        border-radius: 8px;
+        box-shadow: 0 4px 16px rgba(0, 0, 0, 0.16);
+      }
+      #open-fallback.shown {
+        display: block;
+      }
+      #open-fallback .open-fallback-head {
+        display: flex;
+        align-items: flex-start;
+        gap: 8px;
+      }
+      #open-fallback-msg {
+        flex: 1;
+      }
+      #open-fallback-url {
+        display: block;
+        box-sizing: border-box;
+        width: 100%;
+        margin: 6px 0;
+        padding: 4px 6px;
+        font: 12px/16px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        color: inherit;
+        background: transparent;
+        border: 1px solid var(--color-border, var(--viewer-btn-border));
+        border-radius: 6px;
+        text-overflow: ellipsis;
+      }
+      #open-fallback .open-fallback-actions {
+        display: flex;
+        gap: 6px;
+        justify-content: flex-end;
+      }
+      #open-fallback button {
+        height: 26px;
+        padding: 0 10px;
+        font: inherit;
+        color: inherit;
+        background: transparent;
+        border: 1px solid var(--color-border, var(--viewer-btn-border));
+        border-radius: 6px;
+        cursor: pointer;
+      }
+      #open-fallback button:hover {
+        background: var(--viewer-btn-bg-hover);
+      }
+      #open-fallback #open-fallback-close {
+        flex: none;
+        width: 22px;
+        height: 22px;
+        padding: 0;
+        font-size: 16px;
+        line-height: 1;
+        border-color: transparent;
+      }
       /* The tooltips of the toolbar's buttons and of the selection badge,
          drawn in the page (showViewerTip): above the button, as the frame
          ends below the toolbar, and below the badge. Dark on a light page,
@@ -805,6 +872,17 @@ export function buildHtml(appWithDepsJs, pakoDeflateJs, mermaidJs, options)
     </div>
     <div id="toolbar-menu" role="menu"></div>
     <div id="viewer-tip" role="tooltip"></div>
+    <div id="open-fallback">
+      <div class="open-fallback-head">
+        <span id="open-fallback-msg" role="alert"></span>
+        <button id="open-fallback-close" type="button" title="Close" aria-label="Close">&times;</button>
+      </div>
+      <input id="open-fallback-url" type="text" readonly aria-label="Link" spellcheck="false">
+      <div class="open-fallback-actions">
+        <button id="open-fallback-copy-link" type="button">Copy link</button>
+        <button id="open-fallback-copy-xml" type="button">Copy XML</button>
+      </div>
+    </div>
 
     <!-- draw.io viewer -->
     <script>window.DRAWIO_BASE_URL = "https://app.diagrams.net";<\/script>
@@ -2664,6 +2742,7 @@ function commitDiagramXml(xml)
   currentXml = out;
   drawioEditUrl = generateDrawioEditUrl(out);
   setOpenInAppUrl(drawioEditUrl);
+  updateOpenFallbackUrl();
   // The selection follows the diagram: cells it no longer has are dropped,
   // and the update below carries what is left
   refreshSelectionHighlights();
@@ -2678,7 +2757,17 @@ function commitDiagramXml(xml)
 // window.openai.openExternal trusts the targets in openai/widgetCSP
 // redirect_domains (see the app resource). redirectUrl: false keeps ChatGPT
 // from appending ?redirectUrl=…, which would end up in the #create hash.
-function openUrl(url)
+//
+// Elsewhere ui/open-link can be refused, and nothing opens: Claude answers
+// isError when the user dismisses its "Open external link" confirmation, and
+// also without showing it while another approval waits; the spec allows a
+// JSON-RPC error (-32000), and the SDK rejects when the host doesn't answer
+// in time. Then onFailure(error) runs, which shows the link to copy
+// (showOpenFallback). The request goes out within the click, since Claude
+// skips its confirmation for the listing's allowed link URIs only after a
+// user gesture. Returns a promise of whether the host took the link (ChatGPT
+// excepted: openExternal answers nothing).
+function openUrl(url, onFailure)
 {
   if (window.openai != null && typeof window.openai.openExternal === 'function')
   {
@@ -2695,7 +2784,63 @@ function openUrl(url)
     }
   }
 
-  app.openLink({ url: url });
+  // A host that doesn't declare openLinks may still answer ui/open-link, and
+  // a refusal shows the fallback, so it is asked anyway
+  var caps = (typeof app.getHostCapabilities === 'function') ? app.getHostCapabilities() : null;
+
+  if (caps != null && caps.openLinks == null)
+  {
+    console.log('[open-link] the host does not declare openLinks', url.length);
+  }
+
+  function failed(error)
+  {
+    console.log('[open-link] failed', url.length, error);
+
+    if (onFailure != null)
+    {
+      onFailure(error);
+    }
+
+    return false;
+  }
+
+  function describe(e)
+  {
+    if (e == null)
+    {
+      return 'unknown error';
+    }
+
+    return ((e.code != null) ? e.code + ' ' : '') + String(e.message || e);
+  }
+
+  // A request that throws fails as a refused one, after the click too
+  var request;
+
+  try
+  {
+    request = app.openLink({ url: url });
+  }
+  catch (e)
+  {
+    request = Promise.reject(e);
+  }
+
+  return Promise.resolve(request).then(function(result)
+  {
+    if (result != null && result.isError)
+    {
+      return failed('isError ' + JSON.stringify(result).substring(0, 300));
+    }
+
+    console.log('[open-link] ui/open-link', url.length);
+
+    return true;
+  }, function(e)
+  {
+    return failed(describe(e));
+  });
 }
 
 // ChatGPT's fullscreen header has its own "Open in draw.io" button. Without a
@@ -11863,9 +12008,182 @@ openDrawioBtn.addEventListener("click", function()
 {
   if (drawioEditUrl)
   {
-    openUrl(drawioEditUrl);
+    // A retry starts without the fallback of the last refusal
+    hideOpenFallback();
+    openUrl(drawioEditUrl, function()
+    {
+      showOpenFallback('drawio');
+    });
   }
 });
+
+// --- When a link isn't opened ---
+
+// The host refused "Open in draw.io" or the help link (openUrl): a small
+// panel above the button with a message, the link to copy and, for the
+// diagram, Copy XML, which draw.io takes too (pasted into a diagram). The
+// link field follows the shown diagram (commitDiagramXml). The panel stays
+// until it is closed, Escape, a click elsewhere or a retry.
+var openFallbackKind = null;
+
+var OPEN_FALLBACK_MESSAGES = {
+  drawio: "Couldn't open draw.io. Copy the link and paste it into your browser.",
+  help: "Couldn't open the help page. Copy the link and paste it into your browser."
+};
+
+function openFallbackUrl(kind)
+{
+  return (kind === 'help') ? VIEWER_HELP_URL : drawioEditUrl;
+}
+
+function showOpenFallback(kind)
+{
+  var url = openFallbackUrl(kind);
+
+  if (url == null)
+  {
+    return;
+  }
+
+  closeToolbarMenu();
+  openFallbackKind = kind;
+  document.getElementById('open-fallback-msg').textContent = OPEN_FALLBACK_MESSAGES[kind];
+  document.getElementById('open-fallback-url').value = url;
+  document.getElementById('open-fallback-copy-xml').style.display = (kind === 'drawio') ? '' : 'none';
+  resetOpenFallbackLabels();
+  openFallbackEl.classList.add('shown');
+  placeOpenFallback();
+}
+
+function hideOpenFallback()
+{
+  openFallbackKind = null;
+  openFallbackEl.classList.remove('shown');
+}
+
+// Above the button it belongs to, as the toolbar's menus: the frame ends
+// below the toolbar. Kept inside the frame.
+function placeOpenFallback()
+{
+  if (openFallbackKind == null)
+  {
+    return;
+  }
+
+  var anchor = (openFallbackKind === 'help') ? helpBtn : openDrawioBtn;
+
+  // The help button may be hidden in a narrow toolbar's second row: the
+  // toolbar stands in for it
+  if (anchor.offsetWidth == 0)
+  {
+    anchor = toolbarEl;
+  }
+
+  var rect = anchor.getBoundingClientRect();
+  var width = openFallbackEl.offsetWidth;
+  var left = Math.min(rect.left, window.innerWidth - width - 4);
+  openFallbackEl.style.left = Math.max(4, left) + 'px';
+  openFallbackEl.style.top = Math.max(4, rect.top - openFallbackEl.offsetHeight - 6) + 'px';
+}
+
+// The commit of a new state of the diagram gives it a new link
+function updateOpenFallbackUrl()
+{
+  if (openFallbackKind === 'drawio' && drawioEditUrl != null)
+  {
+    document.getElementById('open-fallback-url').value = drawioEditUrl;
+  }
+}
+
+function resetOpenFallbackLabels()
+{
+  document.getElementById('open-fallback-copy-link').textContent = 'Copy link';
+  document.getElementById('open-fallback-copy-xml').textContent = 'Copy XML';
+}
+
+// Copies as the Copy button does (a textarea and the copy command), within
+// the click; the label says whether it worked. Where it didn't, the field
+// keeps the link selected, to copy by hand.
+function copyFromOpenFallback(btn, text, label)
+{
+  var ta = document.createElement("textarea");
+  ta.value = text;
+  ta.style.position = "fixed";
+  ta.style.left = "-9999px";
+  document.body.appendChild(ta);
+  ta.select();
+  var copied = false;
+
+  try
+  {
+    copied = document.execCommand("copy");
+  }
+  catch (e)
+  {
+    console.log('[open-link] copy failed', e && e.message);
+  }
+
+  document.body.removeChild(ta);
+  btn.textContent = copied ? 'Copied!' : 'Copy failed';
+  setTimeout(function() { btn.textContent = label; }, 2000);
+
+  if (!copied)
+  {
+    var input = document.getElementById('open-fallback-url');
+    input.focus();
+    input.select();
+  }
+}
+
+var openFallbackEl = document.getElementById('open-fallback');
+
+document.getElementById('open-fallback-copy-link').addEventListener('click', function(e)
+{
+  var url = openFallbackUrl(openFallbackKind);
+
+  if (url != null)
+  {
+    copyFromOpenFallback(e.currentTarget, url, 'Copy link');
+  }
+});
+
+// The whole diagram, the one the link opens, also while cells are marked
+document.getElementById('open-fallback-copy-xml').addEventListener('click', function(e)
+{
+  if (currentXml)
+  {
+    copyFromOpenFallback(e.currentTarget, currentXml, 'Copy XML');
+  }
+});
+
+document.getElementById('open-fallback-close').addEventListener('click', hideOpenFallback);
+
+// The whole link at a click into the field, to copy by hand
+document.getElementById('open-fallback-url').addEventListener('focus', function(e)
+{
+  e.currentTarget.select();
+});
+
+// A click elsewhere closes it before the click's own handlers run (capture),
+// so a refusal of the link that click asked for, which can come within the
+// same click, shows the panel again
+document.addEventListener('click', function(e)
+{
+  if (openFallbackKind != null && !openFallbackEl.contains(e.target))
+  {
+    hideOpenFallback();
+  }
+}, true);
+
+document.addEventListener('keydown', function(e)
+{
+  if (e.key === 'Escape' && openFallbackKind != null)
+  {
+    hideOpenFallback();
+  }
+});
+
+window.addEventListener('resize', placeOpenFallback);
 
 // --- Copy and Export of the marked cells ---
 
@@ -12705,9 +13023,15 @@ layoutBtn.addEventListener('click', function()
 
 var helpBtn = document.getElementById('help-btn');
 
+var VIEWER_HELP_URL = "https://www.drawio.com/docs/manual/generate/ai-assistants/diagram-viewer/";
+
 function openViewerHelp()
 {
-  openUrl("https://www.drawio.com/docs/manual/generate/ai-assistants/diagram-viewer/");
+  hideOpenFallback();
+  openUrl(VIEWER_HELP_URL, function()
+  {
+    showOpenFallback('help');
+  });
 }
 
 // Help → a menu with the help, which opens the diagram viewer page of the

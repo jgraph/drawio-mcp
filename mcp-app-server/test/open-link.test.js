@@ -22,19 +22,42 @@ function viewerFunction(name)
   return new Function("window", "app", "console", fn[0].replace(/\\\\/g, "\\") + "\nreturn " + name + ";");
 }
 
-// A host: calls to window.openai and app.openLink are recorded
-function host(openai)
+// A host: calls to window.openai and app.openLink are recorded, and so are the
+// console lines. answer(arg) is what ui/open-link answers (a promise, as the
+// SDK's app.openLink returns), caps what the host declares.
+function host(openai, answer, caps)
 {
   const calls = [];
+  const logs = [];
   const window = (openai != null) ? { openai: openai(calls) } : {};
-  const app = { openLink: function(arg) { calls.push(["openLink", arg]); } };
-  const quiet = { log: function() {} };
+  const app = {
+    openLink: function(arg)
+    {
+      calls.push(["openLink", arg]);
+
+      return (answer != null) ? answer(arg) : Promise.resolve({});
+    }
+  };
+
+  if (caps !== undefined)
+  {
+    app.getHostCapabilities = function() { return caps; };
+  }
+
+  const console = { log: function() { logs.push(Array.prototype.slice.call(arguments)); } };
 
   return {
     calls: calls,
-    openUrl: viewerFunction("openUrl")(window, app, quiet),
-    setOpenInAppUrl: viewerFunction("setOpenInAppUrl")(window, app, quiet)
+    logs: logs,
+    openUrl: viewerFunction("openUrl")(window, app, console),
+    setOpenInAppUrl: viewerFunction("setOpenInAppUrl")(window, app, console)
   };
+}
+
+// The console lines that start with tag
+function logged(h, tag)
+{
+  return h.logs.filter(function(line) { return line[0] === tag; });
 }
 
 function chatgpt(calls)
@@ -72,6 +95,121 @@ test("a failing openExternal falls back to ui/open-link", function()
   h.openUrl(url);
 
   assert.deepEqual(h.calls, [["openLink", { url: url }]]);
+});
+
+// ui/open-link can be refused: Claude answers isError when the user dismisses
+// its "Open external link" confirmation, and also without showing it while
+// another approval waits; the spec allows a JSON-RPC error (-32000). Nothing
+// opens, so the viewer has to show the link to copy (showOpenFallback).
+test("a ui/open-link answered with isError calls onFailure and logs the link's length", async function()
+{
+  const failures = [];
+  const h = host(null, function() { return Promise.resolve({ isError: true }); }, { openLinks: {} });
+  const opened = await h.openUrl(url, function(error) { failures.push(error); });
+
+  assert.equal(opened, false);
+  assert.deepEqual(h.calls, [["openLink", { url: url }]]);
+  assert.equal(failures.length, 1, "the fallback is shown once");
+
+  const failed = logged(h, "[open-link] failed");
+  assert.equal(failed.length, 1);
+  assert.equal(failed[0][1], url.length, "the log line has the link's length");
+  assert.match(String(failed[0][2]), /isError/);
+});
+
+test("a ui/open-link answered with a JSON-RPC error (-32000) calls onFailure and logs the error", async function()
+{
+  const failures = [];
+  const h = host(null, function()
+  {
+    const e = new Error("MCP error -32000: Link opening denied by user");
+    e.code = -32000;
+
+    return Promise.reject(e);
+  }, { openLinks: {} });
+  const opened = await h.openUrl(url, function(error) { failures.push(error); });
+
+  assert.equal(opened, false);
+  assert.equal(failures.length, 1);
+  assert.match(String(failures[0]), /-32000/);
+
+  const failed = logged(h, "[open-link] failed");
+  assert.equal(failed.length, 1);
+  assert.equal(failed[0][1], url.length);
+  assert.match(String(failed[0][2]), /-32000.*Link opening denied by user/);
+});
+
+test("an app.openLink that throws at once calls onFailure", async function()
+{
+  const failures = [];
+  const h = host(null, function() { throw new Error("App.openLink() called before connect()"); }, { openLinks: {} });
+  const opened = await h.openUrl(url, function(error) { failures.push(error); });
+
+  assert.equal(opened, false);
+  assert.equal(failures.length, 1);
+  assert.equal(logged(h, "[open-link] failed").length, 1);
+});
+
+test("an opened link calls no onFailure", async function()
+{
+  const failures = [];
+  const h = host(null, function() { return Promise.resolve({}); }, { openLinks: {} });
+  const opened = await h.openUrl(url, function(error) { failures.push(error); });
+
+  assert.equal(opened, true);
+  assert.deepEqual(failures, []);
+  assert.deepEqual(logged(h, "[open-link] failed"), []);
+
+  const sent = logged(h, "[open-link] ui/open-link");
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0][1], url.length);
+});
+
+test("a host that doesn't declare openLinks is asked anyway, and the console says so", async function()
+{
+  const failures = [];
+  const h = host(null, function() { return Promise.resolve({}); }, { updateModelContext: { text: {} } });
+  const opened = await h.openUrl(url, function(error) { failures.push(error); });
+
+  assert.equal(opened, true);
+  assert.deepEqual(h.calls, [["openLink", { url: url }]]);
+  assert.deepEqual(failures, []);
+  assert.equal(logged(h, "[open-link] the host does not declare openLinks").length, 1);
+
+  const declared = host(null, function() { return Promise.resolve({}); }, { openLinks: {} });
+  await declared.openUrl(url, function() {});
+  assert.equal(logged(declared, "[open-link] the host does not declare openLinks").length, 0);
+});
+
+test("in ChatGPT, openExternal is unchanged: no ui/open-link and no fallback", async function()
+{
+  const failures = [];
+  const h = host(chatgpt, function() { return Promise.resolve({ isError: true }); }, { openLinks: {} });
+  await h.openUrl(url, function(error) { failures.push(error); });
+
+  assert.deepEqual(h.calls, [["openExternal", { href: url, redirectUrl: false }]]);
+  assert.deepEqual(failures, []);
+});
+
+test("a failing openExternal falls back to ui/open-link, whose refusal calls onFailure", async function()
+{
+  const failures = [];
+  const h = host(function()
+  {
+    return { openExternal: function() { throw new Error("not allowed"); } };
+  }, function() { return Promise.resolve({ isError: true }); }, { openLinks: {} });
+  await h.openUrl(url, function(error) { failures.push(error); });
+
+  assert.deepEqual(h.calls, [["openLink", { url: url }]]);
+  assert.equal(failures.length, 1);
+});
+
+// The "Open in draw.io" button and the help entry pass a failure on to the
+// fallback, which the browser test opens (open-link-browser.test.js)
+test("Open in draw.io and the help entry show the fallback when the link isn't opened", function()
+{
+  assert.match(source, /openUrl\(drawioEditUrl, function\(/);
+  assert.match(source, /openUrl\(VIEWER_HELP_URL, function\(/);
 });
 
 test("ChatGPT's fullscreen button gets the diagram as its target, other hosts nothing", function()
