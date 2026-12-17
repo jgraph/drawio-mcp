@@ -16,8 +16,11 @@ const MAX_INFLATED_BYTES = 64 * 1024 * 1024;
 
 // The opening tag ends at the first `>` outside a quoted attribute value.
 const SVG_ROOT_RE = /<svg\b((?:[^>"']|"[^"]*"|'[^']*')*)>/y;
-const PROLOG_RE = /\s*(?:<\?[\s\S]*?\?>|<!--[\s\S]*?-->|<!DOCTYPE\b(?:[^>\["']|"[^"]*"|'[^']*'|\[[\s\S]*?\])*>)/iy;
-const ATTR_RE = /([^\s=/>]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+// An internal subset in a DOCTYPE ends at its first `]`.
+const PROLOG_RE = /\s*(?:<\?[\s\S]*?\?>|<!--[\s\S]*?-->|<!DOCTYPE\b(?:[^>\["']|"[^"]*"|'[^']*'|\[[^\]]*\])*>)/iy;
+// One attribute of the root <svg> element at a time, from where the last
+// one ended.
+const ATTR_RE = /\s*([^\s=/>"']+)\s*=\s*(?:"([^"]*)"|'([^']*)')/y;
 const ENTITY_RE = /&(?:#(\d+)|#x([0-9a-fA-F]+)|(lt|gt|amp|quot|apos));/g;
 const NAMED_ENTITIES = { lt: "<", gt: ">", amp: "&", quot: "\"", apos: "'" };
 const BASE64_RE = /^[A-Za-z0-9+/=\s]+$/;
@@ -355,20 +358,37 @@ function svgRootAttributes(text)
   return (match != null) ? match[1] : null;
 }
 
-function attributeValue(rawAttrs, name)
+function attributeValue(rawAttrs, name, filePath)
 {
-  let match;
+  let value = null;
+  let pos = 0;
 
-  ATTR_RE.lastIndex = 0;
-  while ((match = ATTR_RE.exec(rawAttrs)) !== null)
+  while (true)
   {
-    if (match[1] === name)
+    ATTR_RE.lastIndex = pos;
+    const match = ATTR_RE.exec(rawAttrs);
+
+    if (match == null)
     {
-      return (match[2] != null) ? match[2] : match[3];
+      break;
     }
+
+    if (match[1] === name && value == null)
+    {
+      value = (match[2] != null) ? match[2] : match[3];
+    }
+
+    pos = ATTR_RE.lastIndex;
   }
 
-  return null;
+  const rest = rawAttrs.slice(pos).trim();
+
+  if (rest !== "" && rest !== "/")
+  {
+    throw new Error(`${filePath} is a broken SVG file: its <svg> element has a malformed attribute`);
+  }
+
+  return value;
 }
 
 /**
@@ -384,7 +404,7 @@ export function diagramFromSvg(text, filePath)
     throw new Error(`${filePath} is not an SVG file: it has no <svg> root element`);
   }
 
-  const raw = attributeValue(attrs, "content");
+  const raw = attributeValue(attrs, "content", filePath);
 
   if (raw == null || raw.trim() === "")
   {

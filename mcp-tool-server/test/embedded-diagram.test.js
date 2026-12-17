@@ -88,6 +88,20 @@ function copyFixture(name)
   return filePath;
 }
 
+function writeTemp(name, data)
+{
+  const filePath = join(mkdtempSync(join(tmpdir(), "drawio-embedded-")), name);
+  writeFileSync(filePath, data);
+
+  return filePath;
+}
+
+// A page body as draw.io compresses it: deflated, URI-encoded text in base64.
+function compressed(xml)
+{
+  return deflateRawSync(Buffer.from(encodeURIComponent(xml), "utf8")).toString("base64");
+}
+
 test("only .drawio.png and .drawio.svg count as images with a diagram", function()
 {
   assert.equal(embeddedFormat("/a/b/Diagram.drawio.png"), "png");
@@ -220,6 +234,55 @@ test("the content attribute is taken from the root element only, after the prolo
   {
     fromSvg(svg('data-content="x"').replace("<rect", `<g content="${escapeAttr(MXFILE)}"/><rect`));
   }, /No draw\.io diagram/);
+});
+
+test("a DOCTYPE with an internal subset is skipped, and a long unclosed one is refused quickly", function()
+{
+  const subset = '<!DOCTYPE svg [ <!ENTITY title "A > B"> ]>\n';
+
+  assert.equal(fromSvg(subset + svg(`content="${escapeAttr(MXFILE)}"`)), MXFILE);
+
+  const started = Date.now();
+  assert.throws(function() { fromSvg("<!DOCTYPE svg " + "[]".repeat(28) + '"'); }, /is not an SVG file/);
+  assert.ok(Date.now() - started < 1000, `took ${Date.now() - started} ms`);
+});
+
+test("a malformed attribute of the <svg> element is refused, quickly also when it is long", function()
+{
+  assert.throws(function() { fromSvg(svg(`width content="${escapeAttr(MXFILE)}"`)); },
+    /test\.drawio\.svg is a broken SVG file: its <svg> element has a malformed attribute/);
+  assert.equal(fromSvg(`<svg content="${escapeAttr(MXFILE)}"/>`), MXFILE);
+
+  const started = Date.now();
+  assert.throws(function() { fromSvg("<svg " + "a".repeat(30000) + ' content="x">'); }, /has a malformed attribute/);
+  assert.ok(Date.now() - started < 1000, `took ${Date.now() - started} ms`);
+});
+
+test("a cut-off or malformed diagram in an image is refused, naming the file and the page", function()
+{
+  const cut = writeTemp("cut.drawio.png", png(text("mxfile", encodeURIComponent(MXFILE.slice(0, MXFILE.indexOf('<mxCell id="a"'))))));
+  assert.throws(function() { readDiagramFile(cut); },
+    /The draw\.io diagram in .*cut\.drawio\.png can't be read: it is not well-formed: <root> is never closed at line 1/);
+
+  const empty = writeTemp("empty.drawio.png", png(text("mxfile", "<mxfile></mxfile>")));
+  assert.throws(function() { readDiagramFile(empty); }, /empty\.drawio\.png can't be read: its <mxfile> holds no pages/);
+
+  const pages = '<diagram id="a" name="Broken">' + compressed("<mxGraphModel><root>") + "</diagram>" +
+    '<diagram id="b" name="Text">' + compressed("hello") + "</diagram>" +
+    '<diagram id="c" name="Junk">bm90IGRlZmxhdGU=</diagram>' +
+    `<diagram id="d" name="Fine">${compressed(MODEL)}</diagram>`;
+  const svgPath = writeTemp("pages.drawio.svg", svg(`content="${escapeAttr(`<mxfile>${pages}</mxfile>`)}"`));
+
+  assert.deepEqual(listPageMeta(readDiagramFile(svgPath)).map(function(page) { return page.name; }), ["Broken", "Text", "Junk", "Fine"]);
+  assert.throws(function() { readPageXml(svgPath, "Broken"); },
+    /pages\.drawio\.svg can't be read: its page 0 \("Broken"\) is not well-formed: <root> is never closed/);
+  assert.throws(function() { readPageXml(svgPath, "Text"); }, /its page 1 \("Text"\) holds no <mxGraphModel>/);
+  assert.throws(function() { readPageXml(svgPath, "Junk"); }, /its page 2 \("Junk"\) holds compressed data that can't be read/);
+  assert.equal(readPageXml(svgPath, "Fine").xml, MODEL);
+
+  // A .drawio file is read as before, as draw.io opens it to show it.
+  const drawioPath = writeTemp("pages.drawio", `<mxfile>${pages}</mxfile>`);
+  assert.equal(readPageXml(drawioPath, "Broken").xml, "<mxGraphModel><root>");
 });
 
 test("a line break written in the attribute is a space, &#10; a line break", function()

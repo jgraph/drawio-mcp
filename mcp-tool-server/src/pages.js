@@ -39,7 +39,23 @@ export function readDiagramFile(filePath)
     return readFileSync(filePath, "utf8");
   }
 
-  return readEmbeddedDiagram(readFileSync(filePath), format, filePath);
+  const text = readEmbeddedDiagram(readFileSync(filePath), format, filePath);
+
+  try
+  {
+    assertWellFormed(text);
+  }
+  catch (e)
+  {
+    throw new Error(`The draw.io diagram in ${filePath} can't be read: it is ${e.message}`);
+  }
+
+  if (parseDiagrams(text).length === 0)
+  {
+    throw new Error(`The draw.io diagram in ${filePath} can't be read: its <mxfile> holds no pages`);
+  }
+
+  return text;
 }
 
 function parseAttrs(rawAttrs)
@@ -237,9 +253,52 @@ export function readPageXml(filePath, pageRef)
   const text = readDiagramFile(filePath);
   const diagrams = parseDiagrams(text);
   const page = findPage(diagrams, pageRef);
-  const xml = decompressDiagram(page.body);
+  const xml = (embeddedFormat(filePath) != null) ? embeddedPageXml(filePath, page) : decompressDiagram(page.body);
 
   return { xml, index: page.index, id: page.attrs.id || null, name: page.attrs.name || null };
+}
+
+// The model of a page in a .drawio.png or .drawio.svg, checked before it is
+// returned: the image shows nothing of a broken copy beside it.
+function embeddedPageXml(filePath, page)
+{
+  const prefix = `The draw.io diagram in ${filePath} can't be read: its ${pageLabel(page)}`;
+  let xml;
+
+  try
+  {
+    xml = decompressDiagram(page.body);
+  }
+  catch (e)
+  {
+    throw new Error(`${prefix} holds compressed data that can't be read (${e.message})`);
+  }
+
+  if (xml.trim() === "")
+  {
+    if (page.body.trim() !== "")
+    {
+      throw new Error(`${prefix} holds compressed data that can't be read`);
+    }
+
+    return xml;
+  }
+
+  if (!/^<mxGraphModel\b/.test(xml.trim()))
+  {
+    throw new Error(`${prefix} holds no <mxGraphModel>`);
+  }
+
+  try
+  {
+    assertWellFormed(xml);
+  }
+  catch (e)
+  {
+    throw new Error(`${prefix} is ${e.message}`);
+  }
+
+  return xml;
 }
 
 export function writePageXml(filePath, pageRef, newXml)
