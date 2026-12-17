@@ -1,6 +1,6 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync, realpathSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync, realpathSync, copyFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -257,4 +257,60 @@ test("a layout that can't run writes no file", async function()
   {
     await noElk.close();
   }
+});
+
+const fixtures = fileURLToPath(new URL("./fixtures/", import.meta.url));
+
+test("list_pages and get_page read the diagram in a .drawio.png and a .drawio.svg", async function()
+{
+  for (const name of ["sample.drawio.png", "sample.drawio.svg"])
+  {
+    copyFileSync(join(fixtures, name), join(folder, name));
+    const before = readFileSync(join(folder, name));
+
+    const list = await call("list_pages", { path: name });
+    assert.equal(list.isError, false, list.text);
+    assert.deepEqual(JSON.parse(list.text).map(function(p) { return [p.index, p.id, p.name]; }),
+      [[0, "page-overview", "Overview"], [1, "page-details", "Details"]]);
+
+    const overview = await call("get_page", { path: name, page: "0" });
+    assert.equal(overview.isError, false, overview.text);
+    assert.match(overview.text, /^<mxGraphModel [^>]*>[\s\S]*value="Client &amp; Café"[\s\S]*value="A \+ B"/);
+
+    const details = await call("get_page", { path: join(folder, name), page: "Details" });
+    assert.match(details.text, /value="50% done"/);
+
+    // set_page leaves the image alone: its diagram is a copy beside the picture.
+    const set = await call("set_page", { path: name, page: "0", content: xml });
+    assert.equal(set.isError, true);
+    assert.match(set.text, /set_page can't change .*create_drawio_file/);
+    assert.deepEqual(readFileSync(join(folder, name)), before);
+  }
+});
+
+test("a broken .drawio.png or .drawio.svg, or one without a diagram, is a clear error", async function()
+{
+  const expected = {
+    "broken.drawio.png": /^Error: .*broken\.drawio\.png is a broken PNG file: its tEXt chunk at byte 33 runs past the end of the file$/,
+    "broken.drawio.svg": /^Error: The draw\.io diagram in .*broken\.drawio\.svg can't be read: its URI-encoded text is malformed$/,
+    "no-diagram.drawio.png": /^Error: No draw\.io diagram in .*no-diagram\.drawio\.png: the PNG has no mxfile text chunk\. draw\.io stores one/,
+    "no-diagram.drawio.svg": /^Error: No draw\.io diagram in .*no-diagram\.drawio\.svg: its <svg> element has no content attribute\./,
+  };
+
+  for (const name of Object.keys(expected))
+  {
+    copyFileSync(join(fixtures, name), join(folder, name));
+
+    for (const tool of ["list_pages", "get_page"])
+    {
+      const result = await call(tool, { path: name, page: "0" });
+
+      assert.equal(result.isError, true, `${tool} ${name}`);
+      assert.match(result.text, expected[name]);
+    }
+  }
+
+  // Any other image is still out of reach, checked before the file is.
+  const other = await call("list_pages", { path: "photo.png" });
+  assert.match(other.text, /^Error: Only \.drawio, \.xml, \.drawio\.png and \.drawio\.svg files are supported/);
 });

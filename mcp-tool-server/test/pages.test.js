@@ -153,12 +153,15 @@ test("writePageXml rejects content containing <diagram> tags (structure injectio
   assert.equal(readFileSync(filePath, "utf8"), MIXED_FILE);
 });
 
-test("assertPagePath only allows .drawio and .xml files", function ()
+test("assertPagePath only allows .drawio, .xml and the images draw.io stores a diagram in", function ()
 {
   assertPagePath("/tmp/a.drawio");
   assertPagePath("/tmp/b.XML");
-  assert.throws(function () { assertPagePath("/etc/passwd"); }, /Only .drawio and .xml/);
-  assert.throws(function () { assertPagePath("notes.txt"); }, /Only .drawio and .xml/);
+  assertPagePath("/tmp/c.drawio.png");
+  assertPagePath("/tmp/d.drawio.svg");
+  assert.throws(function () { assertPagePath("/etc/passwd"); }, /Only .drawio, .xml, .drawio.png and .drawio.svg/);
+  assert.throws(function () { assertPagePath("notes.txt"); }, /Only .drawio, .xml/);
+  assert.throws(function () { assertPagePath("photo.png"); }, /Only .drawio, .xml/);
 });
 
 test("decompressDiagram enforces the inflated size cap", function ()

@@ -2,6 +2,7 @@ import { readFileSync, writeFileSync, renameSync, unlinkSync, existsSync, statSy
 import { basename, dirname, join, resolve } from "path";
 import { randomBytes } from "crypto";
 import pako from "pako";
+import { embeddedFormat, readEmbeddedDiagram } from "./embedded-diagram.js";
 
 // The attributes of the opening tag may hold a `>` in a quoted value
 // (name="A > B" is valid XML), so the tag ends at the first `>` outside one.
@@ -16,10 +17,29 @@ export function assertPagePath(filePath)
 {
   const lower = String(filePath).toLowerCase();
 
-  if (!lower.endsWith(".drawio") && !lower.endsWith(".xml"))
+  if (!lower.endsWith(".drawio") && !lower.endsWith(".xml") && embeddedFormat(filePath) == null)
   {
-    throw new Error(`Only .drawio and .xml files are supported: ${filePath}`);
+    throw new Error(`Only .drawio, .xml, .drawio.png and .drawio.svg files are supported: ${filePath}`);
   }
+}
+
+/**
+ * The text of the <mxfile> in a diagram file: a .drawio or .xml file as it
+ * is, the copy of the diagram draw.io stores in a .drawio.png or .drawio.svg
+ * read out of the image (which stays unchanged).
+ */
+export function readDiagramFile(filePath)
+{
+  assertPagePath(filePath);
+
+  const format = embeddedFormat(filePath);
+
+  if (format == null)
+  {
+    return readFileSync(filePath, "utf8");
+  }
+
+  return readEmbeddedDiagram(readFileSync(filePath), format, filePath);
 }
 
 function parseAttrs(rawAttrs)
@@ -181,6 +201,21 @@ export function findPage(diagrams, pageRef)
   return matches[0];
 }
 
+/**
+ * set_page changes .drawio and .xml files only: in a .drawio.png or
+ * .drawio.svg the diagram is a copy beside the image, which only draw.io can
+ * draw again, so a changed copy would no longer match the picture.
+ */
+export function assertWritablePagePath(filePath)
+{
+  if (embeddedFormat(filePath) != null)
+  {
+    throw new Error(`set_page can't change ${filePath}: the diagram in a .drawio.png or .drawio.svg is a copy ` +
+      "stored beside the image, and only draw.io can draw the image again. Read the page with get_page and " +
+      "save the changed diagram as a new .drawio file with create_drawio_file.");
+  }
+}
+
 function writeFileAtomic(filePath, data)
 {
   const tmpPath = `${filePath}.${process.pid}.tmp`;
@@ -199,9 +234,7 @@ function writeFileAtomic(filePath, data)
 
 export function readPageXml(filePath, pageRef)
 {
-  assertPagePath(filePath);
-
-  const text = readFileSync(filePath, "utf8");
+  const text = readDiagramFile(filePath);
   const diagrams = parseDiagrams(text);
   const page = findPage(diagrams, pageRef);
   const xml = decompressDiagram(page.body);
@@ -212,6 +245,7 @@ export function readPageXml(filePath, pageRef)
 export function writePageXml(filePath, pageRef, newXml)
 {
   assertPagePath(filePath);
+  assertWritablePagePath(filePath);
 
   const text = readFileSync(filePath, "utf8");
   const diagrams = parseDiagrams(text);

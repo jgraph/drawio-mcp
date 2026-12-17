@@ -6,7 +6,7 @@ import { ListToolsRequestSchema, CallToolRequestSchema } from "@modelcontextprot
 import pako from "pako";
 import { routeXml } from "./libavoid-pass.js";
 import { layoutXml } from "./elk-pass.js";
-import { assertPagePath, assertCanCreate, createDiagramFile, expandPages, listPageMeta, readPageXml, writePageXml } from "./pages.js";
+import { assertPagePath, assertWritablePagePath, assertCanCreate, createDiagramFile, expandPages, listPageMeta, readDiagramFile, readPageXml, writePageXml } from "./pages.js";
 import { SHAPE_INDEX } from "./cdn-cache.js";
 import { loadShapeIndex } from "./shape-index.js";
 import { createLiveEditor, embedUrlFor, isLiveEditorEnabled, parseLiveEditorPort, DEFAULT_EMBED_URL } from "./live-editor.js";
@@ -799,6 +799,7 @@ const tools =
     name: "list_pages",
     description:
       "Lists the pages (diagrams) in a local .drawio file without loading full page content. " +
+      "Also reads the diagram draw.io stores in an image exported with it (.drawio.png, .drawio.svg). " +
       "Returns each page's index, id, name, and approximate stored size in bytes. " +
       "Call this first on large multi-page files before get_page/set_page, so only the " +
       "page you actually need gets loaded into context.",
@@ -810,7 +811,7 @@ const tools =
         path:
         {
           type: "string",
-          description: "Absolute or relative path to the local file. Must end in .drawio or .xml.",
+          description: "Absolute or relative path to the local file. Must end in .drawio, .xml, .drawio.png or .drawio.svg.",
         },
       },
       required: ["path"],
@@ -819,7 +820,8 @@ const tools =
   {
     name: "get_page",
     description:
-      "Reads one page (diagram) from a local .drawio file and returns its raw mxGraphModel " +
+      "Reads one page (diagram) from a local .drawio file, or from the diagram stored in a " +
+      ".drawio.png or .drawio.svg, and returns its raw mxGraphModel " +
       "XML, decompressing it first if the file stores that page compressed. " +
       "Use list_pages first to find the index, name, or id of the page you need.",
     inputSchema:
@@ -830,7 +832,7 @@ const tools =
         path:
         {
           type: "string",
-          description: "Absolute or relative path to the local file. Must end in .drawio or .xml.",
+          description: "Absolute or relative path to the local file. Must end in .drawio, .xml, .drawio.png or .drawio.svg.",
         },
         page:
         {
@@ -1178,6 +1180,11 @@ server.setRequestHandler(CallToolRequestSchema, async (request) =>
       // existence, so arbitrary paths aren't probed at all.
       assertPagePath(filePath);
 
+      if (name === "set_page")
+      {
+        assertWritablePagePath(filePath);
+      }
+
       if (!existsSync(filePath))
       {
         return {
@@ -1188,8 +1195,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) =>
 
       if (name === "list_pages")
       {
-        const fileText = readFileSync(filePath, "utf8");
-        const meta = listPageMeta(fileText);
+        const meta = listPageMeta(readDiagramFile(filePath));
 
         return {
           content: [{ type: "text", text: JSON.stringify(meta, null, 2) }],

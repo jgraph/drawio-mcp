@@ -13,7 +13,7 @@ This package is part of the [drawio-mcp](https://github.com/jgraph/drawio-mcp) r
 - **Open XML diagrams**: Load native draw.io/mxGraph XML format
 - **Import CSV data**: Convert tabular data to diagrams (org charts, flowcharts, etc.)
 - **Render Mermaid.js**: Transform Mermaid syntax into editable draw.io diagrams
-- **Save diagram files**: Write a diagram as a new local `.drawio` file, and read or change one page of a file
+- **Save diagram files**: Write a diagram as a new local `.drawio` file, and read or change one page of a file, or read the diagram in a `.drawio.png` or `.drawio.svg`
 - **Customizable display**: Lightbox mode, dark mode, and more
 - **Live editor selection** (experimental, opt-in): the agent reads what you have selected in a draw.io editor, unsaved edits included
 
@@ -294,13 +294,17 @@ It never replaces an existing file; the agent changes one with `get_page` and `s
 
 ### `list_pages` / `get_page` / `set_page`
 
-Page-level access to a local multi-page `.drawio` file, so one page can be inspected or edited without loading the whole file. Pages are addressed by zero-based index, exact name, or id (as returned by `list_pages`). Compressed pages are decompressed/re-compressed transparently. Paths must end in `.drawio` or `.xml`.
+Page-level access to a local multi-page `.drawio` file, so one page can be inspected or edited without loading the whole file. Pages are addressed by zero-based index, exact name, or id (as returned by `list_pages`). Compressed pages are decompressed/re-compressed transparently. Paths must end in `.drawio` or `.xml`, or for reading also `.drawio.png` or `.drawio.svg`.
 
 | Tool | Parameters | Result |
 |------|------------|--------|
 | `list_pages` | `path` | `[{index, id, name, approxSizeBytes}]` for every page |
 | `get_page` | `path`, `page` | The page's `mxGraphModel` XML |
 | `set_page` | `path`, `page`, `content` | Replaces that page's content (a single `<mxGraphModel>` element); all other pages stay untouched |
+
+#### Diagrams in PNG and SVG images
+
+`list_pages` and `get_page` also read the diagram in a `.drawio.png` or `.drawio.svg`: an image draw.io exported with **Include a copy of my diagram**, as the VS Code extension saves them too. The agent gets the pages as from a `.drawio` file, and the image stays unchanged. `set_page` doesn't change such an image, since only draw.io can draw the picture again: the agent saves the changed diagram as a new `.drawio` file with `create_drawio_file`, or you open the image in draw.io and export it again. An image without a diagram (exported without that option) or a damaged one is an error that says so.
 
 #### Diagrams in Google Drive, OneDrive, Dropbox, GitHub or GitLab
 
