@@ -496,3 +496,19 @@ test("a long label is cut and its white space joined, so a question stays one sh
   assert.equal(first, "Explain “Check the customer's payment…”");
   assert.ok(first.length <= 48, first);
 });
+
+test("a label's control and direction characters are left out, and its double quotes become single ones", function()
+{
+  const selectionSuggestions = viewerFunction("selectionSuggestions");
+
+  // A right-to-left override shows the rest of a line backwards, a zero
+  // width space is not seen at all: the question reads as it is sent
+  assert.equal(selectionSuggestions([node("Pay‮tnem‬​\u0007")])[0], "Explain “Paytnem”");
+  assert.equal(selectionSuggestions([node("⁧Kasse⁩ ‏check‎")])[0], "Explain “Kasse check”");
+  // The label stays inside the quotes of the question
+  assert.equal(selectionSuggestions([node("Say “yes” or \"no\"")])[0], "Explain “Say 'yes' or 'no'”");
+  assert.deepEqual(selectionSuggestions([node("A"), node("B „C‟")]).slice(-1),
+    ["Compare “A” and “B 'C'”"]);
+  // Joiners shape some scripts and emoji, and stay
+  assert.equal(selectionSuggestions([node("می‌خواهم")])[0], "Explain “می‌خواهم”");
+});

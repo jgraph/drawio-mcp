@@ -1588,14 +1588,24 @@ var selectionContextSent = false;
 var selectionUpdateSeq = 0;
 var selectionRetries = 0;
 var selectionRetryTimer = null;
+// The cells of each update with the selection the host hasn't answered yet,
+// by its seq, and of the newest one it took: the selection the chat has
+var selectionUpdateIds = {};
+var selectionTakenSeq = 0;
+var selectionTakenIds = null;
 // While a rubberband is dragged, the selection from before it: the band's
 // cells are only drawn until it is let go (chatSelectionIds)
 var selectionBandBase = null;
 // What the last update for the diagram had, which the selection is added to
 var modelContextBase = null;
 var selectionBadge = null;
-// A question about the selection is being sent (askAboutSelection)
+// A question about the selection is being sent (askAboutSelection), about
+// these cells; an update with other cells waits for it (selectionHeld). It
+// waits at most SELECTION_ASK_MAX_MS for the update with its cells
 var selectionAsking = false;
+var selectionAskedIds = null;
+var selectionHeld = false;
+var SELECTION_ASK_MAX_MS = 10000;
 // The tool of the finished diagram (showViewerTools): 'hand' pans, the
 // default, 'select' is the cursor tool, which selects
 var viewerTool = 'hand';
@@ -3996,14 +4006,27 @@ function hideFixLayoutChip()
 
 // Sends text as the user's message, for the chip and the questions about
 // the selection (ui/message, ChatGPT's sendFollowUpMessage); tag names the
-// sender in the console. Resolves true when the host took the message.
+// sender in the console. Resolves true when the host took the message,
+// false otherwise; never rejects.
 function sendUserMessage(text, tag)
 {
   var caps = app.getHostCapabilities();
 
+  // A call to the host that throws at once fails as one that rejects
+  function hostCall(fn)
+  {
+    return new Promise(function(resolve)
+    {
+      resolve(fn());
+    });
+  }
+
   if (caps != null && caps.message != null)
   {
-    return app.sendMessage({ role: 'user', content: [{ type: 'text', text: text }] }).then(function(result)
+    return hostCall(function()
+    {
+      return app.sendMessage({ role: 'user', content: [{ type: 'text', text: text }] });
+    }).then(function(result)
     {
       return !(result != null && result.isError);
     }, function(e)
@@ -4016,7 +4039,10 @@ function sendUserMessage(text, tag)
 
   if (window.openai != null && typeof window.openai.sendFollowUpMessage === 'function')
   {
-    return Promise.resolve(window.openai.sendFollowUpMessage({ prompt: text })).then(function()
+    return hostCall(function()
+    {
+      return window.openai.sendFollowUpMessage({ prompt: text });
+    }).then(function()
     {
       return true;
     }, function(e)
@@ -4721,6 +4747,7 @@ function selectionContextBlockText()
 function selectionUpdateStarted(count)
 {
   selectionUpdateSeq++;
+  selectionUpdateIds[selectionUpdateSeq] = chatSelectionIds().slice();
 
   if (count > 0)
   {
@@ -4736,6 +4763,16 @@ function selectionUpdateStarted(count)
 // waits for an older update and would send nothing
 function selectionUpdateDone(seq, count, ok)
 {
+  var ids = selectionUpdateIds[seq] || null;
+  delete selectionUpdateIds[seq];
+
+  // The host keeps the newest update it took
+  if (ok && seq > selectionTakenSeq)
+  {
+    selectionTakenSeq = seq;
+    selectionTakenIds = ids;
+  }
+
   if (seq !== selectionUpdateSeq)
   {
     return;
@@ -4845,6 +4882,15 @@ function scheduleSelectionContext()
   selectionContextTimer = setTimeout(function()
   {
     selectionContextTimer = null;
+
+    // A question waits for the update with its cells: other cells would
+    // change what it is about, and go after it
+    if (selectionAskedIds != null && !sameIds(chatSelectionIds(), selectionAskedIds))
+    {
+      selectionHeld = true;
+
+      return;
+    }
 
     // An update of the diagram is on its way, with the selection
     if (modelContextTimer == null)
@@ -4965,9 +5011,15 @@ function selectionBadgeTitle(count, asks)
 // missing labels get suggested.
 function selectionSuggestions(items)
 {
+  // One line, without the control and invisible direction characters that
+  // would show it other than it is sent, and with its double quotes as
+  // single ones, so it stays inside the quotes of the question. The joiners
+  // (U+200C, U+200D) stay: some scripts and emoji need them
   function text(value)
   {
-    return (value == null) ? '' : String(value).replace(/\\s+/g, ' ').trim();
+    return (value == null) ? '' : String(value).replace(/[\\u0000-\\u001F\\u007F-\\u009F]/g, ' ')
+      .replace(/[\\u00AD\\u061C\\u180E\\u200B\\u200E\\u200F\\u202A-\\u202E\\u2060-\\u2064\\u2066-\\u206F\\uFEFF]/g, '')
+      .replace(/[“”„‟"]/g, "'").replace(/\\s+/g, ' ').trim();
   }
 
   // In quotes, cut at a word to stay one short line
@@ -5240,10 +5292,12 @@ function toggleSelectionSuggestions()
     { below: true, className: 'suggestions', label: 'Ask about your selection' });
 }
 
-// Sends a question about the selection as the user's message. A pending
-// update with the selection goes out at once, and the question waits for
-// it (modelContextInFlight), so the model reads it with the cells it is
-// about. The badge says so if the host didn't take it.
+// Sends a question about the selection as the user's message once the host
+// took an update with the cells it is about, so the model reads it with
+// them: a pending update goes out at once, and the question waits for those
+// on their way (a retry, an update of the diagram that is due). If the host
+// doesn't take one, the question isn't sent and the badge says so. Cells
+// marked meanwhile go to the host after the question.
 function askAboutSelection(text)
 {
   if (selectionAsking)
@@ -5252,22 +5306,36 @@ function askAboutSelection(text)
   }
 
   selectionAsking = true;
+  selectionAskedIds = chatSelectionIds().slice();
   console.log('[selection] asking', text);
+
+  var started = Date.now();
+  var flushed = false;
 
   if (selectionContextTimer != null)
   {
     clearTimeout(selectionContextTimer);
     selectionContextTimer = null;
-    sendSelectionContext();
+
+    // An update of the diagram is on its way, with the selection
+    if (modelContextTimer == null)
+    {
+      flushed = true;
+      sendSelectionContext();
+    }
   }
 
-  modelContextInFlight.then(function()
-  {
-    return sendUserMessage(text, '[selection]');
-  }).then(function(ok)
+  function finish(ok)
   {
     console.log('[selection] question ' + (ok ? 'sent' : 'not taken'));
     noteViewerChat(ok ? 'asked: ' + text : 'the host did not take the question');
+    selectionAskedIds = null;
+
+    if (selectionHeld)
+    {
+      selectionHeld = false;
+      scheduleSelectionContext();
+    }
 
     if (ok)
     {
@@ -5287,7 +5355,48 @@ function askAboutSelection(text)
         updateSelectionBadge();
       }, 2000);
     }
-  });
+  }
+
+  function send()
+  {
+    sendUserMessage(text, '[selection]').then(finish, function(e)
+    {
+      console.log('[selection] question failed', e && e.message);
+      finish(false);
+    });
+  }
+
+  function check()
+  {
+    var caps = app.getHostCapabilities();
+    var channel = (caps != null && caps.updateModelContext != null) ||
+      (window.openai != null && typeof window.openai.setWidgetState === 'function');
+    // An update older than the one the host took last changes nothing
+    var due = modelContextTimer != null || selectionContextTimer != null || selectionRetryTimer != null ||
+      Object.keys(selectionUpdateIds).some(function(seq) { return Number(seq) > selectionTakenSeq; });
+
+    // A host that can't be told the selection gets the question alone
+    if (!channel || (!due && selectionTakenIds != null && sameIds(selectionTakenIds, selectionAskedIds)))
+    {
+      send();
+    }
+    else if (due && Date.now() - started < SELECTION_ASK_MAX_MS)
+    {
+      setTimeout(check, 50);
+    }
+    else if (!due && !flushed && sameIds(chatSelectionIds(), selectionAskedIds))
+    {
+      flushed = true;
+      sendSelectionContext();
+      setTimeout(check, 50);
+    }
+    else
+    {
+      finish(false);
+    }
+  }
+
+  check();
 }
 
 // A cell the user can select: not the root, not a layer
@@ -12926,6 +13035,15 @@ function openToolbarMenu(btn, entries, actions, options)
 toolbarMenuEl.addEventListener('keydown', function(e)
 {
   var keys = ['ArrowDown', 'ArrowUp', 'Home', 'End'];
+
+  // The repeat of a key held since the menu opened (Enter on its button)
+  // doesn't choose the entry that got the focus
+  if ((e.key === 'Enter' || e.key === ' ') && e.repeat)
+  {
+    e.preventDefault();
+
+    return;
+  }
 
   if (keys.indexOf(e.key) < 0)
   {
