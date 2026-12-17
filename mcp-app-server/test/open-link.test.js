@@ -208,8 +208,10 @@ test("a failing openExternal falls back to ui/open-link, whose refusal calls onF
 // fallback, which the browser test opens (open-link-browser.test.js)
 test("Open in draw.io and the help entry show the fallback when the link isn't opened", function()
 {
-  assert.match(source, /openUrl\(drawioEditUrl, function\(/);
-  assert.match(source, /openUrl\(VIEWER_HELP_URL, function\(/);
+  assert.match(source, /openLinkWithFallback\(drawioEditUrl, 'drawio'\)/);
+  assert.match(source, /openLinkWithFallback\(VIEWER_HELP_URL, 'help'\)/);
+  assert.match(source, /function openLinkWithFallback\(url, kind\)[\s\S]*?openUrl\(url, function\(\)[\s\S]*?request === openLinkRequests[\s\S]*?showOpenFallback\(kind\)/,
+    "only a refusal of the last link asked for shows the panel");
 });
 
 test("ChatGPT's fullscreen button gets the diagram as its target, other hosts nothing", function()

@@ -5531,9 +5531,12 @@ var TAP_SLOP_PX = { mouse: 4, pen: 10, touch: 10 };
     }
   });
 
+  // An open toolbar menu or link fallback takes Escape first, and the
+  // marked cells stay
   document.addEventListener('keydown', function(e)
   {
-    if (e.key === 'Escape' && openMenuBtn == null && (selectedCellIds.length > 0 || down != null))
+    if (e.key === 'Escape' && openMenuBtn == null && openFallbackKind == null &&
+      (selectedCellIds.length > 0 || down != null))
     {
       // A band under way ends too, so the selection from before it isn't
       // what the chat gets
@@ -12008,12 +12011,7 @@ openDrawioBtn.addEventListener("click", function()
 {
   if (drawioEditUrl)
   {
-    // A retry starts without the fallback of the last refusal
-    hideOpenFallback();
-    openUrl(drawioEditUrl, function()
-    {
-      showOpenFallback('drawio');
-    });
+    openLinkWithFallback(drawioEditUrl, 'drawio');
   }
 });
 
@@ -12025,6 +12023,32 @@ openDrawioBtn.addEventListener("click", function()
 // link field follows the shown diagram (commitDiagramXml). The panel stays
 // until it is closed, Escape, a click elsewhere or a retry.
 var openFallbackKind = null;
+
+// Counts the links asked for, "Open in draw.io" and help together: only a
+// refusal of the last one shows the panel. An earlier request can be
+// refused after a later one (a host that answers late, the SDK's timeout),
+// and its panel would then say that a link that opened couldn't be, or
+// replace the panel of a newer refusal.
+var openLinkRequests = 0;
+
+// A retry starts without the fallback of the last refusal
+function openLinkWithFallback(url, kind)
+{
+  var request = ++openLinkRequests;
+  hideOpenFallback();
+
+  openUrl(url, function()
+  {
+    if (request === openLinkRequests)
+    {
+      showOpenFallback(kind);
+    }
+    else
+    {
+      console.log('[open-link] a newer link was asked for since, no fallback for this one');
+    }
+  });
+}
 
 var OPEN_FALLBACK_MESSAGES = {
   drawio: "Couldn't open draw.io. Copy the link and paste it into your browser.",
@@ -13027,11 +13051,7 @@ var VIEWER_HELP_URL = "https://www.drawio.com/docs/manual/generate/ai-assistants
 
 function openViewerHelp()
 {
-  hideOpenFallback();
-  openUrl(VIEWER_HELP_URL, function()
-  {
-    showOpenFallback('help');
-  });
+  openLinkWithFallback(VIEWER_HELP_URL, 'help');
 }
 
 // Help → a menu with the help, which opens the diagram viewer page of the

@@ -26,8 +26,10 @@ const require = createRequire(import.meta.url);
 const browserTools = require("../../plugins/claude-code/skills/drawio/scripts/mermaid-to-drawio.js");
 
 // A host that declares openLinks and answers ui/open-link with
-// window.__openLinkAnswer: "isError", "reject" (JSON-RPC -32000) or "ok". The
-// requests are kept in window.__openLinks, the copies in window.__copied.
+// window.__openLinkAnswer: "isError", "reject" (JSON-RPC -32000), "ok" or
+// "defer", which answers only once the test settles it from
+// window.__openLinkPending (a host that answers late, or the SDK's timeout).
+// The requests are kept in window.__openLinks, the copies in window.__copied.
 const APP_STUB = "var App = function() { this.tools = {}; };" +
   "App.prototype.connect = function() { return Promise.resolve(); };" +
   "App.prototype.getHostContext = function() { return null; };" +
@@ -39,6 +41,8 @@ const APP_STUB = "var App = function() { this.tools = {}; };" +
   "App.prototype.updateModelContext = function() { return Promise.resolve(); };" +
   "App.prototype.openLink = function(params) { (window.__openLinks = window.__openLinks || []).push(params.url);" +
   " var answer = window.__openLinkAnswer;" +
+  " if (answer === 'defer') { return new Promise(function(resolve, reject) {" +
+  " (window.__openLinkPending = window.__openLinkPending || []).push({ resolve: resolve, reject: reject }); }); }" +
   " if (answer === 'reject') { var e = new Error('MCP error -32000: Link opening denied by user'); e.code = -32000;" +
   " return Promise.reject(e); }" +
   " return Promise.resolve(answer === 'isError' ? { isError: true } : {}); };" +
@@ -94,13 +98,14 @@ async function openPage(cdp, url)
     return res.result.value;
   }
 
-  // A click as the mouse makes it on the element with the id, nothing
-  // where there is no such element (the tests then say what is missing)
+  // A click as the mouse makes it on the element with the id (or the first
+  // one the selector finds), nothing where there is no such element (the
+  // tests then say what is missing)
   async function click(id)
   {
     var r = await evaluate(function(id)
     {
-      var el = document.getElementById(id);
+      var el = document.getElementById(id) || document.querySelector(id);
 
       if (el == null || el.offsetWidth == 0)
       {
@@ -117,7 +122,12 @@ async function openPage(cdp, url)
       return;
     }
 
-    var base = { x: r.x, y: r.y, button: "left", modifiers: 0 };
+    await clickAt(r.x, r.y);
+  }
+
+  async function clickAt(x, y)
+  {
+    var base = { x: x, y: y, button: "left", modifiers: 0 };
 
     await cdp.send("Input.dispatchMouseEvent", Object.assign({ type: "mouseMoved", button: "none" }, base), session);
     await cdp.send("Input.dispatchMouseEvent", Object.assign({ type: "mousePressed", clickCount: 1 }, base), session);
@@ -146,7 +156,7 @@ async function openPage(cdp, url)
     fs.writeFileSync(file, Buffer.from(shot.data, "base64"));
   }
 
-  return { evaluate: evaluate, click: click, key: key, scheme: scheme, screenshot: screenshot };
+  return { evaluate: evaluate, click: click, clickAt: clickAt, key: key, scheme: scheme, screenshot: screenshot };
 }
 
 // Runs in the page: draws the diagram as a tool call does and waits until
@@ -192,7 +202,8 @@ function fallbackState()
 
   if (el == null)
   {
-    return { exists: false, shown: false, requests: (window.__openLinks || []).length };
+    return { exists: false, shown: false, requests: (window.__openLinks || []).length,
+      selected: (window.selectedCellIds || []).slice() };
   }
 
   var r = el.getBoundingClientRect();
@@ -215,7 +226,8 @@ function fallbackState()
     lastRequest: (window.__openLinks || []).slice(-1)[0] || null,
     copied: (window.__copied || []).slice(),
     inWindow: r.left >= 0 && r.top >= 0 && r.right <= window.innerWidth && r.bottom <= window.innerHeight,
-    aboveButton: r.bottom <= btn.top + 1
+    aboveButton: r.bottom <= btn.top + 1,
+    selected: (window.selectedCellIds || []).slice()
   };
 }
 
@@ -337,6 +349,71 @@ async function run()
     await page.click("open-drawio");
     await step("opened");
 
+    // Settles the oldest request still waiting for the host's answer
+    function settle(how)
+    {
+      return page.evaluate(function(how)
+      {
+        return new Promise(function(resolve)
+        {
+          var p = window.__openLinkPending.shift();
+
+          if (how === "reject")
+          {
+            var e = new Error("Request timed out");
+            e.code = -32001;
+            p.reject(e);
+          }
+          else
+          {
+            p.resolve(how === "isError" ? { isError: true } : {});
+          }
+
+          setTimeout(resolve, 200);
+        });
+      }, how);
+    }
+
+    // A refusal that comes after a retry that opened (a host that answers
+    // late, the SDK's timeout) leaves the panel closed
+    await answer("defer");
+    await page.click("open-drawio");
+    await answer("ok");
+    await page.click("open-drawio");
+    await settle("reject");
+    await step("late-refusal");
+
+    // A late refusal of the help link leaves the panel of a newer refusal of
+    // "Open in draw.io" as it is
+    await answer("defer");
+    await page.click("help-btn");
+    await page.click("#toolbar-menu button[role=menuitem]");
+    await answer("isError");
+    await page.click("open-drawio");
+    await step("newer-refusal");
+    await settle("isError");
+    await step("late-help-refusal");
+    await page.click("open-fallback-close");
+
+    // Escape closes the panel and keeps the cells marked with the cursor
+    // tool; the next Escape clears them, as before
+    await page.click("select-tool-btn");
+    var cell = await page.evaluate(function()
+    {
+      var state = streamGraph.view.getState(streamGraph.getModel().getCell("a"));
+      var b = state.shape.node.getBoundingClientRect();
+
+      return { x: b.left + b.width / 2, y: b.top + b.height / 2 };
+    });
+    await page.clickAt(cell.x, cell.y);
+    await answer("isError");
+    await page.click("open-drawio");
+    await step("marked-refused");
+    await page.key("Escape");
+    await step("marked-escaped");
+    await page.key("Escape");
+    await step("marked-escaped-twice");
+
     return { steps: steps };
   }
   finally
@@ -396,4 +473,36 @@ test("an opened link shows no fallback, and clears one left from a refusal", { s
 
   assert.equal(s.lastRequest, s.editUrl);
   assert.equal(s.shown, false);
+});
+
+test("a refusal that comes after a retry that opened leaves the panel closed", { skip: skip }, function()
+{
+  const s = results.steps["late-refusal"];
+
+  assert.equal(s.shown, false, "the first request's late refusal doesn't reopen the panel");
+});
+
+test("a late refusal of the help link doesn't replace the panel of a newer refusal", { skip: skip }, function()
+{
+  const newer = results.steps["newer-refusal"];
+  const s = results.steps["late-help-refusal"];
+
+  assert.equal(newer.lastRequest, newer.editUrl, "Open in draw.io was asked after the help link");
+  assert.ok(newer.shown && newer.message === MESSAGE, "its refusal shows the panel");
+  assert.ok(s.shown, "the panel stays");
+  assert.equal(s.message, MESSAGE, "for Open in draw.io");
+  assert.equal(s.url, s.editUrl, "with the edit link");
+  assert.ok(s.copyXmlShown, "and Copy XML");
+});
+
+test("Escape closes the panel and keeps the marked cells", { skip: skip }, function()
+{
+  const refused = results.steps["marked-refused"];
+  const escaped = results.steps["marked-escaped"];
+
+  assert.deepEqual(refused.selected, ["a"], "the cursor tool marked the box");
+  assert.ok(refused.shown, "the refusal shows the panel");
+  assert.equal(escaped.shown, false, "Escape closes it");
+  assert.deepEqual(escaped.selected, ["a"], "and leaves the box marked");
+  assert.deepEqual(results.steps["marked-escaped-twice"].selected, [], "the next Escape clears it");
 });
