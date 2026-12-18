@@ -2631,7 +2631,11 @@ function shareLink(xml, base)
 // options: linkLength, the length of the link (longer than
 // SHARE_LINK_MAX_LENGTH, Copy link is disabled and its hint points to Export
 // or Copy as XML); explore, true where a shape has a connection, false where
-// none has (disabled), null where the viewer has no explorer (no Present).
+// none has (disabled), null where the viewer has no explorer (no Present);
+// lightImages, true where the PNG comes in dark colors (offersLightImages):
+// a PNG can't follow light and dark mode as an SVG does, so Copy as Light
+// Image and Export as Light PNG follow the PNG entries, and the hints say
+// which is which.
 function shareMenuEntries(formats, selected, options)
 {
   options = options || {};
@@ -2655,10 +2659,21 @@ function shareMenuEntries(formats, selected, options)
   var copyLabels = { png: "Image", svg: "SVG" };
   var copyHints = { png: "A picture to paste anywhere", svg: "A vector image to paste anywhere" };
 
+  if (options.lightImages)
+  {
+    copyHints.png = "In dark colors, as shown";
+  }
+
   formats.copy.forEach(function(format)
   {
     entries.push({ action: "copy." + format, label: what + copyLabels[format], hint: copyHints[format],
       glyph: "copy" });
+
+    if (format == "png" && options.lightImages)
+    {
+      entries.push({ action: "copy.lightpng", label: what + "Light Image", hint: "In light colors, for light pages",
+        glyph: "copy" });
+    }
   });
 
   // Export as .drawio needs what the image formats need: the host's
@@ -2667,6 +2682,11 @@ function shareMenuEntries(formats, selected, options)
   {
     var exportHints = { png: "A picture that opens in draw.io", svg: "A vector image that opens in draw.io" };
 
+    if (options.lightImages)
+    {
+      exportHints.png = "In dark colors, opens in draw.io";
+    }
+
     entries.push({ action: "export.drawio", label: saveAs + ".drawio", hint: "A file to edit in draw.io",
       glyph: "export" });
 
@@ -2674,6 +2694,12 @@ function shareMenuEntries(formats, selected, options)
     {
       entries.push({ action: "export." + format, label: saveAs + format.toUpperCase(), hint: exportHints[format],
         glyph: "export" });
+
+      if (format == "png" && options.lightImages)
+      {
+        entries.push({ action: "export.lightpng", label: saveAs + "Light PNG",
+          hint: "In light colors, opens in draw.io", glyph: "export" });
+      }
     });
   }
 
@@ -13189,6 +13215,25 @@ function exportTheme(page, theme)
   return (page.adaptiveColors == 'none') ? 'light' : theme;
 }
 
+// Whether a PNG is transparent: as draw.io's Copy as Image (EditorUi.
+// copyImage) where the diagram has no page color, so the picture takes the
+// page it is pasted on; a page color stays. Copy and Export alike. The menu
+// has no JPEG, which would keep its background.
+function pngTransparent(page)
+{
+  return page.background == null;
+}
+
+// Whether Share offers a light PNG beside the PNG (shareMenuEntries): where
+// the PNG comes in dark colors, in the dark theme (viewerTheme) for a
+// diagram whose colors adapt (exportTheme). A PNG can't follow light and
+// dark mode as the SVG does (light-dark()), so the light one is for light
+// documents.
+function offersLightImages(page, theme)
+{
+  return theme == 'dark' && exportTheme(page, theme) == 'dark';
+}
+
 // The page of the SVG: the diagram's page color, else white for a diagram
 // whose colors don't adapt, so its dark text stays readable on a dark page,
 // else none, so the SVG takes the page it is shown on.
@@ -13221,21 +13266,23 @@ function exportGraphFor(graph, cells)
 }
 
 // The page settings (page, see diagramPage) are passed in: the viewer's
-// graph has none of them. With cells, only those (exportGraphFor).
-function exportPngCanvas(graph, page, callback, error, cells)
+// graph has none of them. Transparent without a page color (pngTransparent).
+// In the colors of theme, light or dark, else as the viewer shows them
+// (viewerTheme). With cells, only those (exportGraphFor).
+function exportPngCanvas(graph, page, callback, error, cells, theme)
 {
   whenFontsReady(function()
   {
     var source = exportGraphFor(graph, cells);
 
     exportEditor(source).exportToCanvas(callback, null, null, page.background, error, null, true,
-      PNG_EXPORT_SCALE, false, page.shadow, exportImageConverter(), source, EXPORT_BORDER,
-      null, false, exportTheme(page, viewerTheme()), (cells != null) ? null : 'diagram', cells);
+      PNG_EXPORT_SCALE, pngTransparent(page), page.shadow, exportImageConverter(), source, EXPORT_BORDER,
+      null, false, exportTheme(page, theme || viewerTheme()), (cells != null) ? null : 'diagram', cells);
   }, 2000);
 }
 
 // The PNG carries the .drawio file in a tEXt chunk, as draw.io writes it.
-function exportPng(graph, page, xml, callback, error, cells)
+function exportPng(graph, page, xml, callback, error, cells, theme)
 {
   exportPngCanvas(graph, page, function(canvas)
   {
@@ -13248,7 +13295,7 @@ function exportPng(graph, page, xml, callback, error, cells)
     {
       error(e);
     }
-  }, error, cells);
+  }, error, cells, theme);
 }
 
 // The SVG carries the .drawio file in its content attribute and, unless its
@@ -13308,8 +13355,9 @@ function exportSvg(graph, page, xml, callback, error, cells)
 }
 
 // Share > Export as PNG and SVG: of the diagram, or of the marked cells
-// (exportSubject)
-function exportImageFile(format)
+// (exportSubject). The PNG in the colors of theme, else as shown
+// (exportPngCanvas).
+function exportImageFile(format, theme)
 {
   var subject = (streamGraph != null) ? exportSubject() : null;
 
@@ -13327,7 +13375,7 @@ function exportImageFile(format)
 
   if (format === 'png')
   {
-    exportPng(streamGraph, currentPage, subject.xml, save, fail, subject.cells);
+    exportPng(streamGraph, currentPage, subject.xml, save, fail, subject.cells, theme);
   }
   else
   {
@@ -13337,8 +13385,9 @@ function exportImageFile(format)
 
 // Runs in the click on the menu entry: the clipboard needs that user
 // gesture, so the PNG is handed over as a promise while it renders. Of the
-// diagram, or of the marked cells (exportSubject).
-function copyPng()
+// diagram, or of the marked cells (exportSubject). In the colors of theme,
+// else as shown (exportPngCanvas).
+function copyPng(theme)
 {
   var subject = (streamGraph != null) ? exportSubject() : null;
 
@@ -13361,7 +13410,7 @@ function copyPng()
           reject(new Error('Empty PNG'));
         }
       }, 'image/png');
-    }, reject, subject.cells);
+    }, reject, subject.cells, theme);
   });
 
   navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]).then(function()
@@ -13504,12 +13553,14 @@ var MENU_ACTIONS = {
   copy: {
     link: copyLink,
     xml: copyXml,
-    png: copyPng,
+    png: function() { copyPng(); },
+    lightpng: function() { copyPng('light'); },
     svg: copySvg
   },
   export: {
     drawio: exportDrawio,
     png: function() { exportImageFile('png'); },
+    lightpng: function() { exportImageFile('png', 'light'); },
     svg: function() { exportImageFile('svg'); }
   },
   present: {
@@ -13534,14 +13585,16 @@ var SHARE_ACTIONS = (function()
 })();
 
 // The entries of Share as of now: what the host and the browser allow, the
-// length of the link and whether a shape can be explored
+// length of the link, whether a shape can be explored and whether the PNG
+// is dark, with a light one beside it
 function shareEntries()
 {
   var link = currentShareLink();
   var explore = (typeof ForceExplorer === 'function') ? exploreCell(streamGraph, selectedCellIds) != null : null;
 
   return shareMenuEntries(toolbarMenuFormats(app.getHostCapabilities(), browserExportFeatures()),
-    selectedCellIds.length > 0, { linkLength: (link != null) ? link.length : 0, explore: explore });
+    selectedCellIds.length > 0, { linkLength: (link != null) ? link.length : 0, explore: explore,
+      lightImages: offersLightImages(currentPage, viewerTheme()) });
 }
 
 // The glyphs of the Share menu, those of draw.io's Share menu in Fusion

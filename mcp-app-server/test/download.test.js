@@ -26,14 +26,17 @@ const maxLength = source.match(/\nvar SHARE_LINK_MAX_LENGTH = \d+;\n/);
 assert.ok(maxLength, "SHARE_LINK_MAX_LENGTH not found in src/shared.js");
 
 const { drawioFileRequest, imageFileRequest, toolbarMenuFormats, shareMenuEntries, shareLink, svgClipboardTexts,
-  diagramPage, exportTheme, svgExportBackground, exportButtonTitles, SHARE_LINK_MAX_LENGTH } = new Function("pako",
+  diagramPage, exportTheme, svgExportBackground, pngTransparent, offersLightImages, exportButtonTitles,
+  SHARE_LINK_MAX_LENGTH } = new Function("pako",
   maxLength[0] + templateFunction("drawioFileText") + templateFunction("drawioFileRequest") +
   templateFunction("imageFileRequest") + templateFunction("toolbarMenuFormats") +
   templateFunction("shareMenuEntries") + templateFunction("shareLink") + templateFunction("svgClipboardTexts") +
   templateFunction("diagramPage") + templateFunction("exportTheme") + templateFunction("svgExportBackground") +
+  templateFunction("pngTransparent") + templateFunction("offersLightImages") +
   templateFunction("exportButtonTitles") +
   "\nreturn { drawioFileRequest, imageFileRequest, toolbarMenuFormats, shareMenuEntries, shareLink, " +
-  "svgClipboardTexts, diagramPage, exportTheme, svgExportBackground, exportButtonTitles, SHARE_LINK_MAX_LENGTH };")(pako);
+  "svgClipboardTexts, diagramPage, exportTheme, svgExportBackground, pngTransparent, offersLightImages, " +
+  "exportButtonTitles, SHARE_LINK_MAX_LENGTH };")(pako);
 
 const model = '<mxGraphModel adaptiveColors="auto"><root><mxCell id="0"/><mxCell id="1" parent="0"/>' +
   '<mxCell id="a" value="R&amp;D" style="rounded=1;html=1;" vertex="1" parent="1">' +
@@ -144,6 +147,70 @@ test("the Share menu has Copy link, every Copy and Export entry, and Explore und
     "Opens a copy, edits aren't saved back", "To paste into draw.io", "A picture to paste anywhere",
     "A vector image to paste anywhere", "A file to edit in draw.io", "A picture that opens in draw.io",
     "A vector image that opens in draw.io", "Follow the connections"]);
+});
+
+// A PNG can't follow light and dark mode as the SVG does (no media queries
+// in a raster image): in dark mode Copy as Image and Export as PNG take the
+// dark look, as shown, and the menu has a light one beside each
+test("in dark mode the menu has a light PNG beside the dark one, to copy and to export", function()
+{
+  const entries = shareMenuEntries(toolbarMenuFormats(everything, browser), false,
+    Object.assign({ lightImages: true }, short));
+
+  assert.deepEqual(labelsOf(entries), ["# Share", "Copy link", "Copy as XML", "Copy as Image", "Copy as Light Image",
+    "Copy as SVG", "Export as .drawio", "Export as PNG", "Export as Light PNG", "Export as SVG", "# Present",
+    "Explore"]);
+  assert.deepEqual(itemsOf(entries).map(function(entry) { return entry.action; }), ["copy.link", "copy.xml",
+    "copy.png", "copy.lightpng", "copy.svg", "export.drawio", "export.png", "export.lightpng", "export.svg",
+    "present.explore"]);
+  assert.deepEqual(itemsOf(entries).map(function(entry) { return entry.glyph; }),
+    ["link", "copy", "copy", "copy", "copy", "export", "export", "export", "export", "explore"]);
+  assert.deepEqual(itemsOf(entries).map(function(entry) { return entry.hint; }), [
+    "Opens a copy, edits aren't saved back", "To paste into draw.io", "In dark colors, as shown",
+    "In light colors, for light pages", "A vector image to paste anywhere", "A file to edit in draw.io",
+    "In dark colors, opens in draw.io", "In light colors, opens in draw.io", "A vector image that opens in draw.io",
+    "Follow the connections"]);
+
+  // With cells marked, of the selection
+  assert.deepEqual(labelsOf(shareMenuEntries(toolbarMenuFormats(everything, browser), true,
+    Object.assign({ lightImages: true }, short))).filter(function(label) { return /Light/.test(label); }),
+  ["Copy selection as Light Image", "Export selection as Light PNG"]);
+
+  // Only the PNG entries the host has
+  assert.deepEqual(labelsOf(shareMenuEntries(toolbarMenuFormats(fileHost, browser), false,
+    Object.assign({ lightImages: true }, short))).filter(function(label) { return /Light/.test(label); }),
+  ["Export as Light PNG"]);
+  assert.deepEqual(labelsOf(shareMenuEntries(toolbarMenuFormats(everything, { canvasExport: false,
+    clipboardItems: true }), false, Object.assign({ lightImages: true }, short))).filter(function(label)
+  {
+    return /Light/.test(label);
+  }), []);
+});
+
+// The light PNG is offered where the PNG is dark: in dark mode, for a
+// diagram whose colors adapt (one that doesn't is exported light anyway)
+test("the light PNG is offered only in dark mode and where the diagram's colors adapt", function()
+{
+  const adaptive = diagramPage(modelNode({ adaptiveColors: "auto" }));
+
+  assert.equal(offersLightImages(adaptive, "dark"), true);
+  assert.equal(offersLightImages(diagramPage(null), "dark"), true);
+  assert.equal(offersLightImages(adaptive, "light"), false);
+  assert.equal(offersLightImages(diagramPage(modelNode({ adaptiveColors: "none" })), "dark"), false);
+  assert.equal(offersLightImages(diagramPage(modelNode({ background: "#1E3A5F", adaptiveColors: "none" })), "dark"),
+    false);
+});
+
+// As draw.io's Copy as Image (EditorUi.copyImage): transparent where the
+// diagram has no page color, so the picture takes the page it is pasted
+// on; a page color stays
+test("a PNG is transparent where the diagram has no page color, and keeps a page color", function()
+{
+  assert.equal(pngTransparent(diagramPage(null)), true);
+  assert.equal(pngTransparent(diagramPage(modelNode({ adaptiveColors: "auto" }))), true);
+  assert.equal(pngTransparent(diagramPage(modelNode({ adaptiveColors: "none" }))), true);
+  assert.equal(pngTransparent(diagramPage(modelNode({ background: "#FFF2CC" }))), false);
+  assert.equal(pngTransparent(diagramPage(modelNode({ background: "#1E3A5F", adaptiveColors: "none" }))), false);
 });
 
 test("without image formats or files the menu still has Copy link, Copy as XML and Explore", function()
@@ -378,9 +445,9 @@ test("every Share entry has an action in the viewer", function()
   assert.ok(actions, "MENU_ACTIONS not found in src/shared.js");
 
   const entries = itemsOf(shareMenuEntries(toolbarMenuFormats(Object.assign({}, fileHost, clipboard), browser),
-    false, short));
+    false, Object.assign({ lightImages: true }, short)));
 
-  assert.equal(entries.length, 8);
+  assert.equal(entries.length, 10);
 
   for (const entry of entries)
   {

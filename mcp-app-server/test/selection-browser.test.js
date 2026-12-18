@@ -1093,6 +1093,192 @@ async function runShareMenu(cdp, htmlFile, fullFile, shots)
   return out;
 }
 
+// Runs in the page: the PNG a Share entry makes (action, as copy.png or
+// export.lightpng), as Copy as Image hands it to the clipboard (a stub of
+// navigator.clipboard.write keeps the ClipboardItem) or as Export as PNG
+// saves it, decoded: its type, the RGBA of its corner, the share of its
+// pixels that are clear, and of those drawn opaque the share that is light
+function sharePng(action)
+{
+  var before = (window.__downloads || []).length;
+  var item = null;
+
+  navigator.clipboard.write = function(items)
+  {
+    item = items[0];
+
+    return Promise.resolve();
+  };
+
+  try
+  {
+    SHARE_ACTIONS[action]();
+  }
+  catch (e)
+  {
+    return { error: String(e && e.message) };
+  }
+
+  return new Promise(function(resolve, reject)
+  {
+    var start = Date.now();
+
+    (function poll()
+    {
+      var downloads = window.__downloads || [];
+
+      if (item != null)
+      {
+        resolve(item.getType("image/png"));
+      }
+      else if (downloads.length > before)
+      {
+        var r = downloads[downloads.length - 1].contents[0].resource;
+
+        resolve(fetch("data:" + r.mimeType + ";base64," + r.blob).then(function(res) { return res.blob(); }));
+      }
+      else if (Date.now() - start > 30000)
+      {
+        reject(new Error("no PNG from " + action));
+      }
+      else
+      {
+        setTimeout(poll, 50);
+      }
+    })();
+  }).then(function(png)
+  {
+    return createImageBitmap(png).then(function(img)
+    {
+      var canvas = document.createElement("canvas");
+
+      canvas.width = img.width;
+      canvas.height = img.height;
+
+      var ctx = canvas.getContext("2d");
+
+      ctx.drawImage(img, 0, 0);
+
+      var data = ctx.getImageData(0, 0, img.width, img.height).data;
+      var clear = 0;
+      var opaque = 0;
+      var light = 0;
+
+      for (var i = 0; i < data.length; i += 4)
+      {
+        if (data[i + 3] == 0)
+        {
+          clear++;
+        }
+        else if (data[i + 3] == 255)
+        {
+          opaque++;
+
+          if (0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2] > 128)
+          {
+            light++;
+          }
+        }
+      }
+
+      return { type: png.type, corner: Array.prototype.slice.call(data, 0, 4), clear: clear / (data.length / 4),
+        light: (opaque > 0) ? light / opaque : null };
+    });
+  }, function(e)
+  {
+    return { error: String(e && e.message) };
+  });
+}
+
+// Runs in the page: the SVG Export as SVG saves, once it is made
+function shareSvg()
+{
+  var before = (window.__downloads || []).length;
+
+  MENU_ACTIONS.export.svg();
+
+  return new Promise(function(resolve)
+  {
+    var start = Date.now();
+
+    (function poll()
+    {
+      var downloads = window.__downloads || [];
+
+      if (downloads.length > before || Date.now() - start > 30000)
+      {
+        resolve((downloads.length > before) ? downloads[downloads.length - 1].contents[0].resource.text : null);
+      }
+      else
+      {
+        setTimeout(poll, 50);
+      }
+    })();
+  });
+}
+
+// Share's PNGs (sharePng) where the host saves files and grants the
+// clipboard: in the light color scheme; in the dark one, with the light PNG
+// beside the dark one; and for a diagram with a page color. And the SVG in
+// the dark color scheme, which follows the page it is shown on.
+async function runPng(cdp, fullFile, shots)
+{
+  var page = await openPage(cdp, pathToFileURL(fullFile).href);
+
+  if (await page.evaluate(render, EXPORT_XML) !== true)
+  {
+    return null;
+  }
+
+  var out = {};
+
+  async function menu(name)
+  {
+    var c = await page.evaluate(function()
+    {
+      var r = document.getElementById("share-btn").getBoundingClientRect();
+
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    });
+
+    await page.click(c.x, c.y);
+
+    var state = await page.evaluate(exportState);
+
+    if (shots != null && name != null)
+    {
+      await page.screenshot(path.join(shots, name + ".png"));
+    }
+
+    await page.key("Escape");
+
+    return { menu: state.menu, hints: state.hints };
+  }
+
+  out.lightMenu = await menu(null);
+  out.copy = await page.evaluate(sharePng, "copy.png");
+  out.export = await page.evaluate(sharePng, "export.png");
+
+  await page.dark(true);
+  out.darkMenu = await menu("share-menu-dark-png");
+  out.darkCopy = await page.evaluate(sharePng, "copy.png");
+  out.darkExport = await page.evaluate(sharePng, "export.png");
+  out.lightCopy = await page.evaluate(sharePng, "copy.lightpng");
+  out.lightExport = await page.evaluate(sharePng, "export.lightpng");
+  out.darkSvg = await page.evaluate(shareSvg);
+  await page.dark(false);
+
+  var colored = await openPage(cdp, pathToFileURL(fullFile).href);
+
+  if (await colored.evaluate(render, EXPORT_XML.replace("<mxGraphModel>", '<mxGraphModel background="#FFF2CC">')) === true)
+  {
+    out.pageColor = await colored.evaluate(sharePng, "copy.png");
+    out.pageColorExport = await colored.evaluate(sharePng, "export.png");
+  }
+
+  return out;
+}
+
 // Runs in the page: the selection as the viewer holds it, as the last
 // update the host took tells the chat, and as get_selection answers; the
 // band of the rubberband, whether it shows; the container's touch-action
@@ -2091,7 +2277,7 @@ async function run()
     await step("phone");
 
     return { steps: steps, tips: tips, exports: await runExports(cdp, exportFile, shots),
-      share: await runShareMenu(cdp, htmlFile, fullFile, shots),
+      share: await runShareMenu(cdp, htmlFile, fullFile, shots), png: await runPng(cdp, fullFile, shots),
       findings: await runFindings(cdp, htmlFile), reset: await runReset(cdp, htmlFile),
       suggestions: await runSuggestions(cdp, askFile, shots), chatGpt: await runChatGptSuggestions(cdp, chatGptFile),
       asking: await runAskFindings(cdp, askFile) };
@@ -2694,6 +2880,72 @@ test("a diagram without lines has Explore disabled, and a click on it opens noth
 });
 
 // The findings of the review (runFindings, runReset)
+const pngSkip = skip || ((results.png == null) ? "the viewer could not be loaded for the PNGs" : false);
+
+// As draw.io's Copy as Image (EditorUi.copyImage): a diagram without a page
+// color goes transparent, so the picture takes the page it is pasted on
+test("Copy as Image and Export as PNG are transparent where the diagram has no page color", { skip: pngSkip }, function()
+{
+  const png = results.png;
+
+  for (const name of ["copy", "export"])
+  {
+    assert.equal(png[name].error, undefined, name + ": " + png[name].error);
+    assert.equal(png[name].type, "image/png", name);
+    assert.equal(png[name].corner[3], 0, name + " has a background: " + png[name].corner);
+    assert.ok(png[name].clear > 0.3, name + " is clear on " + png[name].clear);
+    assert.ok(png[name].light > 0.5, name + " isn't in the light colors: " + png[name].light);
+  }
+
+  assert.deepEqual(png.lightMenu.menu.filter(function(label) { return /Light/.test(label); }), [],
+    "the light PNG is offered in the light color scheme");
+});
+
+test("a diagram with a page color keeps it in Copy as Image and Export as PNG", { skip: pngSkip }, function()
+{
+  const png = results.png;
+
+  for (const name of ["pageColor", "pageColorExport"])
+  {
+    assert.equal(png[name].error, undefined, name + ": " + png[name].error);
+    assert.deepEqual(png[name].corner, [255, 242, 204, 255], name);
+    assert.equal(png[name].clear, 0, name);
+  }
+});
+
+// A PNG can't follow light and dark mode: in dark mode it is as shown, and
+// the menu has a light one beside it, transparent too
+test("in dark mode the PNG is dark as shown, and Share has a light one beside it to copy and to save", { skip: pngSkip }, function()
+{
+  const png = results.png;
+
+  assert.deepEqual(png.darkMenu.menu, ["# Share", "Copy link", "Copy as XML", "Copy as Image", "Copy as Light Image",
+    "Copy as SVG", "Export as .drawio", "Export as PNG", "Export as Light PNG", "Export as SVG", "# Present", "Explore"]);
+
+  for (const name of ["darkCopy", "darkExport", "lightCopy", "lightExport"])
+  {
+    assert.equal(png[name].error, undefined, name + ": " + png[name].error);
+    assert.equal(png[name].type, "image/png", name);
+    assert.equal(png[name].corner[3], 0, name + " has a background: " + png[name].corner);
+  }
+
+  assert.ok(png.darkCopy.light < 0.5, "the copy isn't dark: " + png.darkCopy.light);
+  assert.ok(png.darkExport.light < 0.5, "the export isn't dark: " + png.darkExport.light);
+  assert.ok(png.lightCopy.light > 0.5, "the light copy isn't light: " + png.lightCopy.light);
+  assert.ok(png.lightExport.light > 0.5, "the light export isn't light: " + png.lightExport.light);
+});
+
+// draw.io's SVG with theme auto: its colors as light-dark() pairs, so it
+// follows the page it is shown on, also when made in dark mode
+test("the SVG made in dark mode still follows light and dark mode, with no page of its own", { skip: pngSkip }, function()
+{
+  const svg = results.png.darkSvg;
+
+  assert.ok(svg != null, "no SVG saved");
+  assert.match(svg, /light-dark\(/);
+  assert.match(svg, /color-scheme:\s*light dark/);
+});
+
 const findingsSkip = skip || ((results.findings == null) ? "the viewer could not be loaded for the findings" : false);
 const resetSkip = skip || ((results.reset == null) ? "the viewer could not be loaded for the reset" : false);
 
