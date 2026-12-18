@@ -15400,7 +15400,9 @@ export function createServer(html, options = {})
 
       normalizedXml = icons.xml;
 
-      normalizedXml = finishDiagramXml(normalizedXml, true);
+      // Room for edge labels only where the model placed the shapes: ELK in
+      // the viewer places them itself, with the sizes they were given.
+      normalizedXml = finishDiagramXml(normalizedXml, postLayout !== "elk");
 
       var xmlPayload = { xml: absolutizeImageUrls(normalizedXml) };
       if (postLayout) xmlPayload.postLayout = postLayout;

@@ -581,8 +581,12 @@ async function prepareXml(content, args, notes, saved)
 
     // Room for edge labels: where the label of a straight edge has no room
     // between its shapes (a grid's columns 180 px apart leave 20 to 40 px),
-    // the gap opens and everything beyond it moves.
-    content = labels.makeRoomForEdgeLabels(content).xml;
+    // the gap opens and everything beyond it moves. Only for shapes the
+    // model placed: ELK places them itself, with the sizes they were given.
+    if (xmlOptions.postLayout !== "elk")
+    {
+      content = labels.makeRoomForEdgeLabels(content).xml;
+    }
     const waypoints = await loadEdgeWaypoints();
 
     content = waypoints.snapWaypoints(content).xml;

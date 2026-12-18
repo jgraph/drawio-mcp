@@ -344,14 +344,19 @@ export function fitEdgeLabels(xml)
 // the middle of the gap moves by the missing room, rounded up to 10 px, so
 // the columns and rows of the grid stay aligned; containers across the middle
 // and shapes that span both ends grow, waypoints beyond it move. A horizontal
-// label needs its width plus 8 px on each side, measured where fitEdgeLabels
-// puts it (above the line, where diamonds and ellipses narrow); a label on a
-// vertical line needs its height plus 4 px above and below. Edges whose label
-// the diagram places itself (as fitEdgeLabels), bent or routed edges, and
-// edges with a shape on the line between their ends are left alone.
+// label needs its width plus 8 px on each side, measured over its whole box
+// where fitEdgeLabels puts it (above the line: a diamond or ellipse leaves
+// more room only where its outline clears the label's nearest point); a label
+// on a vertical line needs its height plus 4 px above and below. A name
+// outside a shape on the side facing the gap takes room from it. Edges whose
+// label the diagram places itself (as fitEdgeLabels), bent or routed edges,
+// fixed connection points facing away from the other end, edges with a shape
+// on the line between their ends, and two cells of a stack that touch are
+// left alone.
 //
 // For diagrams the model placed itself, before fitEdgeLabels; layouts that
-// reserve room for labels themselves (the semantic engine) don't need it.
+// place the shapes or reserve room for labels themselves (ELK, the semantic
+// engine) don't need it.
 // Idempotent, and a diagram with room for its labels comes back byte-identical.
 
 var ROOM_STEP = 10;
@@ -371,27 +376,64 @@ function onAxis(bounds, horizontal)
 
 /**
  * Where the line of an edge runs across the axis at one end: at its fixed
- * connection point, which must be on a side facing along the axis, or at the
- * middle of the vertex. Undefined if the point is on another side.
+ * connection point, which must be on the side facing the other end (right or
+ * bottom on the first vertex along the axis, left or top on the second), or
+ * at the middle of the vertex. Undefined if the point is on another side: an
+ * edge that leaves away from the other end runs around the shapes.
  */
-function lineAt(style, bounds, prefix, horizontal)
+function lineAt(style, bounds, prefix, horizontal, first)
 {
   var x = style[prefix + "X"], y = style[prefix + "Y"];
+  var facing = first ? 1 : 0;
 
   if (typeof x !== "number" || typeof y !== "number")
   {
     return horizontal ? bounds.y + bounds.height / 2 : bounds.x + bounds.width / 2;
   }
-  else if (horizontal && (x === 0 || x === 1))
+  else if (horizontal && x === facing)
   {
     return bounds.y + y * bounds.height;
   }
-  else if (!horizontal && (y === 0 || y === 1))
+  else if (!horizontal && y === facing)
   {
     return bounds.x + x * bounds.width;
   }
 
   return undefined;
+}
+
+/**
+ * How far a range across the axis is from a value: zero when it contains it.
+ */
+function distanceTo(value, from, to)
+{
+  return (value < from) ? from - value : ((value > to) ? value - to : 0);
+}
+
+/**
+ * How far the name of a vertex reaches into the gap along the axis when it
+ * is placed outside the shape on the side facing the other end (right or
+ * bottom of the first vertex, left or top of the second) and lies beside the
+ * edge label across the axis (from, to): the label must clear the name, and
+ * draw.io ends the edge at it (labelPerimeter). Zero otherwise.
+ */
+function nameInGap(graph, cell, bounds, horizontal, first, from, to)
+{
+  var style = graph.getCellStyle(cell);
+  var text = graph.getLabel(cell);
+  var side = horizontal ? style.labelPosition : style.verticalLabelPosition;
+
+  if (!isLabelOutsideOnSide(style) || text.trim().length === 0 ||
+    side !== (horizontal ? (first ? "right" : "left") : (first ? "bottom" : "top")))
+  {
+    return 0;
+  }
+
+  var size = labelSize(text, style);
+  var middle = horizontal ? bounds.y + bounds.height / 2 : bounds.x + bounds.width / 2;
+  var across = (horizontal ? size.height : size.width) / 2;
+
+  return (middle - across < to && middle + across > from) ? (horizontal ? size.width : size.height) : 0;
 }
 
 /**
@@ -432,31 +474,43 @@ function labelRoom(graph, edge, style)
     return null;
   }
 
-  var l1 = lineAt(style, a, "exit", horizontal);
-  var l2 = lineAt(style, b, "entry", horizontal);
+  var aFirst = horizontal ? a.x <= b.x : a.y <= b.y;
+  var l1 = lineAt(style, a, "exit", horizontal, aFirst);
+  var l2 = lineAt(style, b, "entry", horizontal, !aFirst);
 
   if (l1 === undefined || l2 === undefined || Math.abs(l1 - l2) > 2)
   {
     return null;
   }
 
-  var aFirst = horizontal ? a.x <= b.x : a.y <= b.y;
   var first = aFirst ? a : b;
+  var second = aFirst ? b : a;
   var firstCell = aFirst ? source : target;
   var secondCell = aFirst ? target : source;
   var p = onAxis(first, horizontal);
-  var q = onAxis(aFirst ? b : a, horizontal);
+  var q = onAxis(second, horizontal);
   var gap = q.start - p.end;
+  var line = (l1 + l2) / 2;
   var size = labelSize(graph.getLabel(edge), style);
-  var room = gap, need, half;
+  // The label across the axis: above a horizontal line, as fitEdgeLabels
+  // places it, or centered on a vertical one.
+  var from = horizontal ? line - size.height : line - size.width / 2;
+  var to = horizontal ? line : line + size.width / 2;
+  // Names outside the shapes on the sides facing the gap take room from it.
+  var firstName = nameInGap(graph, firstCell, first, horizontal, true, from, to);
+  var secondName = nameInGap(graph, secondCell, second, horizontal, false, from, to);
+  var room = gap - firstName - secondName, need, half;
 
   if (horizontal)
   {
-    // Above the line, between the shapes, as fitEdgeLabels places it.
-    var dy = Math.abs(l1 - (first.y + first.height / 2)) + size.height / 2;
-
-    room += 2 * Math.min(insetAt(graph.getCellStyle(firstCell), first, dy),
-      insetAt(graph.getCellStyle(secondCell), aFirst ? b : a, dy));
+    // Diamonds and ellipses narrow away from their middle: the label clears
+    // each one at its own point nearest to that middle, where the outline
+    // reaches furthest into the gap. A name in the gap is a rectangle.
+    room += 2 * Math.min(
+      (firstName > 0) ? 0 : insetAt(graph.getCellStyle(firstCell), first,
+        distanceTo(first.y + first.height / 2, from, to)),
+      (secondName > 0) ? 0 : insetAt(graph.getCellStyle(secondCell), second,
+        distanceTo(second.y + second.height / 2, from, to)));
     need = size.width + 2 * ROOM_MARGIN_ALONG;
     half = size.height;
   }
@@ -466,8 +520,8 @@ function labelRoom(graph, edge, style)
     half = size.width / 2 + ROOM_MARGIN_ACROSS;
   }
 
-  return { horizontal: horizontal, ends: [source, target], first: p, second: q, line: (l1 + l2) / 2,
-    half: half, gap: gap, room: room, need: need };
+  return { horizontal: horizontal, ends: [source, target], firstCell: firstCell, first: p, second: q,
+    line: line, half: half, gap: gap, room: room, need: need };
 }
 
 /**
@@ -527,6 +581,48 @@ function isBlocked(graph, r)
 }
 
 /**
+ * Whether a cell is a stack or a table, whose children fill it without gaps.
+ */
+function isStack(graph, cell)
+{
+  if (cell == null || !graph.getModel().isVertex(cell))
+  {
+    return false;
+  }
+
+  var style = graph.getCellStyle(cell);
+
+  return style.childLayout === "stackLayout" || style.childLayout === "tableLayout" ||
+    style.shape === "table" || style.shape === "tableRow";
+}
+
+/**
+ * Whether a vertex that ends on the line where the space goes in grows with
+ * the stack around it instead of staying before the line (insertSpace): its
+ * stack, or the stack that stack ends in, runs across the line. The cell after
+ * it in the stack then stays beside it, and no gap opens.
+ */
+function growsWithStack(graph, cell, horizontal, at)
+{
+  var model = graph.getModel();
+  var parent = model.getParent(cell);
+
+  while (isStack(graph, parent))
+  {
+    var bounds = absoluteBounds(model, parent);
+
+    if (bounds == null || (horizontal ? bounds.x + bounds.width : bounds.y + bounds.height) > at)
+    {
+      return true;
+    }
+
+    parent = model.getParent(parent);
+  }
+
+  return false;
+}
+
+/**
  * Moves everything beyond a line across the axis by the given size, as
  * draw.io's space tool: vertices beyond it move, containers across it and
  * shapes across it that span both ends of the edge grow, as do the children
@@ -578,24 +674,12 @@ function insertSpace(graph, horizontal, at, size, span)
     return style.aspect !== "fixed" && start <= span.start && end >= span.end;
   }
 
-  // The children of a stack or a table fill it without gaps: when it grows,
-  // the one across the line, or ending on it, grows too, so no hole opens.
-  function isStack(cell)
-  {
-    if (!model.isVertex(cell))
-    {
-      return false;
-    }
-
-    var style = graph.getCellStyle(cell);
-
-    return style.childLayout === "stackLayout" || style.childLayout === "tableLayout" ||
-      style.shape === "table" || style.shape === "tableRow";
-  }
-
   function visit(cell, oldOrigin, newOrigin, grew)
   {
-    var stacked = grew && isStack(cell);
+    // The children of a stack or a table fill it without gaps: when it
+    // grows, the one across the line, or ending on it, grows too, so no
+    // hole opens.
+    var stacked = grew && isStack(graph, cell);
 
     for (var i = 0; i < model.getChildCount(cell); i++)
     {
@@ -698,7 +782,10 @@ export function makeRoomForEdgeLabels(xml)
     {
       var r = labelRoom(graph, edges[i], graph.getCellStyle(edges[i]));
 
-      if (r != null && r.gap >= 0 && r.need > r.room && !isBlocked(graph, r))
+      // Two cells of a stack that touch can't be pulled apart: the first one
+      // would grow up to the second, on every run.
+      if (r != null && r.gap >= 0 && r.need > r.room && !isBlocked(graph, r) &&
+        !(r.gap === 0 && growsWithStack(graph, r.firstCell, r.horizontal, r.first.end)))
       {
         var size = Math.ceil((r.need - r.room) / ROOM_STEP) * ROOM_STEP;
 

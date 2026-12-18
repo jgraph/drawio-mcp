@@ -344,3 +344,91 @@ test("an edge with a shape on its line between the ends is left alone", function
   assert.equal(r.changed, 0);
   assert.equal(r.xml, xml);
 });
+
+// Review of PR #153.
+
+test("touching cells of a stack are left alone, since no gap can open between them", function()
+{
+  // A row of steps in a horizontal stack, and the rows of a class: the
+  // stack's layout keeps its cells side by side, so the first one would grow
+  // up to the second instead of a gap opening, on every run.
+  var xml = model(
+    at("row", 20, 20, 280, 60, "childLayout=stackLayout;horizontalStack=1;container=1;html=1;") +
+    at("a", 0, 0, 140, 60, "rounded=1;", "row") + at("b", 140, 0, 140, 60, "rounded=1;", "row") +
+    at("cls", 20, 200, 160, 78, "swimlane;childLayout=stackLayout;horizontalStack=0;html=1;") +
+    at("f1", 0, 26, 160, 26, "text;html=1;", "cls") + at("f2", 0, 52, 160, 26, "text;html=1;", "cls") +
+    edge("e", "Abgelehnt", "html=1;", "a", "b") +
+    edge("down", "Weiter", "html=1;", "f1", "f2"));
+  var r = makeRoomForEdgeLabels(xml);
+
+  assert.equal(r.changed, 0);
+  assert.equal(r.xml, xml);
+});
+
+test("the label is measured against the widest part of the shapes it sits beside", function()
+{
+  // Two flat diamonds 20 px apart: halfway up the label they are 83 px
+  // narrower than at the line, where its lower edge runs, so the 80 px label
+  // would overlap both corners there.
+  var xml = model(at("a", 40, 40, 160, 40, "rhombus;") + at("b", 220, 40, 160, 40, "rhombus;") +
+    edge("e", "Abgelehnt", "html=1;fontSize=14;", "a", "b"));
+  var r = makeRoomForEdgeLabels(xml);
+
+  // About 80 px of text plus 8 px on each side, against 20 px.
+  assert.equal(geometryOf(r.xml, "a").x, 40);
+  assert.equal(geometryOf(r.xml, "b").x, 300);
+  assert.equal(makeRoomForEdgeLabels(r.xml).xml, r.xml);
+});
+
+test("a name outside a shape that faces the gap leaves less room for the label", function()
+{
+  // An icon with its name below it, 30 px above the next shape: the edge
+  // starts under the name, about 17 px down, and the label needs 25.
+  var icon = "shape=image;image=x.svg;verticalLabelPosition=bottom;verticalAlign=top;aspect=fixed;html=1;";
+  var xml = model(at("Lambda", 100, 40, 48, 48, icon) + at("db", 54, 118, 140, 60) +
+    at("API", 300, 40, 48, 48, "shape=image;image=x.svg;labelPosition=right;verticalLabelPosition=middle;align=left;html=1;") +
+    at("queue", 390, 46, 140, 36) +
+    edge("e", "Weiter", "html=1;", "Lambda", "db") +
+    edge("h", "OK", "html=1;", "API", "queue"));
+  var r = makeRoomForEdgeLabels(xml);
+
+  assert.equal(geometryOf(r.xml, "Lambda").y, 40);
+  assert.equal(geometryOf(r.xml, "db").y, 138);
+  // Beside it, the name on the right of the icon takes about 24 of the 42 px.
+  assert.equal(geometryOf(r.xml, "API").x, 300);
+  assert.equal(geometryOf(r.xml, "queue").x, 410);
+  assert.equal(makeRoomForEdgeLabels(r.xml).xml, r.xml);
+
+  // A name on the far side of the shape takes nothing from the gap.
+  var below = model(at("Lambda", 100, 130, 48, 48, icon) + at("db", 54, 40, 140, 60) +
+    edge("e", "Weiter", "html=1;", "db", "Lambda"));
+
+  assert.equal(makeRoomForEdgeLabels(below).changed, 0);
+});
+
+test("fixed connection points that face away from the gap are left alone", function()
+{
+  // Out of the left box's left side into the right box's right side: the
+  // connector runs around both boxes, and its label is nowhere near the gap.
+  var away = model(at("a", 40, 40, 140, 60) + at("b", 200, 40, 140, 60) +
+    edge("e", "Abgelehnt", "edgeStyle=orthogonalEdgeStyle;html=1;exitX=0;exitY=0.5;entryX=1;entryY=0.5;", "a", "b"));
+  var r = makeRoomForEdgeLabels(away);
+
+  assert.equal(r.changed, 0);
+  assert.equal(r.xml, away);
+
+  // Facing each other, whichever end is the source, they get the room.
+  var facing = model(at("a", 40, 40, 140, 60) + at("b", 200, 40, 140, 60) + at("c", 40, 160, 140, 60) +
+    at("d", 40, 240, 140, 60) +
+    edge("e", "Abgelehnt", "edgeStyle=orthogonalEdgeStyle;html=1;exitX=0;exitY=0.5;entryX=1;entryY=0.5;", "b", "a") +
+    edge("v", "Weiter", "edgeStyle=orthogonalEdgeStyle;html=1;exitX=0.5;exitY=0;entryX=0.5;entryY=1;", "d", "c"));
+
+  r = makeRoomForEdgeLabels(facing);
+  assert.equal(geometryOf(r.xml, "b").x, 260);
+  assert.equal(geometryOf(r.xml, "d").y, 250);
+
+  var up = model(at("c", 40, 160, 140, 60) + at("d", 40, 240, 140, 60) +
+    edge("v", "Weiter", "edgeStyle=orthogonalEdgeStyle;html=1;exitX=0.5;exitY=1;entryX=0.5;entryY=0;", "d", "c"));
+
+  assert.equal(makeRoomForEdgeLabels(up).changed, 0);
+});

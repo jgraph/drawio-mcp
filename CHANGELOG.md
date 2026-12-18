@@ -2,7 +2,7 @@
 
 ## Unreleased: MCP App Server, the release after 1.12.0, and @drawio/mcp, the release after 1.14.0
 
-- Edge labels get room in the first diagram: where the model places shapes in a grid and a labeled edge runs straight between two of them, `create_diagram`, `open_drawio_xml` and `create_drawio_file` widen the gap until the label fits (its width plus 8 px on each side, in steps of 10 px), moving the shapes beyond it as draw.io's space tool does and growing containers across it. Before, a label such as "Abgelehnt" between a decision and the next box could hide under the box until the viewer's "Fix issues" step moved it.
+- Edge labels get room in the first diagram: where the model places shapes in a grid and a labeled edge runs straight between two of them, `create_diagram`, `open_drawio_xml` and `create_drawio_file` widen the gap until the label fits (its width plus 8 px on each side, in steps of 10 px), moving the shapes beyond it as draw.io's space tool does and growing containers across it. With `postLayout: "elk"` the shapes keep their sizes for ELK, which places them itself. Before, a label such as "Abgelehnt" between a decision and the next box could hide under the box until the viewer's "Fix issues" step moved it.
 
 ## @drawio/mcp 1.14.0 (4 December 2026)
 

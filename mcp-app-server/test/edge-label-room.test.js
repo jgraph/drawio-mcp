@@ -75,3 +75,22 @@ test("create_diagram leaves room for the labels between shapes the model placed"
   assert.match(styleOf(sent, "timeout"), /verticalAlign=bottom;/);
   assert.match(styleOf(sent, "declined"), /verticalAlign=bottom;/);
 });
+
+test("with postLayout elk the viewer gets the sizes the model declared", async function()
+{
+  // The viewer's ELK pass places the shapes and keeps their sizes, so the
+  // server leaves them as declared: a bar under the decision and the step on
+  // its right spans both ends of "Abgelehnt", whose room would widen it.
+  const xml = '<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>' +
+    cell("ok", "Zahlung ok?", "role=decision;", 220, 280, 160, 90) +
+    cell("cancel", "Bestellung stornieren", "role=step;", 400, 295, 140, 60) +
+    cell("bar", "Protokoll", "role=step;", 220, 420, 320, 40) +
+    edge("declined", "Abgelehnt", "ok", "cancel") +
+    "</root></mxGraphModel>";
+  const result = await client.callTool({ name: "create_diagram", arguments: { xml: xml, postLayout: "elk" } });
+  const payload = JSON.parse(result.content[0].text);
+
+  assert.equal(payload.postLayout, "elk");
+  assert.match(payload.xml, /<mxCell id="bar"[^>]*><mxGeometry x="220" y="420" width="320" height="40"/);
+  assert.equal(geometry(payload.xml, "cancel"), 400);
+});

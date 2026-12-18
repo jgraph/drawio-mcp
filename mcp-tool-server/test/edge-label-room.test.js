@@ -1,6 +1,8 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import pako from "pako";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -23,6 +25,14 @@ function cell(id, style, x, y, w, h)
 {
   return '<mxCell id="' + id + '" value="' + id + '" style="' + style + '" vertex="1" parent="1">' +
     '<mxGeometry x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" as="geometry"/></mxCell>';
+}
+
+function openedXml(result)
+{
+  const hash = new URL(result.content[0].text.match(/https:\/\/\S+/)[0]).hash;
+
+  return decodeURIComponent(pako.inflateRaw(Buffer.from(decodeURIComponent(hash.substring(2)), "base64"),
+    { to: "string" }));
 }
 
 test("open_drawio_xml leaves room for the labels between shapes the model placed", async function()
@@ -51,4 +61,43 @@ test("open_drawio_xml leaves room for the labels between shapes the model placed
   assert.match(opened, /<mxCell id="ok"[^>]*><mxGeometry x="220" /);
   assert.match(opened, /<mxCell id="cancel"[^>]*><mxGeometry x="460" /);
   assert.match(opened, /<mxCell id="declined" value="Abgelehnt" style="[^"]*verticalAlign=bottom;/);
+});
+
+test("with postLayout elk the shapes keep the sizes the model declared", async function()
+{
+  // ELK places the shapes itself and keeps their sizes, so it must get them
+  // as declared: a bar under two steps spans both ends of their edge, and the
+  // room for "Abgelehnt" would widen it. ELK that can't load leaves the
+  // diagram as the passes before it made it.
+  const noElk = new Client({ name: "edge-label-room-elk-test", version: "0.0.0" });
+
+  await noElk.connect(new StdioClientTransport(
+  {
+    command: process.execPath,
+    args: [server],
+    env: Object.assign({}, process.env, { DRAWIO_BROWSER: "off",
+      DRAWIO_ELK_URL: join(tmpdir(), "edge-label-room-no-such-elk-" + process.pid + ".js") }),
+    stderr: "pipe",
+  }));
+
+  try
+  {
+    const xml = '<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>' +
+      cell("a", "rounded=1;whiteSpace=wrap;html=1;", 40, 40, 140, 60) +
+      cell("b", "rounded=1;whiteSpace=wrap;html=1;", 200, 40, 140, 60) +
+      cell("bar", "rounded=1;whiteSpace=wrap;html=1;", 40, 160, 300, 40) +
+      '<mxCell id="declined" value="Abgelehnt" style="html=1;" edge="1" parent="1" ' +
+      'source="a" target="b"><mxGeometry relative="1" as="geometry"/></mxCell></root></mxGraphModel>';
+    const result = await noElk.callTool({ name: "open_drawio_xml", arguments: { content: xml, postLayout: "elk" } });
+
+    assert.match(result.content.map(function(c) { return c.text; }).join("\n"), /ELK layout pass could not run/);
+    const opened = openedXml(result);
+
+    assert.match(opened, /<mxCell id="bar"[^>]*><mxGeometry x="40" y="160" width="300" height="40"/);
+    assert.match(opened, /<mxCell id="b"[^>]*><mxGeometry x="200" /);
+  }
+  finally
+  {
+    await noElk.close();
+  }
 });
