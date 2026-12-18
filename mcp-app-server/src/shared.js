@@ -332,6 +332,30 @@ export function buildHtml(appWithDepsJs, pakoDeflateJs, mermaidJs, options)
         background: #0086cc;
         cursor: default;
       }
+      /* Where the host takes messages from the app, the badge is a button
+         that opens questions about the selection (toggleSelectionSuggestions),
+         with an arrow that says so */
+      #diagram-container .selection-badge.asks {
+        cursor: pointer;
+      }
+      #diagram-container .selection-badge.asks::after {
+        content: "";
+        display: inline-block;
+        width: 5px;
+        height: 5px;
+        margin: 0 1px 3px 7px;
+        border: solid currentColor;
+        border-width: 0 1.5px 1.5px 0;
+        transform: rotate(45deg);
+      }
+      #diagram-container .selection-badge.asks:hover,
+      #diagram-container .selection-badge.asks[aria-expanded="true"] {
+        background: #006da6;
+      }
+      #diagram-container .selection-badge.asks:focus-visible {
+        outline: 2px solid #0086cc;
+        outline-offset: 2px;
+      }
       #diagram-container.custom-viewer.select-tool {
         cursor: default;
       }
@@ -656,6 +680,24 @@ export function buildHtml(appWithDepsJs, pakoDeflateJs, mermaidJs, options)
         height: 1px;
         margin: 4px 6px;
         background: var(--color-border, var(--viewer-btn-border));
+      }
+      /* The questions about the selection, under the badge: a long label
+         wraps, and each is tall enough for a finger */
+      #toolbar-menu.suggestions {
+        max-width: min(340px, calc(100vw - 8px));
+      }
+      #toolbar-menu.suggestions button {
+        min-height: 32px;
+        padding: 7px 10px;
+        font-size: 13px;
+        line-height: 18px;
+        white-space: normal;
+        overflow-wrap: anywhere;
+      }
+      @media (pointer: coarse) {
+        #toolbar-menu.suggestions button {
+          min-height: 40px;
+        }
       }
 
       #error {
@@ -1546,12 +1588,24 @@ var selectionContextSent = false;
 var selectionUpdateSeq = 0;
 var selectionRetries = 0;
 var selectionRetryTimer = null;
+// The cells of each update with the selection the host hasn't answered yet,
+// by its seq, and of the newest one it took: the selection the chat has
+var selectionUpdateIds = {};
+var selectionTakenSeq = 0;
+var selectionTakenIds = null;
 // While a rubberband is dragged, the selection from before it: the band's
 // cells are only drawn until it is let go (chatSelectionIds)
 var selectionBandBase = null;
 // What the last update for the diagram had, which the selection is added to
 var modelContextBase = null;
 var selectionBadge = null;
+// A question about the selection is being sent (askAboutSelection), about
+// these cells; an update with other cells waits for it (selectionHeld). It
+// waits at most SELECTION_ASK_MAX_MS for the update with its cells
+var selectionAsking = false;
+var selectionAskedIds = null;
+var selectionHeld = false;
+var SELECTION_ASK_MAX_MS = 10000;
 // The tool of the finished diagram (showViewerTools): 'hand' pans, the
 // default, 'select' is the cursor tool, which selects
 var viewerTool = 'hand';
@@ -3950,19 +4004,34 @@ function hideFixLayoutChip()
   }
 }
 
-// Resolves true when the host took the message
-function sendFixLayoutMessage(text)
+// Sends text as the user's message, for the chip and the questions about
+// the selection (ui/message, ChatGPT's sendFollowUpMessage); tag names the
+// sender in the console. Resolves true when the host took the message,
+// false otherwise; never rejects.
+function sendUserMessage(text, tag)
 {
   var caps = app.getHostCapabilities();
 
+  // A call to the host that throws at once fails as one that rejects
+  function hostCall(fn)
+  {
+    return new Promise(function(resolve)
+    {
+      resolve(fn());
+    });
+  }
+
   if (caps != null && caps.message != null)
   {
-    return app.sendMessage({ role: 'user', content: [{ type: 'text', text: text }] }).then(function(result)
+    return hostCall(function()
+    {
+      return app.sendMessage({ role: 'user', content: [{ type: 'text', text: text }] });
+    }).then(function(result)
     {
       return !(result != null && result.isError);
     }, function(e)
     {
-      console.log('[fix-layout] send failed', e && e.message);
+      console.log(tag + ' send failed', e && e.message);
 
       return false;
     });
@@ -3970,12 +4039,15 @@ function sendFixLayoutMessage(text)
 
   if (window.openai != null && typeof window.openai.sendFollowUpMessage === 'function')
   {
-    return Promise.resolve(window.openai.sendFollowUpMessage({ prompt: text })).then(function()
+    return hostCall(function()
+    {
+      return window.openai.sendFollowUpMessage({ prompt: text });
+    }).then(function()
     {
       return true;
     }, function(e)
     {
-      console.log('[fix-layout] follow-up failed', e && e.message);
+      console.log(tag + ' follow-up failed', e && e.message);
 
       return false;
     });
@@ -4003,7 +4075,7 @@ if (fixLayoutBtn != null)
     // The message must not overtake the update with the check and image
     modelContextInFlight.then(function()
     {
-      return sendFixLayoutMessage(FIX_LAYOUT_MESSAGE);
+      return sendUserMessage(FIX_LAYOUT_MESSAGE, '[fix-layout]');
     }).then(function(ok)
     {
       fixLayoutSending = false;
@@ -4675,6 +4747,7 @@ function selectionContextBlockText()
 function selectionUpdateStarted(count)
 {
   selectionUpdateSeq++;
+  selectionUpdateIds[selectionUpdateSeq] = chatSelectionIds().slice();
 
   if (count > 0)
   {
@@ -4690,6 +4763,16 @@ function selectionUpdateStarted(count)
 // waits for an older update and would send nothing
 function selectionUpdateDone(seq, count, ok)
 {
+  var ids = selectionUpdateIds[seq] || null;
+  delete selectionUpdateIds[seq];
+
+  // The host keeps the newest update it took
+  if (ok && seq > selectionTakenSeq)
+  {
+    selectionTakenSeq = seq;
+    selectionTakenIds = ids;
+  }
+
   if (seq !== selectionUpdateSeq)
   {
     return;
@@ -4800,6 +4883,15 @@ function scheduleSelectionContext()
   {
     selectionContextTimer = null;
 
+    // A question waits for the update with its cells: other cells would
+    // change what it is about, and go after it
+    if (selectionAskedIds != null && !sameIds(chatSelectionIds(), selectionAskedIds))
+    {
+      selectionHeld = true;
+
+      return;
+    }
+
     // An update of the diagram is on its way, with the selection
     if (modelContextTimer == null)
     {
@@ -4902,12 +4994,149 @@ var SELECTION_BADGE_ENDINGS = [
   function(count) { return (count == 1) ? ' · Ask about it' : ' · Ask about them'; },
   function() { return ''; }];
 
-function selectionBadgeTitle(count)
+// asks: a click on the badge opens questions to send (hostSendsMessages)
+function selectionBadgeTitle(count, asks)
 {
   var them = (count == 1) ? 'it' : 'them';
 
   return 'The chat can see the ' + ((count == 1) ? 'marked shape' : count + ' marked shapes') +
-    ': ask about ' + them + ', or ask to change ' + them + '.';
+    ': ask about ' + them + ', or ask to change ' + them + '.' + (asks ? ' Click for questions to ask.' : '');
+}
+
+// The questions the badge offers, made here from the marked cells without
+// asking the model. items: one per cell, { type: 'node' or 'edge', label,
+// container (a node with children), source and target (an edge's end
+// labels) }. One cell is named by its label (or its ends), several are
+// counted; shapes, connectors and both get questions of their own, and
+// missing labels get suggested.
+function selectionSuggestions(items)
+{
+  // One line, without the control and invisible direction characters that
+  // would show it other than it is sent, and with its double quotes as
+  // single ones, so it stays inside the quotes of the question. The joiners
+  // (U+200C, U+200D) stay: some scripts and emoji need them
+  function text(value)
+  {
+    return (value == null) ? '' : String(value).replace(/[\\u0000-\\u001F\\u007F-\\u009F]/g, ' ')
+      .replace(/[\\u00AD\\u061C\\u180E\\u200B\\u200E\\u200F\\u202A-\\u202E\\u2060-\\u2064\\u2066-\\u206F\\uFEFF]/g, '')
+      .replace(/[“”„‟"]/g, "'").replace(/\\s+/g, ' ').trim();
+  }
+
+  // In quotes, cut at a word to stay one short line
+  function quote(value)
+  {
+    var label = text(value);
+
+    if (label.length > 32)
+    {
+      var cut = label.lastIndexOf(' ', 31);
+      label = label.substring(0, (cut > 0) ? cut : 31) + '…';
+    }
+
+    return '“' + label + '”';
+  }
+
+  var nodes = items.filter(function(item) { return item.type !== 'edge'; });
+  var edges = items.filter(function(item) { return item.type === 'edge'; });
+  var labelled = items.filter(function(item) { return text(item.label) != ''; });
+
+  if (items.length == 1 && nodes.length == 1)
+  {
+    var node = nodes[0];
+
+    if (labelled.length == 1)
+    {
+      var name = quote(node.label);
+
+      return ['Explain ' + name,
+        node.container ? 'What is inside ' + name + '?' : 'What is ' + name + ' connected to?',
+        'Suggest a clearer label for ' + name];
+    }
+
+    return ['Explain the selected shape',
+      node.container ? 'What is inside the selected shape?' : 'What is the selected shape connected to?',
+      'Suggest a label for the selected shape'];
+  }
+
+  if (items.length == 1)
+  {
+    var edge = edges[0];
+    var ends = text(edge.source) != '' && text(edge.target) != '';
+
+    return [ends ? 'Explain the connector from ' + quote(edge.source) + ' to ' + quote(edge.target) :
+        'Explain the selected connector',
+      (labelled.length == 1) ? 'What does ' + quote(edge.label) + ' mean on this connector?' :
+        'Suggest a label for the selected connector',
+      'What would change without this connector?'];
+  }
+
+  var count = items.length;
+
+  if (edges.length == 0)
+  {
+    var labels = 'Suggest clearer labels for these shapes';
+
+    if (labelled.length == 0)
+    {
+      labels = 'Suggest labels for these ' + count + ' shapes';
+    }
+    else if (labelled.length < count)
+    {
+      labels = 'Suggest labels where they are missing';
+    }
+    else if (count <= 3)
+    {
+      var names = nodes.map(function(item) { return quote(item.label); });
+      labels = 'Compare ' + names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1];
+    }
+
+    return ['Explain the selection', 'Summarize these ' + count + ' shapes', 'What connects these shapes?', labels];
+  }
+
+  if (nodes.length == 0)
+  {
+    return ['Explain the selection', 'Summarize these ' + count + ' connectors',
+      'Which shapes do these connectors join?',
+      (labelled.length > 0) ? 'What do the labels on these connectors mean?' :
+        'Suggest labels for these ' + count + ' connectors'];
+  }
+
+  return ['Explain the selection', 'Summarize these ' + count + ' shapes and connectors',
+    'Walk me through this part of the diagram',
+    (labelled.length > 0) ? 'Suggest clearer labels for the selection' : 'Suggest labels for the selection'];
+}
+
+// The marked cells as selectionSuggestions takes them
+function selectionSuggestionItems(graph, ids)
+{
+  var model = graph.getModel();
+  var items = [];
+
+  for (var i = 0; i < ids.length; i++)
+  {
+    var cell = model.getCell(ids[i]);
+
+    if (cell == null)
+    {
+      continue;
+    }
+
+    if (model.isEdge(cell))
+    {
+      var source = model.getTerminal(cell, true);
+      var target = model.getTerminal(cell, false);
+
+      items.push({ type: 'edge', label: selectionLabel(graph, cell),
+        source: (source != null) ? selectionLabel(graph, source) : '',
+        target: (target != null) ? selectionLabel(graph, target) : '' });
+    }
+    else
+    {
+      items.push({ type: 'node', label: selectionLabel(graph, cell), container: model.getChildCount(cell) > 0 });
+    }
+  }
+
+  return items;
 }
 
 function updateSelectionBadge()
@@ -4929,7 +5158,6 @@ function updateSelectionBadge()
     // A span: the container's divs are stretched to its size
     selectionBadge = document.createElement('span');
     selectionBadge.className = 'selection-badge';
-    selectionBadge.setAttribute('role', 'status');
 
     // Its presses stop here: a click to read it neither marks nor clears
     ['pointerdown', 'pointerup', 'pointermove', 'touchstart', 'mousedown', 'dblclick'].forEach(function(name)
@@ -4939,6 +5167,28 @@ function updateSelectionBadge()
         e.stopPropagation();
       });
     });
+
+    // Where the host takes messages, a click opens questions to send
+    selectionBadge.addEventListener('click', function(e)
+    {
+      e.stopPropagation();
+      toggleSelectionSuggestions();
+    });
+
+    selectionBadge.addEventListener('keydown', function(e)
+    {
+      if ((e.key === 'Enter' || e.key === ' ' || e.key === 'ArrowDown') &&
+        selectionBadge.classList.contains('asks'))
+      {
+        e.preventDefault();
+        e.stopPropagation();
+
+        if (openMenuBtn !== selectionBadge)
+        {
+          toggleSelectionSuggestions();
+        }
+      }
+    });
   }
 
   if (selectionBadge.parentNode !== containerEl)
@@ -4946,8 +5196,37 @@ function updateSelectionBadge()
     containerEl.appendChild(selectionBadge);
   }
 
+  // A button only where a question can be sent; elsewhere it tells, as before
+  var asks = hostSendsMessages();
+  selectionBadge.classList.toggle('asks', asks);
+
+  if (asks)
+  {
+    selectionBadge.setAttribute('role', 'button');
+    selectionBadge.setAttribute('tabindex', '0');
+    selectionBadge.setAttribute('aria-haspopup', 'menu');
+
+    if (!selectionBadge.hasAttribute('aria-expanded'))
+    {
+      selectionBadge.setAttribute('aria-expanded', 'false');
+    }
+  }
+  else
+  {
+    selectionBadge.setAttribute('role', 'status');
+    selectionBadge.removeAttribute('tabindex');
+    selectionBadge.removeAttribute('aria-haspopup');
+    selectionBadge.removeAttribute('aria-expanded');
+  }
+
   selectionBadge.style.display = '';
-  selectionBadge.title = selectionBadgeTitle(count);
+  selectionBadge.title = selectionBadgeTitle(count, asks);
+
+  // It says so while a question is on its way, or wasn't taken
+  if (selectionAsking)
+  {
+    return;
+  }
 
   var room = (containerEl.clientWidth - 16) / 2;
 
@@ -4970,6 +5249,155 @@ window.addEventListener('resize', function()
     updateSelectionBadge();
   }
 });
+
+// Opens the questions about the selection under the badge, or closes them
+function toggleSelectionSuggestions()
+{
+  if (openMenuBtn != null && openMenuBtn === selectionBadge)
+  {
+    closeToolbarMenu();
+
+    return;
+  }
+
+  if (selectionAsking || streamGraph == null || selectionBadge == null || !hostSendsMessages())
+  {
+    return;
+  }
+
+  var items = selectionSuggestionItems(streamGraph, chatSelectionIds());
+
+  if (items.length == 0)
+  {
+    return;
+  }
+
+  var questions = selectionSuggestions(items);
+  var entries = [];
+  var actions = {};
+
+  questions.forEach(function(question, i)
+  {
+    entries.push({ label: question, action: 'q' + i });
+    actions['q' + i] = function()
+    {
+      askAboutSelection(question);
+      selectionBadge.focus();
+    };
+  });
+
+  console.log('[selection] questions', items.length, questions.length);
+  noteViewerOutcome('opened ' + questions.length + ' questions about the selection');
+  openToolbarMenu(selectionBadge, entries, actions,
+    { below: true, className: 'suggestions', label: 'Ask about your selection' });
+}
+
+// Sends a question about the selection as the user's message once the host
+// took an update with the cells it is about, so the model reads it with
+// them: a pending update goes out at once, and the question waits for those
+// on their way (a retry, an update of the diagram that is due). If the host
+// doesn't take one, the question isn't sent and the badge says so. Cells
+// marked meanwhile go to the host after the question.
+function askAboutSelection(text)
+{
+  if (selectionAsking)
+  {
+    return;
+  }
+
+  selectionAsking = true;
+  selectionAskedIds = chatSelectionIds().slice();
+  console.log('[selection] asking', text);
+
+  var started = Date.now();
+  var flushed = false;
+
+  if (selectionContextTimer != null)
+  {
+    clearTimeout(selectionContextTimer);
+    selectionContextTimer = null;
+
+    // An update of the diagram is on its way, with the selection
+    if (modelContextTimer == null)
+    {
+      flushed = true;
+      sendSelectionContext();
+    }
+  }
+
+  function finish(ok)
+  {
+    console.log('[selection] question ' + (ok ? 'sent' : 'not taken'));
+    noteViewerChat(ok ? 'asked: ' + text : 'the host did not take the question');
+    selectionAskedIds = null;
+
+    if (selectionHeld)
+    {
+      selectionHeld = false;
+      scheduleSelectionContext();
+    }
+
+    if (ok)
+    {
+      selectionAsking = false;
+      updateSelectionBadge();
+    }
+    else
+    {
+      if (selectionBadge != null)
+      {
+        selectionBadge.textContent = 'Could not send';
+      }
+
+      setTimeout(function()
+      {
+        selectionAsking = false;
+        updateSelectionBadge();
+      }, 2000);
+    }
+  }
+
+  function send()
+  {
+    sendUserMessage(text, '[selection]').then(finish, function(e)
+    {
+      console.log('[selection] question failed', e && e.message);
+      finish(false);
+    });
+  }
+
+  function check()
+  {
+    var caps = app.getHostCapabilities();
+    var channel = (caps != null && caps.updateModelContext != null) ||
+      (window.openai != null && typeof window.openai.setWidgetState === 'function');
+    // An update older than the one the host took last changes nothing
+    var due = modelContextTimer != null || selectionContextTimer != null || selectionRetryTimer != null ||
+      Object.keys(selectionUpdateIds).some(function(seq) { return Number(seq) > selectionTakenSeq; });
+
+    // A host that can't be told the selection gets the question alone
+    if (!channel || (!due && selectionTakenIds != null && sameIds(selectionTakenIds, selectionAskedIds)))
+    {
+      send();
+    }
+    else if (due && Date.now() - started < SELECTION_ASK_MAX_MS)
+    {
+      setTimeout(check, 50);
+    }
+    else if (!due && !flushed && sameIds(chatSelectionIds(), selectionAskedIds))
+    {
+      flushed = true;
+      sendSelectionContext();
+      setTimeout(check, 50);
+    }
+    else
+    {
+      finish(false);
+    }
+  }
+
+  check();
+}
 
 // A cell the user can select: not the root, not a layer
 function isSelectableCell(graph, cell)
@@ -5266,6 +5694,15 @@ var TAP_SLOP_PX = { mouse: 4, pen: 10, touch: 10 };
     }
 
     endPress();
+
+    // A press beside the open questions about the selection only closes
+    // them: the selection they are about stays
+    if (openMenuBtn != null && openMenuBtn === selectionBadge)
+    {
+      closeToolbarMenu();
+      noteViewerOutcome('closed the questions about the selection');
+      return;
+    }
 
     if (!customViewerInteractive || streamGraph == null)
     {
@@ -12510,15 +12947,30 @@ function closeToolbarMenu()
   }
 
   toolbarMenuEl.classList.remove('shown');
+  toolbarMenuEl.classList.remove('suggestions');
+  toolbarMenuEl.removeAttribute('aria-label');
   toolbarMenuEl.innerHTML = '';
 }
 
 // The menu opens above its arrow: the iframe ends below the toolbar. The
 // default entry, what a click on the button does, comes first in bold, set
-// off from the others by a line.
-function openToolbarMenu(btn, entries, actions)
+// off from the others by a line. options (optional): below, to open under
+// btn, starting at its left edge (the questions under the selection
+// badge); className, for its look; label, its name for screen readers.
+function openToolbarMenu(btn, entries, actions, options)
 {
   closeToolbarMenu();
+  options = options || {};
+
+  if (options.className != null)
+  {
+    toolbarMenuEl.classList.add(options.className);
+  }
+
+  if (options.label != null)
+  {
+    toolbarMenuEl.setAttribute('aria-label', options.label);
+  }
 
   for (var i = 0; i < entries.length; i++)
   {
@@ -12561,12 +13013,69 @@ function openToolbarMenu(btn, entries, actions)
   btn.setAttribute('aria-expanded', 'true');
 
   var rect = btn.getBoundingClientRect();
-  var left = Math.min(rect.right - toolbarMenuEl.offsetWidth,
-    window.innerWidth - toolbarMenuEl.offsetWidth - 4);
-  toolbarMenuEl.style.left = Math.max(4, left) + 'px';
-  toolbarMenuEl.style.top = Math.max(4, rect.top - toolbarMenuEl.offsetHeight - 4) + 'px';
+  var width = toolbarMenuEl.offsetWidth;
+  var height = toolbarMenuEl.offsetHeight;
+
+  if (options.below)
+  {
+    toolbarMenuEl.style.left = Math.max(4, Math.min(rect.left, window.innerWidth - width - 4)) + 'px';
+    toolbarMenuEl.style.top = Math.max(4, Math.min(rect.bottom + 4, window.innerHeight - height - 4)) + 'px';
+  }
+  else
+  {
+    var left = Math.min(rect.right - width, window.innerWidth - width - 4);
+    toolbarMenuEl.style.left = Math.max(4, left) + 'px';
+    toolbarMenuEl.style.top = Math.max(4, rect.top - height - 4) + 'px';
+  }
+
   toolbarMenuEl.firstChild.focus();
 }
+
+// The arrows, Home and End move between the entries of an open menu
+toolbarMenuEl.addEventListener('keydown', function(e)
+{
+  var keys = ['ArrowDown', 'ArrowUp', 'Home', 'End'];
+
+  // The repeat of a key held since the menu opened (Enter on its button)
+  // doesn't choose the entry that got the focus
+  if ((e.key === 'Enter' || e.key === ' ') && e.repeat)
+  {
+    e.preventDefault();
+
+    return;
+  }
+
+  if (keys.indexOf(e.key) < 0)
+  {
+    return;
+  }
+
+  var items = Array.prototype.slice.call(toolbarMenuEl.querySelectorAll('button'));
+
+  if (items.length == 0)
+  {
+    return;
+  }
+
+  var index = items.indexOf(document.activeElement);
+  var next = 0;
+
+  if (e.key === 'ArrowDown')
+  {
+    next = (index + 1) % items.length;
+  }
+  else if (e.key === 'ArrowUp')
+  {
+    next = (index <= 0) ? items.length - 1 : index - 1;
+  }
+  else if (e.key === 'End')
+  {
+    next = items.length - 1;
+  }
+
+  e.preventDefault();
+  items[next].focus();
+});
 
 function toggleToolbarMenu(btn, entries, actions)
 {
