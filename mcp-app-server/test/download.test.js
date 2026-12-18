@@ -1,12 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import pako from "pako";
 
-// The viewer's Export button asks the host (ui/download-file) to save the
-// diagram as a .drawio file, its menu as a .drawio file, PNG or SVG; the Copy
-// menu offers Copy as XML (what the button does), Copy as Image and Copy as
-// SVG. Their code runs in the app's HTML, so it is taken from the source of
-// the template.
+// The viewer's Share menu copies the diagram as a link, as XML, an image or
+// SVG, and asks the host (ui/download-file) to save it as a .drawio file, PNG
+// or SVG; under Present it has Explore. Their code runs in the app's HTML, so
+// it is taken from the source of the template.
 
 const source = readFileSync(new URL("../src/shared.js", import.meta.url), "utf-8");
 
@@ -20,15 +20,20 @@ function templateFunction(name)
   return new Function("return `" + fn[0] + "`;")();
 }
 
-const { drawioFileRequest, imageFileRequest, toolbarMenuFormats, toolbarMenuEntries, svgClipboardTexts,
-  diagramPage, exportTheme, svgExportBackground, exportButtonTitles } = new Function(
-  templateFunction("drawioFileText") + templateFunction("drawioFileRequest") +
+// The length above which Share has no link, as the app's HTML sets it
+const maxLength = source.match(/\nvar SHARE_LINK_MAX_LENGTH = \d+;\n/);
+
+assert.ok(maxLength, "SHARE_LINK_MAX_LENGTH not found in src/shared.js");
+
+const { drawioFileRequest, imageFileRequest, toolbarMenuFormats, shareMenuEntries, shareLink, svgClipboardTexts,
+  diagramPage, exportTheme, svgExportBackground, exportButtonTitles, SHARE_LINK_MAX_LENGTH } = new Function("pako",
+  maxLength[0] + templateFunction("drawioFileText") + templateFunction("drawioFileRequest") +
   templateFunction("imageFileRequest") + templateFunction("toolbarMenuFormats") +
-  templateFunction("toolbarMenuEntries") + templateFunction("svgClipboardTexts") +
+  templateFunction("shareMenuEntries") + templateFunction("shareLink") + templateFunction("svgClipboardTexts") +
   templateFunction("diagramPage") + templateFunction("exportTheme") + templateFunction("svgExportBackground") +
   templateFunction("exportButtonTitles") +
-  "\nreturn { drawioFileRequest, imageFileRequest, toolbarMenuFormats, toolbarMenuEntries, svgClipboardTexts, " +
-  "diagramPage, exportTheme, svgExportBackground, exportButtonTitles };")();
+  "\nreturn { drawioFileRequest, imageFileRequest, toolbarMenuFormats, shareMenuEntries, shareLink, " +
+  "svgClipboardTexts, diagramPage, exportTheme, svgExportBackground, exportButtonTitles, SHARE_LINK_MAX_LENGTH };")(pako);
 
 const model = '<mxGraphModel adaptiveColors="auto"><root><mxCell id="0"/><mxCell id="1" parent="0"/>' +
   '<mxCell id="a" value="R&amp;D" style="rounded=1;html=1;" vertex="1" parent="1">' +
@@ -103,63 +108,145 @@ test("without a usable canvas there is no PNG, only SVG", function()
     { canvasExport: false, clipboardItems: true }), { export: ["svg"], copy: ["svg"] });
 });
 
-// What the menus list, in draw.io's words: first the button's own action,
-// marked as the default, then the image formats.
+// What the Share menu lists, grouped as draw.io's Share menu (# a caption,
+// - a disabled entry): the labels in draw.io's words, each with a hint and a
+// glyph.
 function labelsOf(entries)
 {
   return entries.map(function(entry)
   {
-    return (entry.isDefault ? "* " : "") + entry.label;
+    return (entry.caption != null) ? "# " + entry.caption : (entry.disabled ? "- " : "") + entry.label;
   });
 }
 
-test("each menu starts with what its button does, marked as the default", function()
+function itemsOf(entries)
 {
-  const entries = toolbarMenuEntries(toolbarMenuFormats(Object.assign({}, fileHost, clipboard), browser));
+  return entries.filter(function(entry)
+  {
+    return entry.caption == null;
+  });
+}
 
-  assert.deepEqual(labelsOf(entries.export), ["* Export as .drawio", "Export as PNG", "Export as SVG"]);
-  assert.deepEqual(labelsOf(entries.copy), ["* Copy as XML", "Copy as Image", "Copy as SVG"]);
-  assert.deepEqual(entries.export.map(function(entry) { return entry.action; }), ["drawio", "png", "svg"]);
-  assert.deepEqual(entries.copy.map(function(entry) { return entry.action; }), ["xml", "png", "svg"]);
+const short = { linkLength: 2000, explore: true };
+const everything = Object.assign({}, fileHost, clipboard);
+
+test("the Share menu has Copy link, every Copy and Export entry, and Explore under Present", function()
+{
+  const entries = shareMenuEntries(toolbarMenuFormats(everything, browser), false, short);
+
+  assert.deepEqual(labelsOf(entries), ["# Share", "Copy link", "Copy as XML", "Copy as Image", "Copy as SVG",
+    "Export as .drawio", "Export as PNG", "Export as SVG", "# Present", "Explore"]);
+  assert.deepEqual(itemsOf(entries).map(function(entry) { return entry.action; }), ["copy.link", "copy.xml",
+    "copy.png", "copy.svg", "export.drawio", "export.png", "export.svg", "present.explore"]);
+  assert.deepEqual(itemsOf(entries).map(function(entry) { return entry.glyph; }),
+    ["link", "copy", "copy", "copy", "export", "export", "export", "explore"]);
+  assert.deepEqual(itemsOf(entries).map(function(entry) { return entry.hint; }), [
+    "Read-only, the diagram is in the link", "To paste into draw.io", "A picture to paste anywhere",
+    "A vector image to paste anywhere", "A file to edit in draw.io", "A picture that opens in draw.io",
+    "A vector image that opens in draw.io", "Follow the connections"]);
 });
 
-test("a menu without an image format stays empty, so its arrow is hidden", function()
+test("without image formats or files the menu still has Copy link, Copy as XML and Explore", function()
 {
-  assert.deepEqual(toolbarMenuEntries(toolbarMenuFormats(fileHost, browser)).copy, []);
-  assert.deepEqual(toolbarMenuEntries(toolbarMenuFormats(clipboard, browser)).export, []);
-  assert.deepEqual(toolbarMenuEntries(toolbarMenuFormats({ openLinks: {} }, browser)),
-    { export: [], copy: [] });
+  assert.deepEqual(labelsOf(shareMenuEntries(toolbarMenuFormats({ openLinks: {} }, browser), false, short)),
+    ["# Share", "Copy link", "Copy as XML", "# Present", "Explore"]);
+  assert.deepEqual(labelsOf(shareMenuEntries(toolbarMenuFormats(null, browser), false, short)),
+    ["# Share", "Copy link", "Copy as XML", "# Present", "Explore"]);
+  assert.deepEqual(labelsOf(shareMenuEntries(toolbarMenuFormats(fileHost, browser), false, short)),
+    ["# Share", "Copy link", "Copy as XML", "Export as .drawio", "Export as PNG", "Export as SVG",
+      "# Present", "Explore"]);
+  assert.deepEqual(labelsOf(shareMenuEntries(toolbarMenuFormats(clipboard, browser), false, short)),
+    ["# Share", "Copy link", "Copy as XML", "Copy as Image", "Copy as SVG", "# Present", "Explore"]);
 });
 
-test("without a usable canvas both menus keep their default and SVG", function()
+test("without a usable canvas the menu keeps the SVG entries", function()
 {
-  const entries = toolbarMenuEntries(toolbarMenuFormats(Object.assign({}, fileHost, clipboard),
-    { canvasExport: false, clipboardItems: true }));
+  assert.deepEqual(labelsOf(shareMenuEntries(toolbarMenuFormats(everything,
+    { canvasExport: false, clipboardItems: true }), false, short)), ["# Share", "Copy link", "Copy as XML",
+    "Copy as SVG", "Export as .drawio", "Export as SVG", "# Present", "Explore"]);
+});
 
-  assert.deepEqual(labelsOf(entries.export), ["* Export as .drawio", "Export as SVG"]);
-  assert.deepEqual(labelsOf(entries.copy), ["* Copy as XML", "Copy as SVG"]);
+// draw.io keeps a link to 32768 characters (EmbedDialog.maxLinkLength): longer
+// ones are cut off by the address bar of Chrome, by mail and by chat apps
+test("a link longer than draw.io's 32768 characters is disabled and points to Export or Copy as XML", function()
+{
+  const files = toolbarMenuFormats(fileHost, browser);
+
+  assert.equal(SHARE_LINK_MAX_LENGTH, 32768);
+
+  const fits = shareMenuEntries(files, false, { linkLength: 32768, explore: true })[1];
+
+  assert.equal(fits.action, "copy.link");
+  assert.ok(!fits.disabled);
+
+  const long = shareMenuEntries(files, false, { linkLength: 32769, explore: true })[1];
+
+  assert.equal(long.action, "copy.link");
+  assert.equal(long.disabled, true);
+  assert.equal(long.hint, "Too large for a link: use Export as .drawio");
+  assert.equal(shareMenuEntries(toolbarMenuFormats({}, browser), false, { linkLength: 40000 })[1].hint,
+    "Too large for a link: use Copy as XML");
+  assert.equal(shareMenuEntries(files, true, { linkLength: 40000 })[1].hint,
+    "Too large for a link: use Export selection as .drawio");
+  assert.equal(shareMenuEntries(toolbarMenuFormats({}, browser), true, { linkLength: 40000 })[1].hint,
+    "Too large for a link: use Copy selection as XML");
+  assert.deepEqual(labelsOf(shareMenuEntries(files, false, { linkLength: 40000, explore: true })).slice(1, 3),
+    ["- Copy link", "Copy as XML"]);
+});
+
+// The explorer of draw.io (ForceExplorer) is in the viewer's bundle; it
+// starts at a shape with connections
+test("Explore is disabled where no shape has a connection, and missing without the explorer", function()
+{
+  const formats = toolbarMenuFormats({}, browser);
+  const none = shareMenuEntries(formats, false, { linkLength: 2000, explore: false });
+
+  assert.deepEqual(labelsOf(none), ["# Share", "Copy link", "Copy as XML", "# Present", "- Explore"]);
+  assert.equal(none[none.length - 1].hint, "No shape has a connection");
+  assert.deepEqual(labelsOf(shareMenuEntries(formats, false, { linkLength: 2000, explore: null })),
+    ["# Share", "Copy link", "Copy as XML"]);
 });
 
 // While cells are marked, Copy and Export take only them, and every
 // label, tooltip and file name says so; with nothing marked all stays as it was.
-test("while cells are marked every menu entry says it takes the selection", function()
+test("while cells are marked every Share entry says it takes the selection", function()
 {
-  const formats = toolbarMenuFormats(Object.assign({}, fileHost, clipboard), browser);
-  const entries = toolbarMenuEntries(formats, true);
+  const formats = toolbarMenuFormats(everything, browser);
+  const entries = shareMenuEntries(formats, true, short);
 
-  assert.deepEqual(labelsOf(entries.export),
-    ["* Export selection as .drawio", "Export selection as PNG", "Export selection as SVG"]);
-  assert.deepEqual(labelsOf(entries.copy),
-    ["* Copy selection as XML", "Copy selection as Image", "Copy selection as SVG"]);
-  assert.deepEqual(entries.export.map(function(entry) { return entry.action; }), ["drawio", "png", "svg"]);
-  assert.deepEqual(entries.copy.map(function(entry) { return entry.action; }), ["xml", "png", "svg"]);
-  assert.deepEqual(toolbarMenuEntries(formats, false), toolbarMenuEntries(formats));
-  assert.deepEqual(toolbarMenuEntries(toolbarMenuFormats(fileHost, browser), true).copy, []);
+  assert.deepEqual(labelsOf(entries), ["# Share", "Copy selection as link", "Copy selection as XML",
+    "Copy selection as Image", "Copy selection as SVG", "Export selection as .drawio", "Export selection as PNG",
+    "Export selection as SVG", "# Present", "Explore"]);
+  assert.equal(entries[1].hint, "Read-only, the selection is in the link");
+  assert.deepEqual(itemsOf(entries).map(function(entry) { return entry.action; }), ["copy.link", "copy.xml",
+    "copy.png", "copy.svg", "export.drawio", "export.png", "export.svg", "present.explore"]);
+  assert.deepEqual(shareMenuEntries(formats, false, short), shareMenuEntries(formats, undefined, short));
 });
 
-test("the tooltips of Copy and Export say when only the marked cells go, and how many", function()
+// The link of draw.io's File > Publish > Link (EditorUi.createLink): the
+// viewer in lightbox mode, with the diagram compressed after the #, so the
+// diagram reaches no server
+test("Copy link opens draw.io's viewer with the diagram after the #, as draw.io's #R", function()
+{
+  const base = "https://viewer.diagrams.net/?lightbox=1&edit=_blank&layers=1&nav=1";
+
+  for (const xml of [model, model.replace("R&amp;D", "Grüße, 日本 😀 &lt;b&gt;")])
+  {
+    const link = shareLink(xml, base);
+    const url = new URL(link);
+
+    assert.equal(link.substring(0, link.indexOf("#")), base);
+    assert.ok(url.hash.startsWith("#R"), url.hash.substring(0, 20));
+    assert.equal(decodeURIComponent(pako.inflateRaw(Buffer.from(decodeURIComponent(url.hash.substring(2)),
+      "base64"), { to: "string" })), xml);
+  }
+});
+
+test("the tooltip of Share says when only the marked cells go, and how many", function()
 {
   const none = exportButtonTitles(0);
+
+  assert.deepEqual(Object.keys(none), ["share-btn"]);
 
   // As the toolbar's HTML has them
   for (const id of Object.keys(none))
@@ -169,15 +256,15 @@ test("the tooltips of Copy and Export say when only the marked cells go, and how
     assert.ok(button, id + " not found in the toolbar");
     assert.match(button[0], new RegExp(' title="' + none[id].title + '"'));
     assert.match(button[0], new RegExp(' aria-label="' + none[id].label + '"'));
+    assert.match(button[0], / aria-haspopup="menu"/);
   }
 
-  assert.equal(exportButtonTitles(1)["copy-xml-btn"].title, "Copy selection (1 shape) as XML");
-  assert.equal(exportButtonTitles(3)["copy-xml-btn"].title, "Copy selection (3 shapes) as XML");
-  assert.equal(exportButtonTitles(3)["copy-xml-btn"].label, "Copy selection as XML");
-  assert.equal(exportButtonTitles(3)["export-btn"].title, "Export selection (3 shapes) as a draw.io file");
-  assert.equal(exportButtonTitles(3)["export-btn"].label, "Export selection");
-  assert.equal(exportButtonTitles(2)["copy-menu-btn"].title, "More ways to copy the selection");
-  assert.equal(exportButtonTitles(2)["export-menu-btn"].title, "More ways to export the selection");
+  assert.equal(none["share-btn"].title, "Share, copy or export the diagram");
+  assert.equal(exportButtonTitles(1)["share-btn"].title, "Share, copy or export the selection (1 shape)");
+  assert.equal(exportButtonTitles(3)["share-btn"].title, "Share, copy or export the selection (3 shapes)");
+  assert.equal(exportButtonTitles(3)["share-btn"].label, "Share selection");
+  assert.ok(!/id="(copy-xml-btn|copy-menu-btn|export-btn|export-menu-btn)"/.test(source),
+    "the Copy and Export split buttons are gone");
 });
 
 test("the marked cells download as selection.drawio, .drawio.png and .drawio.svg", function()
@@ -219,25 +306,26 @@ test("an SVG without a size is pasted at its own size", function()
   assert.equal(svgClipboardTexts("<svg><g/></svg>", "data:x", false)["text/html"], '<img src="data:x">');
 });
 
-// Each entry has something to run in the viewer
-test("every menu entry has an action in the viewer", function()
+// Each entry has something to run in the viewer: its action is group.name
+// in MENU_ACTIONS
+test("every Share entry has an action in the viewer", function()
 {
   const actions = source.match(/\nvar MENU_ACTIONS = \{[\s\S]*?\n\};\n/);
 
   assert.ok(actions, "MENU_ACTIONS not found in src/shared.js");
 
-  const entries = toolbarMenuEntries(toolbarMenuFormats(Object.assign({}, fileHost, clipboard), browser));
+  const entries = itemsOf(shareMenuEntries(toolbarMenuFormats(Object.assign({}, fileHost, clipboard), browser),
+    false, short));
 
-  for (const menu of ["export", "copy"])
+  assert.equal(entries.length, 8);
+
+  for (const entry of entries)
   {
+    const [menu, name] = entry.action.split(".");
     const block = actions[0].match(new RegExp("\\n  " + menu + ": \\{([\\s\\S]*?)\\n  \\}"));
 
     assert.ok(block, menu + " actions not found");
-
-    for (const entry of entries[menu])
-    {
-      assert.match(block[1], new RegExp("\\n    " + entry.action + ": "), menu + " has no " + entry.action);
-    }
+    assert.match(block[1], new RegExp("\\n    " + name + ": "), menu + " has no " + name);
   }
 });
 
