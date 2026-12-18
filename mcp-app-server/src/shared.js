@@ -13000,7 +13000,9 @@ function updateExportButtons()
 }
 
 // Copies text as the user's copy does (a textarea and execCommand), which
-// needs no clipboard permission from the host
+// needs no clipboard permission from the host. execCommand answers false (or
+// throws) where the browser copied nothing, and Share then says Copy failed,
+// as the Copy buttons of the open fallback do.
 function copyText(text)
 {
   var ta = document.createElement("textarea");
@@ -13009,9 +13011,19 @@ function copyText(text)
   ta.style.left = "-9999px";
   document.body.appendChild(ta);
   ta.select();
-  document.execCommand("copy");
+  var copied = false;
+
+  try
+  {
+    copied = document.execCommand("copy");
+  }
+  catch (e)
+  {
+    console.log('[share] copy failed', e && e.message);
+  }
+
   document.body.removeChild(ta);
-  showCopied();
+  showCopied(!copied);
 }
 
 // Share > Copy as XML: the diagram's XML, or the marked cells'
@@ -13045,16 +13057,16 @@ function copyLink()
   copyText(link);
 }
 
-// Share says Copied! for 2 seconds after a copy
+// Share says Copied! for 2 seconds after a copy, or Copy failed (failed)
 var copiedTimer = null;
 
-function showCopied()
+function showCopied(failed)
 {
   var label = document.getElementById('share-label');
 
   if (label != null)
   {
-    label.textContent = 'Copied!';
+    label.textContent = failed ? 'Copy failed' : 'Copied!';
     clearTimeout(copiedTimer);
     copiedTimer = setTimeout(function() { label.textContent = 'Share'; }, 2000);
   }

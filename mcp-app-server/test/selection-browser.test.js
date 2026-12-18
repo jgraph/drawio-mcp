@@ -39,14 +39,17 @@ const APP_STUB = "var App = function() { this.tools = {}; };" +
   " return Promise.resolve(); };";
 
 // A host that also saves files (ui/download-file, kept in window.__downloads),
-// for Copy and Export, and whose copies are kept in window.__copied
+// for Copy and Export, and whose copies are kept in window.__copied, with what
+// the browser's execCommand answered in window.__copyResults
 const EXPORT_STUB = APP_STUB.replace("{ updateModelContext: { text: {} } }",
   "{ updateModelContext: { text: {} }, downloadFile: {} }") +
   "App.prototype.downloadFile = function(request) { (window.__downloads = window.__downloads || []).push(request);" +
   " return Promise.resolve({ isError: false }); };" +
   "(function() { var exec = document.execCommand.bind(document);" +
   " document.execCommand = function(command) { if (command === 'copy') { var all = document.querySelectorAll('textarea');" +
-  " (window.__copied = window.__copied || []).push(all[all.length - 1].value); } return exec.apply(null, arguments); }; })();";
+  " (window.__copied = window.__copied || []).push(all[all.length - 1].value); }" +
+  " var ok = exec.apply(null, arguments); if (command === 'copy') { (window.__copyResults = window.__copyResults || []).push(ok); }" +
+  " return ok; }; })();";
 
 // A host that saves files and grants the clipboard (clipboardWrite): Share
 // has every entry
@@ -624,6 +627,7 @@ function exportState()
       return (hint != null) ? hint.textContent : null;
     }) : null,
     copied: (window.__copied || []).slice(),
+    copyResults: (window.__copyResults || []).slice(),
     downloads: (window.__downloads || []).map(function(request)
     {
       var r = request.contents[0].resource;
@@ -894,6 +898,7 @@ async function runExports(cdp, htmlFile, shots)
   await chooseEntry(page, "Copy as XML");
   await share("Export as .drawio");
   await share("Copy link");
+  exp.noneCopiedLabel = await page.evaluate(function() { return document.getElementById("share-label").textContent; });
   exp.noneImages = await page.evaluate(exportImages);
   exp.noneDone = await page.evaluate(exportState);
 
@@ -2502,6 +2507,9 @@ test("with nothing marked, Share copies and exports the whole diagram, as before
   assert.equal(done.menu, null, "the menu stays open after its entry ran");
   assert.equal(done.copied.length, 2);
   assert.equal(done.copied[0], done.currentXml);
+  // The browser copied both, and Share said so
+  assert.deepEqual(done.copyResults, [true, true]);
+  assert.equal(exp.noneCopiedLabel, "Copied!");
 
   const link = done.copied[1];
 

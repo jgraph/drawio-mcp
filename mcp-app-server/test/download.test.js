@@ -264,6 +264,47 @@ test("marked cells that are no longer in the diagram are copied as nothing, not 
   assert.equal(whole.link, shareLink(model, viewer.__DRAWIO_VIEWER_URL));
 });
 
+// Copy link and Copy as XML copy through execCommand, which answers false
+// where the browser copied nothing: Share then says so instead of Copied!
+test("Share says Copied! only when the browser copied, and Copy failed otherwise", function()
+{
+  function copy(outcome)
+  {
+    const label = { textContent: "Share" };
+    const timers = [];
+    const document = {
+      createElement: function() { return { style: {}, select: function() {} }; },
+      body: { appendChild: function() {}, removeChild: function() {} },
+      execCommand: function()
+      {
+        if (outcome === "throws")
+        {
+          throw new Error("not allowed");
+        }
+
+        return outcome;
+      },
+      getElementById: function(id) { return (id === "share-label") ? label : null; }
+    };
+
+    const copyText = new Function("document", "setTimeout", "clearTimeout", "console",
+      "var copiedTimer = null;\n" + templateFunction("showCopied") + templateFunction("copyText") +
+      "\nreturn copyText;")(document, function(fn) { timers.push(fn); }, function() {}, { log: function() {} });
+
+    copyText("https://viewer.diagrams.net/?lightbox=1#R...");
+
+    const shown = label.textContent;
+
+    timers.forEach(function(fn) { fn(); });
+
+    return [shown, label.textContent];
+  }
+
+  assert.deepEqual(copy(true), ["Copied!", "Share"]);
+  assert.deepEqual(copy(false), ["Copy failed", "Share"]);
+  assert.deepEqual(copy("throws"), ["Copy failed", "Share"]);
+});
+
 test("the tooltip of Share says when only the marked cells go, and how many", function()
 {
   const none = exportButtonTitles(0);
