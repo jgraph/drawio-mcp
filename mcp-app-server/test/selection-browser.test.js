@@ -2505,7 +2505,8 @@ test("with nothing marked, Share copies and exports the whole diagram, as before
 
   const link = done.copied[1];
 
-  assert.ok(link.startsWith("https://viewer.diagrams.net/?lightbox=1&edit=_blank&layers=1&nav=1#R"), link.substring(0, 90));
+  assert.ok(link.startsWith("https://viewer.diagrams.net/?lightbox=1&viewer-ui=modern&edit=_blank&layers=1&nav=1&dark=auto#R"),
+    link.substring(0, 110));
   assert.equal(linkXml(link), done.currentXml, "the link doesn't hold the diagram");
 
   const files = byUri(done.downloads);

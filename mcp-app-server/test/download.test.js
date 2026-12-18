@@ -228,7 +228,7 @@ test("while cells are marked every Share entry says it takes the selection", fun
 // diagram reaches no server
 test("Copy link opens draw.io's viewer with the diagram after the #, as draw.io's #R", function()
 {
-  const base = "https://viewer.diagrams.net/?lightbox=1&edit=_blank&layers=1&nav=1";
+  const base = "https://viewer.diagrams.net/?lightbox=1&viewer-ui=modern&edit=_blank&layers=1&nav=1&dark=auto";
 
   for (const xml of [model, model.replace("R&amp;D", "Grüße, 日本 😀 &lt;b&gt;")])
   {

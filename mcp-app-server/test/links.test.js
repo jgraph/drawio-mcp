@@ -202,15 +202,23 @@ test("the base URL keeps its path and query, and loses its hash", function()
 });
 
 // Share > Copy link opens draw.io's viewer in lightbox mode, as draw.io's
-// own link (File > Publish > Link, EditorUi.createLink); a self-hosted
-// draw.io shows it itself.
-test("Copy link opens draw.io's viewer, or the self-hosted draw.io of DRAWIO_BASE_URL", function()
+// own link (File > Publish > Link, EditorUi.createLink), in the new Lightbox
+// (viewer-ui=modern) that follows the reader's light or dark system theme
+// (dark=auto); a self-hosted draw.io shows it itself.
+test("Copy link opens draw.io's modern viewer, or the self-hosted draw.io of DRAWIO_BASE_URL", function()
 {
-  assert.equal(viewerLinkBase(), "https://viewer.diagrams.net/?lightbox=1&edit=_blank&layers=1&nav=1");
+  assert.equal(viewerLinkBase(),
+    "https://viewer.diagrams.net/?lightbox=1&viewer-ui=modern&edit=_blank&layers=1&nav=1&dark=auto");
   assert.equal(viewerLinkBase("https://drawio.example.com"),
-    "https://drawio.example.com/?lightbox=1&edit=_blank&layers=1&nav=1");
+    "https://drawio.example.com/?lightbox=1&viewer-ui=modern&edit=_blank&layers=1&nav=1&dark=auto");
   assert.equal(viewerLinkBase("https://drawio.example.com/?offline=1#x"),
-    "https://drawio.example.com/?offline=1&lightbox=1&edit=_blank&layers=1&nav=1");
+    "https://drawio.example.com/?offline=1&lightbox=1&viewer-ui=modern&edit=_blank&layers=1&nav=1&dark=auto");
+
+  // As draw.io reads them (urlParams): the new Lightbox, the theme of the system
+  const params = new URL(viewerLinkBase() + "#R").searchParams;
+
+  assert.equal(params.get("viewer-ui"), "modern");
+  assert.equal(params.get("dark"), "auto");
 
   for (const base of [undefined, "http://localhost:8080/drawio/"])
   {

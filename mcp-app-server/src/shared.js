@@ -101,8 +101,10 @@ export function editorLinkBase(drawioBaseUrl)
 /**
  * The link of Share > Copy link up to its hash: draw.io's viewer in lightbox
  * mode, with the parameters of draw.io's own link (File > Publish > Link,
- * EditorUi.createLink: an Edit button that opens the editor in a new tab, the
- * layers and the page navigation). A self-hosted draw.io (DRAWIO_BASE_URL)
+ * EditorUi.createLink: the new Lightbox with viewer-ui=modern, an Edit button
+ * that opens the editor in a new tab, the layers and the page navigation),
+ * and dark=auto, so the viewer follows the reader's light or dark system
+ * theme (EditorUi.isAutoDarkMode). A self-hosted draw.io (DRAWIO_BASE_URL)
  * shows the link itself, as draw.io does with lightbox=1; else it opens on
  * viewer.diagrams.net. The diagram follows after the # (#R), so it reaches
  * no server.
@@ -113,7 +115,8 @@ export function editorLinkBase(drawioBaseUrl)
 export function viewerLinkBase(drawioBaseUrl)
 {
   var url = parseDrawioBaseUrl(drawioBaseUrl, DEFAULT_DRAWIO_VIEWER_URL);
-  url.search = (url.search ? url.search + "&" : "?") + "lightbox=1&edit=_blank&layers=1&nav=1";
+  url.search = (url.search ? url.search + "&" : "?") +
+    "lightbox=1&viewer-ui=modern&edit=_blank&layers=1&nav=1&dark=auto";
 
   return url.href;
 }
@@ -2596,7 +2599,8 @@ function toolbarMenuFormats(caps, browser)
 
 // The longest link Share > Copy link copies, as draw.io's (EmbedDialog.
 // maxLinkLength): the address bar of Chrome keeps 32 KiB, and mail and chat
-// apps cut long links off. A longer diagram goes as a file or as XML.
+// apps cut long links off. A longer diagram goes as a file or as XML. As in
+// draw.io it counts the whole link, its base with the parameters too.
 var SHARE_LINK_MAX_LENGTH = 32768;
 
 // The link of Share > Copy link for a diagram (xml): base (viewerLinkBase,
