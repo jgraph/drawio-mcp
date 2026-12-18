@@ -432,3 +432,49 @@ test("fixed connection points that face away from the gap are left alone", funct
 
   assert.equal(makeRoomForEdgeLabels(up).changed, 0);
 });
+
+// Second review of PR #153.
+
+test("shapes at their grid origins get room though their middles differ", function()
+{
+  // The report's flowchart as the reference's grid places it: every top at
+  // row * 120 + 40, so the 90 px decision's middle is 15 px below the 60 px
+  // steps' beside it, and 10 px right of the step below it. draw.io draws
+  // each edge as a Z with its label in the middle of the gap.
+  var xml = model(at("retry", 40, 40, 140, 60) + at("ok", 220, 40, 160, 90, "rhombus;") +
+    at("cancel", 400, 40, 140, 60) + at("ship", 220, 160, 140, 60) +
+    edge("timeout", "Timeout", "edgeStyle=orthogonalEdgeStyle;html=1;", "ok", "retry") +
+    edge("declined", "Abgelehnt", "edgeStyle=orthogonalEdgeStyle;html=1;", "ok", "cancel") +
+    edge("yes", "Ja", "edgeStyle=orthogonalEdgeStyle;html=1;", "ok", "ship"));
+  var r = makeRoomForEdgeLabels(xml);
+
+  assert.equal(geometryOf(r.xml, "retry").x, 40);
+  assert.equal(geometryOf(r.xml, "ok").x, 250);
+  assert.equal(geometryOf(r.xml, "ship").x, 250);
+  assert.equal(geometryOf(r.xml, "cancel").x, 490);
+  // "Ja" has its 30 px between the rows.
+  assert.equal(geometryOf(r.xml, "ship").y, 160);
+  assert.equal(makeRoomForEdgeLabels(r.xml).xml, r.xml);
+
+  // Straight lines from middle to middle too, across and down.
+  var straight = model(at("a", 40, 40, 160, 90, "rhombus;") + at("b", 220, 40, 140, 60) +
+    at("c", 40, 140, 140, 60) +
+    edge("e", "Abgelehnt", "html=1;", "a", "b") + edge("v", "Weiter", "html=1;", "a", "c"));
+
+  r = makeRoomForEdgeLabels(straight);
+  assert.equal(geometryOf(r.xml, "b").x, 280);
+  assert.equal(geometryOf(r.xml, "c").y, 160);
+});
+
+test("shapes that don't share a row or a column are left alone", function()
+{
+  // Diagonal neighbours: draw.io bends the edge around a corner, and the
+  // label is not between them on either axis.
+  var xml = model(at("a", 40, 40, 140, 60) + at("b", 220, 160, 140, 60) +
+    edge("e", "Abgelehnt", "edgeStyle=orthogonalEdgeStyle;html=1;", "a", "b") +
+    edge("s", "Abgelehnt", "html=1;", "b", "a"));
+  var r = makeRoomForEdgeLabels(xml);
+
+  assert.equal(r.changed, 0);
+  assert.equal(r.xml, xml);
+});

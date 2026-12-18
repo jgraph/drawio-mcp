@@ -94,3 +94,24 @@ test("with postLayout elk the viewer gets the sizes the model declared", async f
   assert.match(payload.xml, /<mxCell id="bar"[^>]*><mxGeometry x="220" y="420" width="320" height="40"/);
   assert.equal(geometry(payload.xml, "cancel"), 400);
 });
+
+test("create_diagram leaves room for the labels between shapes at their grid origins", async function()
+{
+  // As the reference's grid places them: every top at row * 120 + 40, so the
+  // decision's middle is 15 px below the steps' beside it.
+  const xml = '<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>' +
+    cell("retry", "Erneut versuchen, max. 3 Versuche", "role=step;", 40, 280, 140, 60) +
+    cell("ok", "Zahlung ok?", "role=decision;", 220, 280, 160, 90) +
+    cell("cancel", "Bestellung stornieren", "role=step;", 400, 280, 140, 60) +
+    cell("ship", "Ware versenden", "role=step;", 220, 400, 140, 60) +
+    edge("timeout", "Timeout", "ok", "retry") + edge("declined", "Abgelehnt", "ok", "cancel") + edge("yes", "Ja", "ok", "ship") +
+    "</root></mxGraphModel>";
+  const result = await client.callTool({ name: "create_diagram", arguments: { xml: xml } });
+  const sent = JSON.parse(result.content[0].text).xml;
+
+  assert.equal(result.isError, undefined);
+  assert.equal(geometry(sent, "retry"), 40);
+  assert.ok(geometry(sent, "ok") - (40 + 140) >= 50 + 16, "Timeout has room");
+  assert.ok(geometry(sent, "cancel") - (geometry(sent, "ok") + 160) >= 63 + 16, "Abgelehnt has room");
+  assert.equal(geometry(sent, "ship"), geometry(sent, "ok"), "the column stays aligned");
+});

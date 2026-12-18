@@ -340,19 +340,23 @@ export function fitEdgeLabels(xml)
 // apart) leaves 20 to 40 px between the shapes of a row, and the label of an
 // edge between them is wider: it sticks to the shapes or hides under one. This
 // pass opens the gap where a labeled straight edge between two shapes side by
-// side or stacked needs it, as draw.io's space tool does: everything beyond
-// the middle of the gap moves by the missing room, rounded up to 10 px, so
-// the columns and rows of the grid stay aligned; containers across the middle
-// and shapes that span both ends grow, waypoints beyond it move. A horizontal
+// side or stacked needs it, also where their middles differ (on the grid they
+// share their tops or left sides, so draw.io draws a Z or a slanted line with
+// the label in the middle of the gap), as draw.io's space tool does:
+// everything beyond the middle of the gap moves by the missing room, rounded
+// up to 10 px, so the columns and rows of the grid stay aligned; containers
+// across the middle and shapes that span both ends grow, waypoints beyond it
+// move. A horizontal
 // label needs its width plus 8 px on each side, measured over its whole box
-// where fitEdgeLabels puts it (above the line: a diamond or ellipse leaves
-// more room only where its outline clears the label's nearest point); a label
-// on a vertical line needs its height plus 4 px above and below. A name
-// outside a shape on the side facing the gap takes room from it. Edges whose
-// label the diagram places itself (as fitEdgeLabels), bent or routed edges,
-// fixed connection points facing away from the other end, edges with a shape
-// on the line between their ends, and two cells of a stack that touch are
-// left alone.
+// where fitEdgeLabels puts it (above a level line, else on its middle: a
+// diamond or ellipse leaves more room only where its outline clears the
+// label's nearest point); a label on a vertical line needs its height plus
+// 4 px above and below. A name outside a shape on the side facing the gap
+// takes room from it. Edges whose label the diagram places itself (as
+// fitEdgeLabels), bent or routed edges, ends that share no row or column
+// (the edge bends around a corner), fixed connection points facing away from
+// the other end, edges with a shape on the line between their ends, and two
+// cells of a stack that touch are left alone.
 //
 // For diagrams the model placed itself, before fitEdgeLabels; layouts that
 // place the shapes or reserve room for labels themselves (ELK, the semantic
@@ -478,7 +482,7 @@ function labelRoom(graph, edge, style)
   var l1 = lineAt(style, a, "exit", horizontal, aFirst);
   var l2 = lineAt(style, b, "entry", horizontal, !aFirst);
 
-  if (l1 === undefined || l2 === undefined || Math.abs(l1 - l2) > 2)
+  if (l1 === undefined || l2 === undefined)
   {
     return null;
   }
@@ -489,13 +493,27 @@ function labelRoom(graph, edge, style)
   var secondCell = aFirst ? target : source;
   var p = onAxis(first, horizontal);
   var q = onAxis(second, horizontal);
+
+  // In one row or column: shapes on a grid share their tops or left sides,
+  // not their middles, so a decision's line leaves 15 px below the line into
+  // the step beside it. draw.io draws such an edge as a Z (right angles) or
+  // slanted (straight), with the label in the middle of the gap all the same.
+  // Shapes that don't overlap across the axis get a bend around a corner.
+  if (Math.min(p.to, q.to) <= Math.max(p.from, q.from))
+  {
+    return null;
+  }
+
   var gap = q.start - p.end;
   var line = (l1 + l2) / 2;
+  var level = Math.abs(l1 - l2) <= 2;
   var size = labelSize(graph.getLabel(edge), style);
-  // The label across the axis: above a horizontal line, as fitEdgeLabels
-  // places it, or centered on a vertical one.
-  var from = horizontal ? line - size.height : line - size.width / 2;
-  var to = horizontal ? line : line + size.width / 2;
+  var across = horizontal ? size.height : size.width;
+  // The label across the axis: above a level horizontal line, as
+  // fitEdgeLabels places it, or centered on the middle of the line, where
+  // draw.io puts it on a vertical line, a Z or a slanted line.
+  var from = (horizontal && level) ? line - across : line - across / 2;
+  var to = (horizontal && level) ? line : line + across / 2;
   // Names outside the shapes on the sides facing the gap take room from it.
   var firstName = nameInGap(graph, firstCell, first, horizontal, true, from, to);
   var secondName = nameInGap(graph, secondCell, second, horizontal, false, from, to);
@@ -520,8 +538,9 @@ function labelRoom(graph, edge, style)
     half = size.width / 2 + ROOM_MARGIN_ACROSS;
   }
 
+  // The band across the axis that the line and its label take in the gap.
   return { horizontal: horizontal, ends: [source, target], firstCell: firstCell, first: p, second: q,
-    line: line, half: half, gap: gap, room: room, need: need };
+    from: Math.min(l1, l2) - half, to: Math.max(l1, l2) + half, gap: gap, room: room, need: need };
 }
 
 /**
@@ -564,7 +583,7 @@ function isBlocked(graph, r)
             (v.start <= r.second.start && v.end >= r.second.end && v.from <= r.second.from && v.to >= r.second.to);
 
           blocked = !around && v.start < r.second.start && v.end > r.first.end &&
-            v.from < r.line + r.half && v.to > r.line - r.half;
+            v.from < r.to && v.to > r.from;
         }
       }
 
