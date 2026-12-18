@@ -242,6 +242,28 @@ test("Copy link opens draw.io's viewer with the diagram after the #, as draw.io'
   }
 });
 
+// While cells are marked the menu says "Copy selection as link": marked cells
+// the diagram no longer has take nothing, rather than the whole diagram
+test("marked cells that are no longer in the diagram are copied as nothing, not as the whole diagram", function()
+{
+  const share = new Function("pako", "window", "currentXml", "streamGraph", "selectedCellIds",
+    templateFunction("selectionExportCells") + templateFunction("exportSubject") + templateFunction("shareLink") +
+    templateFunction("currentShareLink") +
+    "\nfunction selectionDiagramXml() { throw new Error('there are no cells'); }" +
+    "\nreturn { subject: exportSubject(), link: currentShareLink() };");
+  const empty = { getModel: function() { return { getCell: function() { return null; } }; } };
+  const viewer = { __DRAWIO_VIEWER_URL: "https://viewer.diagrams.net/?lightbox=1" };
+
+  assert.deepEqual(share(pako, viewer, model, empty, ["gone", "also-gone"]), { subject: null, link: null });
+
+  // With nothing marked it is the whole diagram, as before
+  const whole = share(pako, viewer, model, empty, []);
+
+  assert.equal(whole.subject.xml, model);
+  assert.equal(whole.subject.name, "diagram");
+  assert.equal(whole.link, shareLink(model, viewer.__DRAWIO_VIEWER_URL));
+});
+
 test("the tooltip of Share says when only the marked cells go, and how many", function()
 {
   const none = exportButtonTitles(0);

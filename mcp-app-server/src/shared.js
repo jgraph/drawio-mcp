@@ -7851,6 +7851,13 @@ function removeOrphanCells(graph, keepIds)
     if (di >= 0) deferredAnimCellIds.splice(di, 1);
   }
 
+  // Marked cells that are gone leave the selection now, not at the next
+  // commit, so the badge and Share stop saying the selection
+  if (removedIds.some(function(id) { return selectedCellIds.indexOf(id) >= 0; }))
+  {
+    refreshSelectionHighlights();
+  }
+
   return removedIds;
 }
 
@@ -12928,8 +12935,9 @@ function selectionDiagramXml(graph, cells, pageXml)
 // (selectionExportCells) as a diagram of their own named selection; else
 // the whole diagram as the viewer shows it (currentXml, so a Mermaid diagram
 // keeps its source), named diagram. Null when there is nothing to take, or
-// when the marked cells can't be taken: then nothing is copied or saved,
-// rather than the whole diagram while the button says the selection.
+// when the marked cells can't be taken or none of them is left in the
+// diagram: then nothing is copied or saved, rather than the whole diagram
+// while the button says the selection.
 function exportSubject()
 {
   if (!currentXml)
@@ -12948,7 +12956,9 @@ function exportSubject()
 
     if (cells == null)
     {
-      return { cells: null, xml: currentXml, name: 'diagram' };
+      console.log('[export] none of the marked cells is in the diagram');
+
+      return null;
     }
 
     return { cells: cells, xml: selectionDiagramXml(streamGraph, cells, currentXml), name: 'selection' };
