@@ -1,0 +1,54 @@
+import { test, after } from "node:test";
+import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
+import pako from "pako";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+
+// open_drawio_xml runs makeRoomForEdgeLabels (shared/label-perimeter.js)
+// before fitEdgeLabels; its cases are in test/label-perimeter.test.js.
+
+const server = fileURLToPath(new URL("../src/index.js", import.meta.url));
+let client = null;
+
+after(async function()
+{
+  if (client != null)
+  {
+    await client.close();
+  }
+});
+
+function cell(id, style, x, y, w, h)
+{
+  return '<mxCell id="' + id + '" value="' + id + '" style="' + style + '" vertex="1" parent="1">' +
+    '<mxGeometry x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" as="geometry"/></mxCell>';
+}
+
+test("open_drawio_xml leaves room for the labels between shapes the model placed", async function()
+{
+  client = new Client({ name: "edge-label-room-test", version: "0.0.0" });
+  await client.connect(new StdioClientTransport(
+  {
+    command: process.execPath,
+    args: [server],
+    env: Object.assign({}, process.env, { DRAWIO_BROWSER: "off" }),
+    stderr: "pipe",
+  }));
+
+  // Grid columns 180 px apart: a 20 px edge for "Abgelehnt", about 63 px wide.
+  const xml = '<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>' +
+    cell("ok", "rhombus;whiteSpace=wrap;html=1;", 220, 40, 160, 90) +
+    cell("cancel", "rounded=1;whiteSpace=wrap;html=1;", 400, 55, 140, 60) +
+    '<mxCell id="declined" value="Abgelehnt" style="edgeStyle=orthogonalEdgeStyle;html=1;" edge="1" parent="1" ' +
+    'source="ok" target="cancel"><mxGeometry relative="1" as="geometry"/></mxCell></root></mxGraphModel>';
+  const result = await client.callTool({ name: "open_drawio_xml", arguments: { content: xml } });
+  const text = result.content[0].text;
+  const hash = new URL(text.match(/https:\/\/\S+/)[0]).hash;
+  const opened = decodeURIComponent(pako.inflateRaw(Buffer.from(decodeURIComponent(hash.substring(2)), "base64"),
+    { to: "string" }));
+
+  assert.match(opened, /<mxCell id="ok"[^>]*><mxGeometry x="220" /);
+  assert.match(opened, /<mxCell id="cancel"[^>]*><mxGeometry x="460" /);
+  assert.match(opened, /<mxCell id="declined" value="Abgelehnt" style="[^"]*verticalAlign=bottom;/);
+});

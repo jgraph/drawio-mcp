@@ -223,8 +223,9 @@ function loadNormalize()
 }
 
 // shared/label-perimeter.js (labelPerimeter=1 on vertices with a label
-// outside the shape, so edges end at the label as in the editor, and the
-// edge label gap and lift of fitEdgeLabels), copied
+// outside the shape, so edges end at the label as in the editor, the room
+// makeRoomForEdgeLabels opens for edge labels between shapes, and the edge
+// label gap and lift of fitEdgeLabels), copied
 // into src/ by copy-shared - same import. Memoized.
 let labelPerimeterPromise = null;
 
@@ -576,11 +577,15 @@ async function prepareXml(content, args, notes, saved)
     const mod = await loadNormalize();
 
     content = mod.normalizeDiagram(content).xml;
+    const labels = await loadLabelPerimeter();
+
+    // Room for edge labels: where the label of a straight edge has no room
+    // between its shapes (a grid's columns 180 px apart leave 20 to 40 px),
+    // the gap opens and everything beyond it moves.
+    content = labels.makeRoomForEdgeLabels(content).xml;
     const waypoints = await loadEdgeWaypoints();
 
     content = waypoints.snapWaypoints(content).xml;
-    const labels = await loadLabelPerimeter();
-
     content = labels.fitEdgeLabels(labels.addLabelPerimeters(content).xml).xml;
   }
   catch (error)

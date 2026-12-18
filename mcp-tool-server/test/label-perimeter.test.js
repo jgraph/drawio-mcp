@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addLabelPerimeters, fitEdgeLabels, isLabelOutsideOnSide } from "../../shared/label-perimeter.js";
+import { addLabelPerimeters, fitEdgeLabels, isLabelOutsideOnSide, makeRoomForEdgeLabels } from "../../shared/label-perimeter.js";
 
 function vertex(id, value, style)
 {
@@ -181,4 +181,166 @@ test("labels on vertical and bent edges stay on the line", function()
   assert.doesNotMatch(styleOf(r.xml, "bent"), /verticalAlign/);
   assert.equal(fitEdgeLabels(r.xml).xml, r.xml);
   assert.doesNotMatch(styleOf(r.xml, "ports"), /verticalAlign/);
+});
+
+function at(id, x, y, w, h, style, parent)
+{
+  return '<mxCell id="' + id + '" value="' + id + '" style="' + (style || "rounded=1;") + '" vertex="1" parent="' +
+    (parent || "1") + '"><mxGeometry x="' + x + '" y="' + y + '" width="' + w + '" height="' + h +
+    '" as="geometry"/></mxCell>';
+}
+
+function geometryOf(xml, id)
+{
+  var m = xml.match(new RegExp('<mxCell id="' + id + '"[^>]*>\\s*<mxGeometry([^>]*)'));
+  var g = {};
+
+  ["x", "y", "width", "height"].forEach(function(key)
+  {
+    var v = new RegExp("\\s" + key + '="([^"]*)"').exec(m[1]);
+
+    g[key] = (v != null) ? Number(v[1]) : 0;
+  });
+
+  return g;
+}
+
+// The flowchart of the report: a decision 160x90 between two steps 140x60 in
+// columns 180 px apart, so its edges are 40 px and 20 px long, and "Timeout"
+// and "Abgelehnt" are about 50 and 63 px wide.
+function payment()
+{
+  return model(at("retry", 40, 55, 140, 60) + at("ok", 220, 40, 160, 90, "rhombus;") +
+    at("cancel", 400, 55, 140, 60) + at("ship", 230, 160, 140, 60) +
+    edge("timeout", "Timeout", "edgeStyle=orthogonalEdgeStyle;html=1;", "ok", "retry") +
+    edge("declined", "Abgelehnt", "edgeStyle=orthogonalEdgeStyle;html=1;", "ok", "cancel") +
+    edge("yes", "Ja", "edgeStyle=orthogonalEdgeStyle;html=1;", "ok", "ship"));
+}
+
+test("labeled edges between shapes side by side get room for the label", function()
+{
+  var r = makeRoomForEdgeLabels(payment());
+
+  // Room for the text plus 8 px on each side, in steps of 10: the columns
+  // right of each gap move, the column left of it stays.
+  assert.equal(geometryOf(r.xml, "retry").x, 40);
+  assert.equal(geometryOf(r.xml, "ok").x, 250);
+  assert.equal(geometryOf(r.xml, "ship").x, 260);
+  assert.equal(geometryOf(r.xml, "cancel").x, 490);
+  // "Ja" below the decision already has room: the rows stay.
+  assert.equal(geometryOf(r.xml, "ship").y, 160);
+  assert.equal(r.changed, 3);
+
+  // Then the labels fit above the line, clear of both shapes.
+  var fitted = fitEdgeLabels(r.xml).xml;
+
+  assert.match(styleOf(fitted, "timeout"), /verticalAlign=bottom;/);
+  assert.match(styleOf(fitted, "declined"), /verticalAlign=bottom;/);
+  assert.equal(makeRoomForEdgeLabels(r.xml).xml, r.xml);
+});
+
+test("diagrams with room for their labels come back byte-identical", function()
+{
+  var xml = model(at("a", 40, 40, 160, 90, "rhombus;") + at("b", 400, 55, 140, 60) +
+    at("c", 50, 200, 140, 60) + at("d", 400, 300, 140, 60) +
+    edge("wide", "Abgelehnt", "edgeStyle=orthogonalEdgeStyle;html=1;", "a", "b") +
+    edge("down", "Ja", "html=1;", "a", "c") +
+    // Placed by the diagram: an offset, a vertical alignment, a waypoint, a bend.
+    edge("placed", "Abgelehnt", "html=1;verticalAlign=top;", "c", "d") +
+    edge("routed", "Abgelehnt", "html=1;", "a", "d",
+      '<mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="300" y="330"/></Array></mxGeometry>') +
+    edge("bent", "Abgelehnt", "edgeStyle=orthogonalEdgeStyle;html=1;", "c", "d") +
+    edge("empty", "", "html=1;", "a", "b"));
+  var r = makeRoomForEdgeLabels(xml);
+
+  assert.equal(r.changed, 0);
+  assert.equal(r.xml, xml);
+});
+
+test("labeled edges between stacked shapes get room for the label", function()
+{
+  // Rows 70 px apart for shapes 60 tall: a 10 px edge for a line of text.
+  var xml = model(at("a", 40, 40, 140, 60) + at("b", 40, 110, 140, 60) + at("side", 300, 90, 140, 60) +
+    edge("e", "Weiter", "html=1;", "a", "b"));
+  var r = makeRoomForEdgeLabels(xml);
+
+  // 11 px text is about 17 px tall, plus 4 px above and below.
+  assert.equal(geometryOf(r.xml, "a").y, 40);
+  assert.equal(geometryOf(r.xml, "b").y, 130);
+  // A shape beside the gap that reaches past its middle moves with the rows below it.
+  assert.equal(geometryOf(r.xml, "side").y, 110);
+  assert.equal(makeRoomForEdgeLabels(r.xml).xml, r.xml);
+});
+
+test("containers across the gap grow, shapes and waypoints beyond it move", function()
+{
+  var xml = model(
+    at("pool", 20, 20, 560, 300, "swimlane;html=1;") +
+    at("a", 20, 40, 140, 60, "rounded=1;", "pool") + at("b", 180, 40, 140, 60, "rounded=1;", "pool") +
+    at("c", 380, 200, 140, 60, "rounded=1;", "pool") + at("left", 20, 200, 140, 60, "rounded=1;", "pool") +
+    at("icon", 150, 200, 48, 48, "shape=image;aspect=fixed;", "pool") +
+    at("outside", 600, 40, 100, 60) +
+    edge("e", "Bestellung", "html=1;", "a", "b") +
+    '<mxCell id="w" value="" style="html=1;" edge="1" parent="pool" source="left" target="c">' +
+    '<mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="100" y="280"/><mxPoint x="400" y="280"/></Array>' +
+    "</mxGeometry></mxCell>");
+  var r = makeRoomForEdgeLabels(xml);
+
+  // "Bestellung" is about 70 px wide: the 20 px gap at x 180..200 grows by 70.
+  assert.deepEqual(geometryOf(r.xml, "pool"), { x: 20, y: 20, width: 630, height: 300 });
+  assert.equal(geometryOf(r.xml, "a").x, 20);
+  assert.equal(geometryOf(r.xml, "b").x, 250);
+  assert.equal(geometryOf(r.xml, "c").x, 450);
+  assert.equal(geometryOf(r.xml, "left").x, 20);
+  // An icon keeps its size and goes with the side its middle is on.
+  assert.deepEqual(geometryOf(r.xml, "icon"), { x: 220, y: 200, width: 48, height: 48 });
+  assert.equal(geometryOf(r.xml, "outside").x, 670);
+  assert.match(r.xml, /<mxPoint x="100" y="280" ?\/><mxPoint x="470" y="280" ?\/>/);
+  assert.equal(makeRoomForEdgeLabels(r.xml).xml, r.xml);
+});
+
+test("lanes, stacked rows and table cells stay whole when the gap runs through them", function()
+{
+  // Two lanes side by side in a pool whose boundary is the middle of the gap,
+  // a class whose rows the gap crosses, and a table whose cells meet there.
+  var xml = model(
+    at("pool", 20, 20, 400, 300, "swimlane;childLayout=stackLayout;horizontalStack=1;html=1;") +
+    at("lane1", 0, 20, 200, 280, "swimlane;html=1;", "pool") + at("lane2", 200, 20, 200, 280, "swimlane;html=1;", "pool") +
+    at("a", 30, 40, 140, 60, "rounded=1;", "lane1") + at("b", 30, 40, 140, 60, "rounded=1;", "lane2") +
+    at("cls", 150, 360, 160, 78, "swimlane;childLayout=stackLayout;horizontalStack=0;fontStyle=1;html=1;") +
+    at("f1", 0, 26, 160, 26, "text;html=1;", "cls") + at("f2", 0, 52, 160, 26, "text;html=1;", "cls") +
+    at("tbl", 100, 460, 240, 60, "shape=table;startSize=0;container=1;childLayout=tableLayout;html=1;") +
+    at("row", 0, 0, 240, 30, "shape=tableRow;html=1;", "tbl") +
+    at("c1", 0, 0, 120, 30, "shape=partialRectangle;html=1;", "row") + at("c2", 120, 0, 120, 30, "shape=partialRectangle;html=1;", "row") +
+    at("cls2", 100, 560, 120, 52, "swimlane;childLayout=stackLayout;horizontalStack=0;html=1;") +
+    at("g1", 0, 26, 120, 26, "text;html=1;", "cls2") +
+    edge("e", "Abgelehnt", "html=1;", "a", "b"));
+  var r = makeRoomForEdgeLabels(xml);
+
+  // "Abgelehnt" needs about 79 px, the gap is 60: 20 px more at x 220.
+  assert.equal(geometryOf(r.xml, "pool").width, 420);
+  assert.deepEqual(geometryOf(r.xml, "lane1"), { x: 0, y: 20, width: 220, height: 280 });
+  assert.equal(geometryOf(r.xml, "lane2").x, 220);
+  assert.equal(geometryOf(r.xml, "b").x, 30);
+  assert.deepEqual(geometryOf(r.xml, "cls"), { x: 150, y: 360, width: 180, height: 78 });
+  assert.deepEqual(geometryOf(r.xml, "f1"), { x: 0, y: 26, width: 180, height: 26 });
+  assert.deepEqual(geometryOf(r.xml, "f2"), { x: 0, y: 52, width: 180, height: 26 });
+  assert.equal(geometryOf(r.xml, "tbl").width, 260);
+  assert.equal(geometryOf(r.xml, "row").width, 260);
+  assert.deepEqual(geometryOf(r.xml, "c1"), { x: 0, y: 0, width: 140, height: 30 });
+  assert.deepEqual(geometryOf(r.xml, "c2"), { x: 140, y: 0, width: 120, height: 30 });
+  // A class that ends on the line stays as it is, rows included.
+  assert.deepEqual(geometryOf(r.xml, "cls2"), { x: 100, y: 560, width: 120, height: 52 });
+  assert.deepEqual(geometryOf(r.xml, "g1"), { x: 0, y: 26, width: 120, height: 26 });
+  assert.equal(makeRoomForEdgeLabels(r.xml).xml, r.xml);
+});
+
+test("an edge with a shape on its line between the ends is left alone", function()
+{
+  var xml = model(at("a", 40, 40, 140, 60) + at("b", 240, 40, 140, 60) + at("between", 190, 60, 40, 20) +
+    edge("e", "Abgelehnt", "html=1;", "a", "b"));
+  var r = makeRoomForEdgeLabels(xml);
+
+  assert.equal(r.changed, 0);
+  assert.equal(r.xml, xml);
 });
