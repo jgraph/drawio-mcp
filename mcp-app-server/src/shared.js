@@ -2630,8 +2630,10 @@ function shareMenuEntries(formats, selected, options)
   var what = selected ? "Copy selection as " : "Copy as ";
   var saveAs = selected ? "Export selection as " : "Export as ";
   var entries = [{ caption: "Share" }];
+  // The link opens draw.io's viewer, whose Edit button opens a copy in
+  // draw.io: nothing edited there comes back to the chat
   var link = { action: "copy.link", label: selected ? "Copy selection as link" : "Copy link", glyph: "link",
-    hint: selected ? "Read-only, the selection is in the link" : "Read-only, the diagram is in the link" };
+    hint: "Opens a copy, edits aren't saved back" };
 
   if (options.linkLength > SHARE_LINK_MAX_LENGTH)
   {

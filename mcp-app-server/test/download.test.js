@@ -141,7 +141,7 @@ test("the Share menu has Copy link, every Copy and Export entry, and Explore und
   assert.deepEqual(itemsOf(entries).map(function(entry) { return entry.glyph; }),
     ["link", "copy", "copy", "copy", "export", "export", "export", "explore"]);
   assert.deepEqual(itemsOf(entries).map(function(entry) { return entry.hint; }), [
-    "Read-only, the diagram is in the link", "To paste into draw.io", "A picture to paste anywhere",
+    "Opens a copy, edits aren't saved back", "To paste into draw.io", "A picture to paste anywhere",
     "A vector image to paste anywhere", "A file to edit in draw.io", "A picture that opens in draw.io",
     "A vector image that opens in draw.io", "Follow the connections"]);
 });
@@ -217,7 +217,7 @@ test("while cells are marked every Share entry says it takes the selection", fun
   assert.deepEqual(labelsOf(entries), ["# Share", "Copy selection as link", "Copy selection as XML",
     "Copy selection as Image", "Copy selection as SVG", "Export selection as .drawio", "Export selection as PNG",
     "Export selection as SVG", "# Present", "Explore"]);
-  assert.equal(entries[1].hint, "Read-only, the selection is in the link");
+  assert.equal(entries[1].hint, "Opens a copy, edits aren't saved back");
   assert.deepEqual(itemsOf(entries).map(function(entry) { return entry.action; }), ["copy.link", "copy.xml",
     "copy.png", "copy.svg", "export.drawio", "export.png", "export.svg", "present.explore"]);
   assert.deepEqual(shareMenuEntries(formats, false, short), shareMenuEntries(formats, undefined, short));

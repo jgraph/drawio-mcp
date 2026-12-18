@@ -2546,7 +2546,7 @@ test("with cells marked, Share says it takes the selection, in its tooltip, its 
   assert.equal(exp.shareTip.text, "Share, copy or export the selection (3 shapes)");
   assert.deepEqual(exp.menu.menu, ["# Share", "Copy selection as link", "Copy selection as XML",
     "Export selection as .drawio", "Export selection as PNG", "Export selection as SVG", "# Present", "Explore"]);
-  assert.equal(exp.menu.hints[0], "Read-only, the selection is in the link");
+  assert.equal(exp.menu.hints[0], "Opens a copy, edits aren't saved back");
   assert.deepEqual(exp.markedDone.ids, ["a", "b", "e1"], "Copy or Export changed the selection");
   assert.equal(linkXml(exp.markedDone.copied[3]), exp.markedDone.copied[2], "the link doesn't hold the selection");
 });
@@ -2638,7 +2638,7 @@ test("Share shows where the host neither saves files nor grants the clipboard: C
   assert.equal(menu.shown, true);
   assert.equal(menu.expanded, "true");
   assert.deepEqual(menu.entries, ["Copy link", "Copy as XML", "Explore"]);
-  assert.deepEqual(menu.hints, ["Read-only, the diagram is in the link", "To paste into draw.io", "Follow the connections"]);
+  assert.deepEqual(menu.hints, ["Opens a copy, edits aren't saved back", "To paste into draw.io", "Follow the connections"]);
   assert.deepEqual(menu.glyphs, [true, true, true]);
   assert.deepEqual(menu.groups, [["Share", 2], ["Present", 1]]);
   assert.equal(menu.active, "Copy link", "the first entry doesn't have the focus");
@@ -2672,7 +2672,7 @@ test("with files and the clipboard, every entry of Share shows without scrolling
   assert.ok(full.rect.top >= 0, "the menu is cut off at the top: " + JSON.stringify(full.rect));
   assert.equal(full.scrolls, false, "the menu scrolls, Explore is out of sight: " + JSON.stringify(full.rect));
   assert.deepEqual(full.shownHints, ["No shape has a connection"]);
-  assert.equal(full.hints[0], "Read-only, the diagram is in the link", "the hint is gone for a screen reader too");
+  assert.equal(full.hints[0], "Opens a copy, edits aren't saved back", "the hint is gone for a screen reader too");
 });
 
 test("a diagram without lines has Explore disabled, and a click on it opens nothing", { skip: shareSkip }, function()
