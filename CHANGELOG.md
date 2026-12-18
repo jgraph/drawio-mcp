@@ -1,8 +1,18 @@
 # Changelog
 
-## Unreleased: MCP App Server, the release after 1.12.0, and @drawio/mcp, the release after 1.14.0
+## MCP App Server 1.13.0 (18 December 2026)
 
-- Edge labels get room in the first diagram: where the model places shapes in a grid and a labeled edge runs straight between two of them, `create_diagram`, `open_drawio_xml` and `create_drawio_file` widen the gap until the label fits (its width plus 8 px on each side, in steps of 10 px), moving the shapes beyond it as draw.io's space tool does and growing containers across it. With `postLayout: "elk"` the shapes keep their sizes for ELK, which places them itself. Before, a label such as "Abgelehnt" between a decision and the next box could hide under the box until the viewer's "Fix issues" step moved it.
+- Questions about the marked shapes: where the host takes messages from the app, the badge that counts the marked shapes is a button. A click, a tap, or Enter, Space or the down arrow opens 3 or 4 questions under it, made by the viewer from the marked shapes and lines without asking a model (one shape by its label, one line by its ends, several counted, and labels suggested where they are missing); a click sends one as your message. A host without messages keeps the badge as it was ([#151](https://github.com/jgraph/drawio-mcp/pull/151)).
+- When the host doesn't open "Open in draw.io" or the help link, a small panel above the button offers the link to copy and paste into the browser, with Copy link and Copy XML. Before, the button did nothing ([#152](https://github.com/jgraph/drawio-mcp/pull/152)).
+- Edge labels get room in the first diagram: where the model places shapes in a grid and a labeled edge runs straight between two of them, `create_diagram`, `open_drawio_xml` and `create_drawio_file` widen the gap until the label fits (its width plus 8 px on each side, in steps of 10 px), moving the shapes beyond it as draw.io's space tool does and growing containers across it. With `postLayout: "elk"` the shapes keep their sizes for ELK, which places them itself. Before, a label such as "Abgelehnt" between a decision and the next box could hide under the box until the viewer's "Fix issues" step moved it. ([#153](https://github.com/jgraph/drawio-mcp/pull/153))
+- The shape search index (`search_shapes`) follows draw.io's current shapes ([#129](https://github.com/jgraph/drawio-mcp/pull/129), [#146](https://github.com/jgraph/drawio-mcp/pull/146)).
+- The MCP Registry entry (`io.draw/mcp`) lists the tool server `@drawio/mcp` 1.15.0.
+
+## @drawio/mcp 1.15.0 (18 December 2026)
+
+- `list_pages` and `get_page` read the diagram in a `.drawio.png` or `.drawio.svg`, an image draw.io exported with "Include a copy of my diagram". The image stays unchanged: `set_page` doesn't write such a file, and the changed diagram is saved as a new `.drawio` file with `create_drawio_file`. An image without a diagram, or a damaged one, is an error that names the file and the problem ([#150](https://github.com/jgraph/drawio-mcp/pull/150)).
+- Edge labels get room in the first diagram in `open_drawio_xml` and `create_drawio_file`, as in the MCP App Server 1.13.0 ([#153](https://github.com/jgraph/drawio-mcp/pull/153)).
+- Prototype, off by default: with `DRAWIO_LIVE_EDITOR=on` the server opens the draw.io editor on a local page and lists the read-only tool `get_editor_selection`, which returns the shapes and lines selected there, unsaved edits included ([#131](https://github.com/jgraph/drawio-mcp/pull/131)).
 
 ## @drawio/mcp 1.14.0 (4 December 2026)
 
