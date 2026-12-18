@@ -48,6 +48,11 @@ const EXPORT_STUB = APP_STUB.replace("{ updateModelContext: { text: {} } }",
   " document.execCommand = function(command) { if (command === 'copy') { var all = document.querySelectorAll('textarea');" +
   " (window.__copied = window.__copied || []).push(all[all.length - 1].value); } return exec.apply(null, arguments); }; })();";
 
+// A host that saves files and grants the clipboard (clipboardWrite): Share
+// has every entry
+const FULL_STUB = EXPORT_STUB.replace("downloadFile: {} }",
+  "downloadFile: {}, sandbox: { permissions: { clipboardWrite: {} } } }");
+
 // A host that also takes messages from the app (ui/message), for the
 // questions about the selection: each message is kept in window.__messages
 // with the number of context updates sent and done before it. An update
@@ -677,6 +682,13 @@ function shareMenuState()
 
       return (hint != null && el.contains(hint)) ? hint.textContent : null;
     }),
+    shownHints: items.map(function(el)
+    {
+      var hint = document.getElementById(el.getAttribute("aria-describedby"));
+
+      return (hint != null && el.contains(hint) && hint.offsetHeight > 0) ? hint.textContent : null;
+    }).filter(function(hint) { return hint != null; }),
+    scrolls: menu.scrollHeight > menu.clientHeight,
     glyphs: items.map(function(el)
     {
       return el.querySelector(".menu-glyph svg") != null;
@@ -984,8 +996,9 @@ const LONE_XML = '<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/
 
 // Share where the host neither saves files nor grants the clipboard: its
 // menu with the keyboard, in dark mode, on a phone, and for a diagram
-// without lines
-async function runShareMenu(cdp, htmlFile, shots)
+// without lines; and where the host does both (fullFile), with every entry
+// in the lowest frame
+async function runShareMenu(cdp, htmlFile, fullFile, shots)
 {
   var page = await openPage(cdp, pathToFileURL(htmlFile).href);
 
@@ -1041,17 +1054,23 @@ async function runShareMenu(cdp, htmlFile, shots)
 
   await page.key("Escape");
 
-  // A frame lower than the menu: it scrolls above its button
-  await page.resize(480, 260);
-  await openShare();
-  out.low = await page.evaluate(shareMenuState);
-  out.lowScrolls = await page.evaluate(function()
-  {
-    var menu = document.getElementById("toolbar-menu");
+  // Every entry (files and clipboard) for a diagram of one row, in the
+  // lowest frame the viewer has: the menu is higher than the room above Share
+  var full = await openPage(cdp, pathToFileURL(fullFile).href);
 
-    return menu.scrollHeight > menu.clientHeight;
-  });
-  await page.key("Escape");
+  if (await full.evaluate(render, LONE_XML) === true)
+  {
+    page = full;
+    await openShare();
+    out.full = await page.evaluate(shareMenuState);
+
+    if (shots != null)
+    {
+      await page.screenshot(path.join(shots, "share-menu-full.png"));
+    }
+
+    await page.key("Escape");
+  }
 
   var lone = await openPage(cdp, pathToFileURL(htmlFile).href);
 
@@ -1868,9 +1887,11 @@ async function run()
   var shots = process.env.SELECTION_SCREENSHOTS || null;
 
   var exportFile = path.join(dir, "export.html");
+  var fullFile = path.join(dir, "full.html");
 
   fs.writeFileSync(htmlFile, buildHtml(APP_STUB, "", null, {}));
   fs.writeFileSync(exportFile, buildHtml(EXPORT_STUB, "", null, {}));
+  fs.writeFileSync(fullFile, buildHtml(FULL_STUB, "", null, {}));
 
   var askFile = path.join(dir, "ask.html");
   var chatGptFile = path.join(dir, "chatgpt.html");
@@ -2065,7 +2086,7 @@ async function run()
     await step("phone");
 
     return { steps: steps, tips: tips, exports: await runExports(cdp, exportFile, shots),
-      share: await runShareMenu(cdp, htmlFile, shots),
+      share: await runShareMenu(cdp, htmlFile, fullFile, shots),
       findings: await runFindings(cdp, htmlFile), reset: await runReset(cdp, htmlFile),
       suggestions: await runSuggestions(cdp, askFile, shots), chatGpt: await runChatGptSuggestions(cdp, chatGptFile),
       asking: await runAskFindings(cdp, askFile) };
@@ -2607,7 +2628,7 @@ test("without marks again, Copy takes the whole diagram; a lane comes with its c
     "the line's end is not where it is drawn: " + JSON.stringify(e2.targetPoint));
 });
 
-// Share on a host without files or clipboard (runShareMenu)
+// Share on a host without files or clipboard, and on one with both (runShareMenu)
 const shareSkip = skip || ((results.share == null) ? "the viewer could not be loaded for Share" : false);
 
 test("Share shows where the host neither saves files nor grants the clipboard: Copy link, Copy as XML, Explore", { skip: shareSkip }, function()
@@ -2632,16 +2653,26 @@ test("the keyboard moves through Share's menu, and Escape closes it on Share", {
   assert.equal(results.share.closed.active, "share-btn");
 });
 
-test("Share's menu fits a phone and a low frame, and takes the dark colors", { skip: shareSkip }, function()
+test("Share's menu fits a phone, and takes the dark colors", { skip: shareSkip }, function()
 {
   const phone = results.share.phone;
-  const low = results.share.low;
 
   assert.ok(phone.rect.left >= 0 && phone.rect.right <= phone.width, "the menu is cut off: " + JSON.stringify(phone.rect));
   assert.ok(phone.rect.top >= 0, "the menu is cut off at the top: " + JSON.stringify(phone.rect));
-  assert.ok(low.rect.top >= 0, "the menu is cut off in a low frame: " + JSON.stringify(low.rect));
-  assert.equal(results.share.lowScrolls, true, "the menu doesn't scroll where the frame is too low");
   assert.notEqual(results.share.dark.background, results.share.menu.background);
+});
+
+test("with files and the clipboard, every entry of Share shows without scrolling in the lowest frame: the hints go, the reason of a disabled entry stays", { skip: shareSkip }, function()
+{
+  const full = results.share.full;
+
+  assert.ok(full != null, "the host with files and the clipboard did not load");
+  assert.deepEqual(full.entries, ["Copy link", "Copy as XML", "Copy as Image", "Copy as SVG", "Export as .drawio",
+    "Export as PNG", "Export as SVG", "- Explore"]);
+  assert.ok(full.rect.top >= 0, "the menu is cut off at the top: " + JSON.stringify(full.rect));
+  assert.equal(full.scrolls, false, "the menu scrolls, Explore is out of sight: " + JSON.stringify(full.rect));
+  assert.deepEqual(full.shownHints, ["No shape has a connection"]);
+  assert.equal(full.hints[0], "Read-only, the diagram is in the link", "the hint is gone for a screen reader too");
 });
 
 test("a diagram without lines has Explore disabled, and a click on it opens nothing", { skip: shareSkip }, function()

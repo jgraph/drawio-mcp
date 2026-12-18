@@ -758,7 +758,8 @@ export function buildHtml(appWithDepsJs, pakoDeflateJs, mermaidJs, options)
       }
       /* The Share menu (shareMenuEntries), grouped as draw.io's Share menu:
          a caption over each group, each entry with a glyph and a second
-         line, its hint. Where the frame is lower than the menu, it scrolls
+         line, its hint. Where the room above its button is lower than the
+         menu, the hints go (no-hints), and a menu still too high scrolls
          (openToolbarMenu sets its max-height). */
       #toolbar-menu.share {
         width: max-content;
@@ -809,6 +810,12 @@ export function buildHtml(appWithDepsJs, pakoDeflateJs, mermaidJs, options)
         white-space: normal;
         color: var(--color-text-secondary, var(--viewer-btn-fg));
         opacity: 0.75;
+      }
+      /* Too little room above the button: the hints go but the reason of an
+         entry that can't run. Hidden, a hint stays the entry's description
+         (aria-describedby) for a screen reader. */
+      #toolbar-menu.no-hints button:not([aria-disabled="true"]) .menu-hint {
+        display: none;
       }
       /* An entry that can't run now (a link too long, no connection to
          explore): it stays in the menu and its hint says why. It keeps the
@@ -13527,6 +13534,7 @@ function closeToolbarMenu()
   toolbarMenuEl.classList.remove('shown');
   toolbarMenuEl.classList.remove('suggestions');
   toolbarMenuEl.classList.remove('share');
+  toolbarMenuEl.classList.remove('no-hints');
   toolbarMenuEl.removeAttribute('aria-label');
   toolbarMenuEl.style.maxHeight = '';
   toolbarMenuEl.innerHTML = '';
@@ -13684,8 +13692,17 @@ function openToolbarMenu(btn, entries, actions, options)
   }
   else
   {
-    // A frame lower than the menu: it scrolls in the room above its button
+    // Less room above the button than the menu needs (Share with files and
+    // the clipboard in a frame of one row): the hints go first, then a menu
+    // still too high scrolls in that room
     var room = Math.max(rect.top - 8, Math.min(height, 120));
+
+    if (height > room && toolbarMenuEl.querySelector('.menu-hint') != null)
+    {
+      toolbarMenuEl.classList.add('no-hints');
+      width = toolbarMenuEl.offsetWidth;
+      height = toolbarMenuEl.offsetHeight;
+    }
 
     if (height > room)
     {
