@@ -232,6 +232,25 @@ test("Copy link opens draw.io's modern viewer, or the self-hosted draw.io of DRA
   }
 });
 
+// Copy link is for others: a user name and password in DRAWIO_BASE_URL stay
+// out of it, and the reader signs in to that draw.io as they do
+test("Copy link leaves out a user name and password in DRAWIO_BASE_URL", function()
+{
+  const lightbox = "lightbox=1&viewer-ui=modern&edit=_blank&layers=1&nav=1&dark=auto";
+
+  assert.equal(viewerLinkBase("https://reader:example@drawio.example.com/drawio/"),
+    "https://drawio.example.com/drawio/?" + lightbox);
+  assert.equal(viewerLinkBase("http://reader@localhost:8080/?offline=1"),
+    "http://localhost:8080/?offline=1&" + lightbox);
+
+  const line = buildHtml("", "", null, { drawioBaseUrl: "https://reader:example@drawio.example.com/" })
+    .match(/\n\s*(window\.__DRAWIO_VIEWER_URL = .*;)\n/);
+  const window = {};
+
+  new Function("window", line[1])(window);
+  assert.equal(window.__DRAWIO_VIEWER_URL, "https://drawio.example.com/?" + lightbox);
+});
+
 test("a base URL that isn't http(s) fails at startup", function()
 {
   for (const bad of ["drawio.example.com", "javascript:alert(1)", "file:///drawio/"])

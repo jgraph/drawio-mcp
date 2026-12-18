@@ -107,7 +107,9 @@ export function editorLinkBase(drawioBaseUrl)
  * theme (EditorUi.isAutoDarkMode). A self-hosted draw.io (DRAWIO_BASE_URL)
  * shows the link itself, as draw.io does with lightbox=1; else it opens on
  * viewer.diagrams.net. The diagram follows after the # (#R), so it reaches
- * no server.
+ * no server. The link is for others, so a user name and password in
+ * DRAWIO_BASE_URL are left out of it: the reader signs in to that draw.io
+ * as they do.
  *
  * @param {string} [drawioBaseUrl] - DRAWIO_BASE_URL (default viewer.diagrams.net).
  * @returns {string}
@@ -115,6 +117,8 @@ export function editorLinkBase(drawioBaseUrl)
 export function viewerLinkBase(drawioBaseUrl)
 {
   var url = parseDrawioBaseUrl(drawioBaseUrl, DEFAULT_DRAWIO_VIEWER_URL);
+  url.username = "";
+  url.password = "";
   url.search = (url.search ? url.search + "&" : "?") +
     "lightbox=1&viewer-ui=modern&edit=_blank&layers=1&nav=1&dark=auto";
 
