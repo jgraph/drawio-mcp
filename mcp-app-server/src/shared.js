@@ -12,7 +12,7 @@ import { buildTagMap } from "../../shared/shape-search.js";
 import { searchShapesAndIcons, DEFAULT_ICON_SERVICE_URL } from "../../shared/icon-search.js";
 import { withElkLayout, isFlowchartSource, mermaidDiagramType } from "../../shared/mermaid-elk.js";
 import { normalizeDiagram } from "../../shared/normalize-model.js";
-import { addLabelPerimeters, fitEdgeLabels } from "../../shared/label-perimeter.js";
+import { addLabelPerimeters, fitEdgeLabels, makeRoomForEdgeLabels } from "../../shared/label-perimeter.js";
 import { snapWaypoints } from "../../shared/edge-waypoints.js";
 import { repairDiagramXml, leakedArguments } from "../../shared/repair-xml.js";
 import { createDiagramShorthand, expandDiagramShorthand } from "../../shared/diagram-shorthand.js";
@@ -15007,9 +15007,11 @@ function csvProblem(text, converted)
  * create_semantic_diagram).
  *
  * @param {string} xml - draw.io XML
+ * @param {boolean} [placed] - true for XML the model placed itself, which
+ *   gets room for its edge labels (makeRoomForEdgeLabels)
  * @returns {string}
  */
-function finishDiagramXml(xml)
+function finishDiagramXml(xml, placed)
 {
   // Repair the model: edges to the nearest common ancestor of their
   // terminals (LLM XML parks them on the layer, which renders fine but lays
@@ -15021,6 +15023,15 @@ function finishDiagramXml(xml)
   // keeps the layout pass free of hierarchy side effects, and the
   // open-in-draw.io URL carries the corrected diagram too.
   xml = normalizeDiagram(xml).xml;
+  // Diagrams the model placed itself: where the label of a straight edge
+  // has no room between its shapes (a grid's columns 180 px apart leave 20
+  // to 40 px), the gap opens by what is missing and everything beyond it
+  // moves, so the first diagram shown has room for its labels. Layouts of
+  // their own (the semantic engine, the converters) reserve that room.
+  if (placed)
+  {
+    xml = makeRoomForEdgeLabels(xml).xml;
+  }
   // A waypoint less than 3 px off a fixed connection point's line is moved
   // onto it: off by a pixel, the router adds a jog of that size at the
   // shape, and an arrowhead on it points along the side.
@@ -15733,7 +15744,9 @@ export function createServer(html, options = {})
 
       normalizedXml = icons.xml;
 
-      normalizedXml = finishDiagramXml(normalizedXml);
+      // Room for edge labels only where the model placed the shapes: ELK in
+      // the viewer places them itself, with the sizes they were given.
+      normalizedXml = finishDiagramXml(normalizedXml, postLayout !== "elk");
 
       var xmlPayload = { xml: absolutizeImageUrls(normalizedXml) };
       if (postLayout) xmlPayload.postLayout = postLayout;
