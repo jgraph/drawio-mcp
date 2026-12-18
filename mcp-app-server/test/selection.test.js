@@ -384,3 +384,131 @@ test("get_selection is a read-only tool of the app, declared before it connects"
   assert.deepEqual(answer.structuredContent, result);
   assert.deepEqual(JSON.parse(answer.content[0].text), result);
 });
+
+// --- Questions about the selection ---
+//
+// Where the host takes messages from the app, a click on the badge opens 3
+// or 4 questions made by the viewer from the marked cells, no model asked
+// (selectionSuggestions). They name one cell by its label and count several,
+// and differ for shapes, connectors and both, with and without labels.
+
+function node(label, container)
+{
+  return { type: "node", label: label, container: container === true };
+}
+
+function connector(label, source, target)
+{
+  return { type: "edge", label: label, source: source, target: target };
+}
+
+test("one shape is named by its label; a container is asked what is inside it", function()
+{
+  const selectionSuggestions = viewerFunction("selectionSuggestions");
+
+  assert.deepEqual(selectionSuggestions([node("Payment")]), [
+    "Explain “Payment”",
+    "What is “Payment” connected to?",
+    "Suggest a clearer label for “Payment”"]);
+  assert.deepEqual(selectionSuggestions([node("Support", true)]), [
+    "Explain “Support”",
+    "What is inside “Support”?",
+    "Suggest a clearer label for “Support”"]);
+});
+
+test("one shape without a label is the selected shape, and gets a label suggested", function()
+{
+  const selectionSuggestions = viewerFunction("selectionSuggestions");
+
+  assert.deepEqual(selectionSuggestions([node("")]), [
+    "Explain the selected shape",
+    "What is the selected shape connected to?",
+    "Suggest a label for the selected shape"]);
+  assert.deepEqual(selectionSuggestions([node(" \n ", true)]), [
+    "Explain the selected shape",
+    "What is inside the selected shape?",
+    "Suggest a label for the selected shape"]);
+});
+
+test("one connector is named by its ends, and asked what its label means", function()
+{
+  const selectionSuggestions = viewerFunction("selectionSuggestions");
+
+  assert.deepEqual(selectionSuggestions([connector("ok", "Payment", "Receipt")]), [
+    "Explain the connector from “Payment” to “Receipt”",
+    "What does “ok” mean on this connector?",
+    "What would change without this connector?"]);
+  assert.deepEqual(selectionSuggestions([connector("", "Cart", null)]), [
+    "Explain the selected connector",
+    "Suggest a label for the selected connector",
+    "What would change without this connector?"]);
+});
+
+test("several shapes are counted: explain, summarize, what connects them, and their labels", function()
+{
+  const selectionSuggestions = viewerFunction("selectionSuggestions");
+  const many = [];
+
+  for (let i = 0; i < 41; i++)
+  {
+    many.push(node("Step " + i));
+  }
+
+  assert.deepEqual(selectionSuggestions(many), [
+    "Explain the selection",
+    "Summarize these 41 shapes",
+    "What connects these shapes?",
+    "Suggest clearer labels for these shapes"]);
+  assert.deepEqual(selectionSuggestions([node("Cart"), node("Payment"), node("Receipt")]), [
+    "Explain the selection",
+    "Summarize these 3 shapes",
+    "What connects these shapes?",
+    "Compare “Cart”, “Payment” and “Receipt”"]);
+  assert.equal(selectionSuggestions([node("Cart"), node("Payment")])[3], "Compare “Cart” and “Payment”");
+  assert.equal(selectionSuggestions([node(""), node(""), node("")])[3], "Suggest labels for these 3 shapes");
+  assert.equal(selectionSuggestions([node("Cart"), node(""), node("")])[3], "Suggest labels where they are missing");
+});
+
+test("several connectors, or shapes and connectors together, get questions of their own", function()
+{
+  const selectionSuggestions = viewerFunction("selectionSuggestions");
+
+  assert.deepEqual(selectionSuggestions([connector("", "a", "b"), connector("ok", "b", "c")]), [
+    "Explain the selection",
+    "Summarize these 2 connectors",
+    "Which shapes do these connectors join?",
+    "What do the labels on these connectors mean?"]);
+  assert.equal(selectionSuggestions([connector("", "a", "b"), connector("", "b", "c")])[3],
+    "Suggest labels for these 2 connectors");
+  assert.deepEqual(selectionSuggestions([node("Cart"), node("Payment"), connector("", "Cart", "Payment")]), [
+    "Explain the selection",
+    "Summarize these 3 shapes and connectors",
+    "Walk me through this part of the diagram",
+    "Suggest clearer labels for the selection"]);
+  assert.equal(selectionSuggestions([node(""), connector("", null, null)])[3], "Suggest labels for the selection");
+});
+
+test("a long label is cut and its white space joined, so a question stays one short line", function()
+{
+  const selectionSuggestions = viewerFunction("selectionSuggestions");
+  const first = selectionSuggestions([node("Check the customer's\npayment details   against the fraud rules of the shop")])[0];
+
+  assert.equal(first, "Explain “Check the customer's payment…”");
+  assert.ok(first.length <= 48, first);
+});
+
+test("a label's control and direction characters are left out, and its double quotes become single ones", function()
+{
+  const selectionSuggestions = viewerFunction("selectionSuggestions");
+
+  // A right-to-left override shows the rest of a line backwards, a zero
+  // width space is not seen at all: the question reads as it is sent
+  assert.equal(selectionSuggestions([node("Pay‮tnem‬​\u0007")])[0], "Explain “Paytnem”");
+  assert.equal(selectionSuggestions([node("⁧Kasse⁩ ‏check‎")])[0], "Explain “Kasse check”");
+  // The label stays inside the quotes of the question
+  assert.equal(selectionSuggestions([node("Say “yes” or \"no\"")])[0], "Explain “Say 'yes' or 'no'”");
+  assert.deepEqual(selectionSuggestions([node("A"), node("B „C‟")]).slice(-1),
+    ["Compare “A” and “B 'C'”"]);
+  // Joiners shape some scripts and emoji, and stay
+  assert.equal(selectionSuggestions([node("می‌خواهم")])[0], "Explain “می‌خواهم”");
+});

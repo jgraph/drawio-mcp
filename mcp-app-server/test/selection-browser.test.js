@@ -47,6 +47,27 @@ const EXPORT_STUB = APP_STUB.replace("{ updateModelContext: { text: {} } }",
   " document.execCommand = function(command) { if (command === 'copy') { var all = document.querySelectorAll('textarea');" +
   " (window.__copied = window.__copied || []).push(all[all.length - 1].value); } return exec.apply(null, arguments); }; })();";
 
+// A host that also takes messages from the app (ui/message), for the
+// questions about the selection: each message is kept in window.__messages
+// with the number of context updates sent and done before it. An update
+// takes window.__contextDelay ms; window.__refuseMessage refuses messages.
+const ASK_STUB = APP_STUB.replace("{ updateModelContext: { text: {} } }",
+  "{ updateModelContext: { text: {} }, message: { text: {} } }") +
+  "App.prototype.updateModelContext = function(params) { (window.__ctx = window.__ctx || []).push(params);" +
+  " return new Promise(function(resolve) { setTimeout(function() { window.__ctxDone = (window.__ctxDone || 0) + 1;" +
+  " resolve(); }, window.__contextDelay || 0); }); };" +
+  "App.prototype.sendMessage = function(params) { (window.__messages = window.__messages || []).push({ params: params," +
+  " contexts: (window.__ctx || []).length, done: window.__ctxDone || 0 });" +
+  " return Promise.resolve({ isError: window.__refuseMessage === true }); };";
+
+// ChatGPT: no ui/message, but window.openai.sendFollowUpMessage, whose
+// prompts are kept in window.__followUps; window.__throwFollowUp makes it
+// throw
+const CHATGPT_STUB = APP_STUB +
+  "window.openai = { setWidgetState: function() {}, setOpenInAppUrl: function() {}," +
+  " sendFollowUpMessage: function(request) { if (window.__throwFollowUp) { throw new Error('bridge'); }" +
+  " (window.__followUps = window.__followUps || []).push(request); return Promise.resolve(); } };";
+
 // Cart -> Payment -> Receipt in a row, a lane with a task under them and an
 // empty lane under that
 const XML = '<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>' +
@@ -280,8 +301,40 @@ async function openPage(cdp, url)
       clickCount: (type === "mouseMoved") ? 0 : 1, modifiers: 0 }, session);
   }
 
+  // A key as the keyboard sends it, with the character Enter types, so a
+  // focused button is pressed by it
+  async function press(name, held)
+  {
+    var codes = { Enter: 13, Escape: 27, ArrowDown: 40, ArrowUp: 38 };
+    var key = { key: name, code: name, windowsVirtualKeyCode: codes[name] };
+    var down = Object.assign({ type: "keyDown" }, key);
+
+    if (name === "Enter")
+    {
+      down.text = "\r";
+    }
+
+    await cdp.send("Input.dispatchKeyEvent", down, session);
+
+    // held: the keyboard repeats the key once before it is let go
+    if (held)
+    {
+      await cdp.send("Input.dispatchKeyEvent", Object.assign({}, down, { autoRepeat: true }), session);
+    }
+
+    await cdp.send("Input.dispatchKeyEvent", Object.assign({ type: "keyUp" }, key), session);
+    await new Promise(function(resolve) { setTimeout(resolve, 300); });
+  }
+
+  // The page in the dark color scheme, or back in the light one
+  async function dark(on)
+  {
+    await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: on ? "dark" : "light" }] }, session);
+    await new Promise(function(resolve) { setTimeout(resolve, 600); });
+  }
+
   return { evaluate: evaluate, click: click, drag: drag, tap: tap, swipe: swipe, enableTouch: enableTouch, key: key,
-    screenshot: screenshot, resize: resize, hover: hover, pointer: pointer };
+    screenshot: screenshot, resize: resize, hover: hover, pointer: pointer, press: press, dark: dark };
 }
 
 // Runs in the page: draws the diagram as a tool call does and waits until it
@@ -415,6 +468,10 @@ function snapshot()
     highlights: typeof selectionHighlights !== "undefined" ? selectionHighlights.length : null,
     badge: (badge != null && badge.style.display !== "none") ? badge.textContent : null,
     badgeTitle: (badge != null && badge.style.display !== "none") ? badge.title : null,
+    badgeRole: (badge != null) ? badge.getAttribute("role") : null,
+    // The questions about the selection, where they are open
+    suggestions: document.getElementById("toolbar-menu").classList.contains("shown") ?
+      document.getElementById("toolbar-menu").textContent : null,
     // The badge's width and half the diagram's, the most it takes
     badgeFit: (badge != null && badge.style.display !== "none") ? [badge.offsetWidth,
       (document.getElementById("diagram-container").clientWidth - 16) / 2] : null,
@@ -1144,6 +1201,405 @@ async function runReset(cdp, htmlFile)
   return r;
 }
 
+// Runs in the page: the badge, the questions about the selection and the
+// messages the host got, each with the cells marked in the context update
+// before it
+function suggestionState()
+{
+  var badge = document.querySelector("#diagram-container .selection-badge");
+  var menu = document.getElementById("toolbar-menu");
+  var shown = menu.classList.contains("shown");
+  var items = shown ? Array.prototype.slice.call(menu.querySelectorAll("button")) : [];
+  var b = (badge != null && badge.style.display !== "none") ? badge.getBoundingClientRect() : null;
+  var m = shown ? menu.getBoundingClientRect() : null;
+  var ctx = window.__ctx || [];
+
+  function center(r)
+  {
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  }
+
+  function marked(update)
+  {
+    var block = (update != null) ? update.content[update.content.length - 1] : null;
+
+    if (block == null || block.type !== "text" || block.text.indexOf("The user has") !== 0)
+    {
+      return null;
+    }
+
+    return JSON.parse(block.text.substring(block.text.indexOf("\n\n") + 2)).selection.filter(function(entry)
+    {
+      return entry.selected;
+    }).map(function(entry)
+    {
+      return entry.id;
+    });
+  }
+
+  return {
+    ids: selectedCellIds.slice(),
+    badge: (b != null) ? badge.textContent : null,
+    badgeAt: (b != null) ? center(b) : null,
+    role: (badge != null) ? badge.getAttribute("role") : null,
+    tabIndex: (badge != null) ? badge.getAttribute("tabindex") : null,
+    hasPopup: (badge != null) ? badge.getAttribute("aria-haspopup") : null,
+    expanded: (badge != null) ? badge.getAttribute("aria-expanded") : null,
+    title: (badge != null) ? (badge.getAttribute("title") || badge.getAttribute("data-viewer-tip")) : null,
+    cursor: (badge != null) ? getComputedStyle(badge).cursor : null,
+    menu: shown ? items.map(function(item) { return item.textContent; }) : null,
+    menuLabel: menu.getAttribute("aria-label"),
+    itemRoles: items.map(function(item) { return item.getAttribute("role"); }),
+    itemsAt: items.map(function(item) { return center(item.getBoundingClientRect()); }),
+    itemHeight: (items.length > 0) ? items[0].getBoundingClientRect().height : null,
+    focused: (document.activeElement === badge) ? "badge" : items.indexOf(document.activeElement),
+    below: m != null && b != null && m.top >= b.bottom && Math.abs(m.left - b.left) < 1,
+    inView: m != null && m.left >= 0 && m.top >= 0 && m.right <= window.innerWidth && m.bottom <= window.innerHeight,
+    colors: shown ? { menu: getComputedStyle(menu).backgroundColor, item: getComputedStyle(items[0]).color } : null,
+    messages: (window.__messages || []).map(function(message)
+    {
+      return { role: message.params.role, text: message.params.content[0].text,
+        marked: marked(ctx[message.contexts - 1]), allDone: message.done === message.contexts };
+    }),
+    followUps: (window.__followUps || []).slice(),
+    context: marked(ctx[ctx.length - 1])
+  };
+}
+
+// Runs in the page: opens the questions about the selection and picks the
+// one at index, as a click on it does; returns its text
+function ask(index)
+{
+  if (openMenuBtn !== selectionBadge)
+  {
+    toggleSelectionSuggestions();
+  }
+
+  var item = document.getElementById("toolbar-menu").querySelectorAll("button")[index];
+
+  if (item == null)
+  {
+    return null;
+  }
+
+  item.click();
+
+  return item.textContent;
+}
+
+// Runs in the page: waits, at most ms, until the question asked went out or
+// the badge says it could not; returns what the badge says then
+async function whenAsked(ms)
+{
+  var end = Date.now() + ms;
+
+  while (Date.now() < end)
+  {
+    if (!selectionAsking || selectionBadge.textContent === "Could not send")
+    {
+      return selectionBadge.textContent;
+    }
+
+    await wait(50);
+  }
+
+  return null;
+}
+
+// Puts functions of this file into the page, for steps that run there in
+// one go, since they are about timing
+async function install(page, fns)
+{
+  await page.evaluate(function(source)
+  {
+    (0, eval)(source);
+  }, fns.map(function(fn) { return fn.toString(); }).join("\n"));
+}
+
+// The questions about the selection, on a page whose host takes messages:
+// the badge opens them, Escape and a click beside them close them, the
+// keyboard and a finger choose one, which goes out after the update with
+// the selection; a refused one, and the dark color scheme
+async function runSuggestions(cdp, htmlFile, shots)
+{
+  var page = await openPage(cdp, pathToFileURL(htmlFile).href);
+
+  if (await page.evaluate(render, XML) !== true)
+  {
+    return null;
+  }
+
+  var at = await page.evaluate(targets);
+  var s = {};
+
+  await page.click(at.cursor.x, at.cursor.y);
+  await page.click(at.b.x, at.b.y);
+  s.marked = await page.evaluate(suggestionState);
+
+  var badgeAt = s.marked.badgeAt;
+
+  // A click on the badge opens the questions under it
+  await page.click(badgeAt.x, badgeAt.y);
+  s.open = await page.evaluate(suggestionState);
+
+  // Without them there is nothing more to try: the test fails on them
+  if (s.open.menu == null)
+  {
+    return s;
+  }
+
+  if (shots != null)
+  {
+    await page.screenshot(path.join(shots, "suggestions-light.png"));
+  }
+
+  // Escape closes them and keeps the selection
+  await page.key("Escape");
+  s.escaped = await page.evaluate(suggestionState);
+
+  // With the keyboard: Enter on the badge opens them, an arrow moves to the
+  // second, Enter sends it
+  await page.press("Enter");
+  s.keyOpen = await page.evaluate(suggestionState);
+  await page.press("ArrowDown");
+  s.keyDown = await page.evaluate(suggestionState);
+  await page.press("Enter");
+  await wait(300);
+  s.keySent = await page.evaluate(suggestionState);
+
+  // A click beside them closes them, and marks or clears nothing
+  await page.click(badgeAt.x, badgeAt.y);
+  s.reopened = await page.evaluate(suggestionState);
+  await page.click(at.background.x, at.background.y);
+  s.outside = await page.evaluate(suggestionState);
+
+  // A second shape and a question at once, long before the update with the
+  // selection would go out on its own, to a host that takes its time with
+  // it: the update goes out first and the question waits for it
+  await page.evaluate(function()
+  {
+    SELECTION_CONTEXT_DELAY_MS = 60000;
+    window.__contextDelay = 300;
+  });
+  await page.click(at.c.x, at.c.y);
+  await page.click(badgeAt.x, badgeAt.y);
+  s.two = await page.evaluate(suggestionState);
+  await page.click(s.two.itemsAt[1].x, s.two.itemsAt[1].y);
+  s.twoSent = await page.evaluate(suggestionState);
+  await page.evaluate(function()
+  {
+    SELECTION_CONTEXT_DELAY_MS = 400;
+    window.__contextDelay = 0;
+  });
+
+  // A host that refuses the message: the badge says so for 2 s
+  await page.evaluate(function() { window.__refuseMessage = true; });
+  await page.click(badgeAt.x, badgeAt.y);
+  await page.click(s.two.itemsAt[0].x, s.two.itemsAt[0].y);
+  s.refused = await page.evaluate(suggestionState);
+  await wait(2000);
+  s.afterRefused = await page.evaluate(suggestionState);
+  await page.evaluate(function() { window.__refuseMessage = false; });
+
+  // In the dark color scheme
+  await page.dark(true);
+  await page.click(badgeAt.x, badgeAt.y);
+  s.dark = await page.evaluate(suggestionState);
+
+  if (shots != null)
+  {
+    await page.screenshot(path.join(shots, "suggestions-dark.png"));
+  }
+
+  await page.key("Escape");
+  await page.dark(false);
+
+  // A finger's tap opens them, and a tap on one sends it
+  await page.enableTouch();
+  await page.tap("touch", badgeAt.x, badgeAt.y);
+  s.touchOpen = await page.evaluate(suggestionState);
+  await page.tap("touch", s.touchOpen.itemsAt[2].x, s.touchOpen.itemsAt[2].y);
+  s.touchSent = await page.evaluate(suggestionState);
+
+  return s;
+}
+
+// ChatGPT, whose host has no ui/message but sendFollowUpMessage
+async function runChatGptSuggestions(cdp, htmlFile)
+{
+  var page = await openPage(cdp, pathToFileURL(htmlFile).href);
+
+  if (await page.evaluate(render, XML) !== true)
+  {
+    return null;
+  }
+
+  var at = await page.evaluate(targets);
+  var s = {};
+
+  await page.click(at.cursor.x, at.cursor.y);
+  await page.click(at.b.x, at.b.y);
+  s.marked = await page.evaluate(suggestionState);
+  await page.click(s.marked.badgeAt.x, s.marked.badgeAt.y);
+  s.open = await page.evaluate(suggestionState);
+
+  if (s.open.menu != null)
+  {
+    await page.click(s.open.itemsAt[0].x, s.open.itemsAt[0].y);
+  }
+
+  s.sent = await page.evaluate(suggestionState);
+
+  // A bridge that throws instead of rejecting: the badge says the question
+  // could not be sent, and opens the questions again 2 s later
+  await page.evaluate(function() { window.__throwFollowUp = true; });
+  await page.click(s.sent.badgeAt.x, s.sent.badgeAt.y);
+  s.throwOpen = await page.evaluate(suggestionState);
+
+  if (s.throwOpen.menu != null)
+  {
+    await page.click(s.throwOpen.itemsAt[1].x, s.throwOpen.itemsAt[1].y);
+  }
+
+  s.thrown = await page.evaluate(suggestionState);
+  await page.evaluate(function()
+  {
+    window.__throwFollowUp = false;
+
+    return new Promise(function(resolve) { setTimeout(resolve, 2000); });
+  });
+  await page.click(s.sent.badgeAt.x, s.sent.badgeAt.y);
+  s.afterThrown = await page.evaluate(suggestionState);
+
+  return s;
+}
+
+// The findings of the review about a question and the update with the
+// selection it waits for, on a page of their own. Each step runs in the
+// page in one go, as it is about timing; each one starts with the update
+// for one shape taken
+async function runAskFindings(cdp, htmlFile)
+{
+  var page = await openPage(cdp, pathToFileURL(htmlFile).href);
+
+  if (await page.evaluate(render, XML) !== true)
+  {
+    return null;
+  }
+
+  await install(page, [wait, ask, whenAsked, refuseUpdates, suggestionState]);
+
+  var at = await page.evaluate(targets);
+  var s = {};
+
+  await page.click(at.cursor.x, at.cursor.y);
+  await page.click(at.b.x, at.b.y);
+
+  // The host refused the update with two shapes, and its retry is due when
+  // a question about them is asked
+  s.retry = await page.evaluate(async function()
+  {
+    var before = suggestionState().messages.length;
+
+    refuseUpdates(true);
+    setSelection(["b", "c"]);
+    await wait(600);
+    refuseUpdates(false);
+
+    var question = ask(1);
+    var badge = await whenAsked(5000);
+
+    return { question: question, badge: badge, sent: suggestionState().messages.slice(before) };
+  });
+
+  // The host refuses every update, the retries too: the question doesn't go
+  s.refused = await page.evaluate(async function()
+  {
+    setSelection(["b"]);
+    await wait(700);
+
+    var before = suggestionState().messages.length;
+
+    SELECTION_RETRY_MS = 200;
+    refuseUpdates(true);
+    setSelection(["a"]);
+    await wait(500);
+
+    var question = ask(0);
+    var badge = await whenAsked(6000);
+
+    refuseUpdates(false);
+    SELECTION_RETRY_MS = 1000;
+
+    return { question: question, badge: badge, sent: suggestionState().messages.slice(before) };
+  });
+
+  // An update of the diagram is due, which takes the selection with it, so
+  // the update with the selection alone didn't go out
+  s.diagram = await page.evaluate(async function()
+  {
+    await wait(2500);
+    setSelection(["b"]);
+    await wait(700);
+
+    var before = suggestionState().messages.length;
+
+    SELECTION_CONTEXT_DELAY_MS = 50;
+    setSelection(["b", "c"]);
+    scheduleModelContext(currentXml);
+    await wait(200);
+
+    var question = ask(1);
+    var badge = await whenAsked(5000);
+
+    SELECTION_CONTEXT_DELAY_MS = 400;
+
+    return { question: question, badge: badge, sent: suggestionState().messages.slice(before) };
+  });
+
+  // A slow host: a third shape is marked while the question about two waits
+  // for their update. It goes out with the two, and the three after it
+  s.changed = await page.evaluate(async function()
+  {
+    await wait(700);
+    setSelection(["b"]);
+    await wait(700);
+
+    var before = suggestionState().messages.length;
+
+    window.__contextDelay = 1500;
+    setSelection(["b", "c"]);
+
+    var question = ask(1);
+
+    await wait(100);
+    SELECTION_CONTEXT_DELAY_MS = 100;
+    setSelection(["a", "b", "c"]);
+
+    var badge = await whenAsked(6000);
+
+    await wait(2000);
+    SELECTION_CONTEXT_DELAY_MS = 400;
+    window.__contextDelay = 0;
+
+    var state = suggestionState();
+
+    return { question: question, badge: badge, sent: state.messages.slice(before), context: state.context };
+  });
+
+  // Enter held on the badge opens the questions; its repeat doesn't send
+  // the first one
+  var before = (await page.evaluate(suggestionState)).messages.length;
+
+  await page.evaluate(function() { selectionBadge.focus(); });
+  await page.press("Enter", true);
+  s.heldEnter = await page.evaluate(suggestionState);
+  s.heldEnter.sent = s.heldEnter.messages.slice(before);
+  await page.key("Escape");
+
+  return s;
+}
+
 async function run()
 {
   if (/^(off|0|false|none)$/i.test(process.env.DRAWIO_TEST_BROWSER || ""))
@@ -1167,6 +1623,12 @@ async function run()
 
   fs.writeFileSync(htmlFile, buildHtml(APP_STUB, "", null, {}));
   fs.writeFileSync(exportFile, buildHtml(EXPORT_STUB, "", null, {}));
+
+  var askFile = path.join(dir, "ask.html");
+  var chatGptFile = path.join(dir, "chatgpt.html");
+
+  fs.writeFileSync(askFile, buildHtml(ASK_STUB, "", null, {}));
+  fs.writeFileSync(chatGptFile, buildHtml(CHATGPT_STUB, "", null, {}));
 
   var cdp = browserTools.launch(browser);
 
@@ -1355,7 +1817,9 @@ async function run()
     await step("phone");
 
     return { steps: steps, tips: tips, exports: await runExports(cdp, exportFile, shots),
-      findings: await runFindings(cdp, htmlFile), reset: await runReset(cdp, htmlFile) };
+      findings: await runFindings(cdp, htmlFile), reset: await runReset(cdp, htmlFile),
+      suggestions: await runSuggestions(cdp, askFile, shots), chatGpt: await runChatGptSuggestions(cdp, chatGptFile),
+      asking: await runAskFindings(cdp, askFile) };
   }
   finally
   {
@@ -1449,6 +1913,10 @@ test("the badge says the chat sees the selection, shorter when the diagram is na
   assert.equal(results.steps.band.badgeTitle, "The chat can see the 4 marked shapes: ask about them, or ask to change them.");
   assert.deepEqual(results.steps["badge-click"].ids, ["b"], "a click on the badge changed the selection");
   assert.equal(results.steps["badge-click"].updates, payment.updates);
+  // A host that takes no messages from the app keeps the badge a status:
+  // a click on it opens no questions
+  assert.equal(payment.badgeRole, "status");
+  assert.equal(results.steps["badge-click"].suggestions, null, "the badge opened questions the host can't send");
 
   const narrow = results.steps.narrow;
   const phone = results.steps.phone;
@@ -1957,4 +2425,163 @@ test("when the viewer is reset after the user marked cells, the chat is told the
   assert.deepEqual(r.reset.local, []);
   assert.match(r.reset.text || "", /^The user has nothing selected/);
   assert.deepEqual(r.reset.chat, []);
+});
+
+// The questions about the selection (runSuggestions, runChatGptSuggestions)
+const suggestionsSkip = skip || ((results.suggestions == null) ? "the viewer could not be loaded for the questions" : false);
+const chatGptSkip = skip || ((results.chatGpt == null) ? "the viewer could not be loaded for ChatGPT" : false);
+
+test("where the host takes messages, the badge is a button that opens questions about the selection under it", { skip: suggestionsSkip }, function()
+{
+  const s = results.suggestions;
+
+  assert.equal(s.marked.badge, "1 selected · Ask about your selection");
+  assert.equal(s.marked.role, "button");
+  assert.equal(s.marked.tabIndex, "0");
+  assert.equal(s.marked.hasPopup, "menu");
+  assert.equal(s.marked.expanded, "false");
+  assert.equal(s.marked.cursor, "pointer");
+  assert.equal(s.marked.title, "The chat can see the marked shape: ask about it, or ask to change it. Click for questions to ask.");
+  assert.equal(s.marked.menu, null);
+
+  assert.deepEqual(s.open.menu, ["Explain “Payment”", "What is “Payment” connected to?", "Suggest a clearer label for “Payment”"]);
+  assert.deepEqual(s.open.itemRoles, ["menuitem", "menuitem", "menuitem"]);
+  assert.equal(s.open.menuLabel, "Ask about your selection");
+  assert.equal(s.open.expanded, "true");
+  assert.equal(s.open.focused, 0, "the first question has the focus");
+  assert.equal(s.open.below, true, "the questions are not under the badge");
+  assert.equal(s.open.inView, true);
+  assert.deepEqual(s.open.ids, ["b"], "opening them changed the selection");
+  assert.deepEqual(s.open.messages, [], "opening them sent a message");
+});
+
+test("Escape and a click beside the questions close them and keep the selection", { skip: suggestionsSkip }, function()
+{
+  const s = results.suggestions;
+
+  assert.equal(s.escaped.menu, null);
+  assert.equal(s.escaped.expanded, "false");
+  assert.deepEqual(s.escaped.ids, ["b"], "Escape cleared the selection with the questions");
+  assert.equal(s.escaped.focused, "badge", "the focus didn't go back to the badge");
+
+  assert.notEqual(s.reopened.menu, null);
+  assert.equal(s.outside.menu, null);
+  assert.deepEqual(s.outside.ids, ["b"], "the click that closed them cleared the selection");
+});
+
+test("with the keyboard, Enter opens the questions, the arrows move, Enter sends one as the user's message", { skip: suggestionsSkip }, function()
+{
+  const s = results.suggestions;
+
+  assert.notEqual(s.keyOpen.menu, null, "Enter on the badge opened nothing");
+  assert.equal(s.keyOpen.focused, 0);
+  assert.equal(s.keyDown.focused, 1);
+  assert.equal(s.keySent.menu, null, "the questions stayed open after one was sent");
+  assert.deepEqual(s.keySent.messages, [{ role: "user", text: "What is “Payment” connected to?", marked: ["b"], allDone: true }]);
+});
+
+test("a question goes out after the update with the selection, also when it is asked before that update was due", { skip: suggestionsSkip }, function()
+{
+  const s = results.suggestions;
+
+  assert.equal(s.two.badge, "2 selected · Ask about your selection");
+  assert.deepEqual(s.two.menu, ["Explain the selection", "Summarize these 2 shapes", "What connects these shapes?",
+    "Compare “Payment” and “Receipt”"]);
+  assert.deepEqual(s.twoSent.messages[1], { role: "user", text: "Summarize these 2 shapes", marked: ["b", "c"], allDone: true });
+});
+
+test("a message the host refuses: the badge says so for 2 s", { skip: suggestionsSkip }, function()
+{
+  const s = results.suggestions;
+
+  assert.equal(s.refused.badge, "Could not send");
+  assert.equal(s.afterRefused.badge, "2 selected · Ask about your selection");
+  assert.deepEqual(s.afterRefused.ids, ["b", "c"]);
+});
+
+test("the questions follow the dark color scheme, and a finger opens and sends them", { skip: suggestionsSkip }, function()
+{
+  const s = results.suggestions;
+
+  function lightness(color)
+  {
+    const rgb = color.match(/\d+(\.\d+)?/g).slice(0, 3).map(Number);
+
+    return (rgb[0] + rgb[1] + rgb[2]) / 3;
+  }
+
+  assert.ok(lightness(s.open.colors.menu) > 200 && lightness(s.open.colors.item) < 100,
+    "light: " + JSON.stringify(s.open.colors));
+  assert.ok(lightness(s.dark.colors.menu) < 80 && lightness(s.dark.colors.item) > 160,
+    "dark: " + JSON.stringify(s.dark.colors));
+
+  assert.deepEqual(s.touchOpen.menu, s.two.menu);
+  assert.ok(s.touchOpen.itemHeight >= 32, "a question " + s.touchOpen.itemHeight + " px tall is small for a finger");
+  assert.equal(s.touchSent.menu, null);
+  assert.equal(s.touchSent.messages[s.touchSent.messages.length - 1].text, "What connects these shapes?");
+});
+
+test("in ChatGPT the question goes out with sendFollowUpMessage", { skip: chatGptSkip }, function()
+{
+  const s = results.chatGpt;
+
+  assert.equal(s.marked.role, "button");
+  assert.deepEqual(s.open.menu, ["Explain “Payment”", "What is “Payment” connected to?", "Suggest a clearer label for “Payment”"]);
+  assert.deepEqual(s.sent.followUps, [{ prompt: "Explain “Payment”" }]);
+});
+
+test("a bridge that throws: the badge says the question could not be sent, and the questions open again", { skip: chatGptSkip }, function()
+{
+  const s = results.chatGpt;
+
+  assert.notEqual(s.throwOpen.menu, null);
+  assert.equal(s.thrown.badge, "Could not send");
+  assert.notEqual(s.afterThrown.menu, null, "the badge opens nothing after a bridge that threw");
+});
+
+// The question and the update with the selection it waits for
+// (runAskFindings)
+const askingSkip = skip || ((results.asking == null) ? "the viewer could not be loaded for the questions" : false);
+
+test("a question waits for the retry of a refused update with the selection", { skip: askingSkip }, function()
+{
+  const s = results.asking.retry;
+
+  assert.equal(s.question, "Summarize these 2 shapes");
+  assert.deepEqual(s.sent, [{ role: "user", text: "Summarize these 2 shapes", marked: ["b", "c"], allDone: true }],
+    "the question went out before the host had the shapes it is about");
+});
+
+test("a question about a selection the host refuses to take is not sent, and the badge says so", { skip: askingSkip }, function()
+{
+  const s = results.asking.refused;
+
+  assert.equal(s.question, "Explain “Cart”");
+  assert.deepEqual(s.sent, [], "the question went out without the shape it is about");
+  assert.equal(s.badge, "Could not send");
+});
+
+test("a question waits for an update of the diagram that is due and takes the selection with it", { skip: askingSkip }, function()
+{
+  const s = results.asking.diagram;
+
+  assert.deepEqual(s.sent, [{ role: "user", text: "Summarize these 2 shapes", marked: ["b", "c"], allDone: true }],
+    "the question overtook the update with the selection");
+});
+
+test("a shape marked while a question waits doesn't change what it is about; the host gets it after the question", { skip: askingSkip }, function()
+{
+  const s = results.asking.changed;
+
+  assert.deepEqual(s.sent, [{ role: "user", text: "Summarize these 2 shapes", marked: ["b", "c"], allDone: true }],
+    "the question went out with another selection than the one it is about");
+  assert.deepEqual(s.context, ["a", "b", "c"], "the host didn't get the selection made while the question waited");
+});
+
+test("Enter held on the badge opens the questions and sends none", { skip: askingSkip }, function()
+{
+  const s = results.asking;
+
+  assert.notEqual(s.heldEnter.menu, null, "the questions didn't open, or closed again");
+  assert.deepEqual(s.heldEnter.sent, [], "the repeat of Enter sent the first question");
 });
