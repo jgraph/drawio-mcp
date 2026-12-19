@@ -6,6 +6,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { RESOURCE_MIME_TYPE } from "@modelcontextprotocol/ext-apps/server";
 import { buildHtml, createServer, PLANTUML_URL } from "../src/shared.js";
+import { convertSource } from "../../shared/convert/index.js";
 
 // create_diagram's plantuml and csv inputs. The server converts what
 // shared/convert reads (PlantUML sequence and activity diagrams, CSV without
@@ -417,4 +418,16 @@ test("a PlantUML or CSV conversion that settles after the tool result or the str
   await settle();
   assert.deepEqual(r.errors, ["Failed to convert PlantUML diagram: not supported"]);
   assert.equal(r.inFlight(), false);
+});
+
+test("a circle or cross next to the diagram's edge is part of the arrow, not of a participant", async () =>
+{
+  for (const line of ["A ->o] : m", "A ->x] : m", "A <->o] : m", "A ->o? : m",
+    "[o-> A : m", "[o->o A : m", "[x<- A : m", "?o-> A : m"])
+  {
+    const r = await convertSource("plantuml", "@startuml\nparticipant A\n" + line + "\n@enduml");
+    const values = [...r.xml.matchAll(/value="([^"]*)"/g)].map((m) => m[1]);
+
+    assert.deepEqual(values, ["A", "m"], line);
+  }
 });

@@ -534,3 +534,47 @@ test("cells whose ids are also properties of every object are selected like any 
   assert.deepEqual(describeSelection(model, cells).selection.map(function(entry) { return entry.id; }),
     ["constructor", "toString", "__proto__", "valueOf"]);
 });
+
+// A streamed Mermaid update or the preview of a description removes the
+// cells the new parse no longer has (removeOrphanCells), without a commit.
+// Marked cells among them leave the selection there and then, so the badge
+// and Share stop saying the selection: else Share's "Copy selection as link"
+// took the whole diagram once none of the marked cells was left.
+test("a streamed update that removes marked cells drops them from the selection, the badge and Share", function()
+{
+  const cells = {};
+
+  ["0", "1", "a", "b", "c"].forEach(function(id) { cells[id] = { id: id }; });
+
+  const model = {
+    cells: cells,
+    getCell: function(id) { return cells[id] || null; },
+    beginUpdate: function() {},
+    endUpdate: function() {},
+    remove: function(cell) { delete cells[cell.id]; }
+  };
+  const graph = { getModel: function() { return model; } };
+  const shown = [];
+  const viewer = new Function("graph", "shown",
+    "var streamGraph = graph; var selectedCellIds = ['a', 'b']; var selectionHighlights = [];\n" +
+    "var animatedCellIds = {}, popInEndsAt = {}, pendingAnimCellIds = [], deferredAnimCellIds = [];\n" +
+    "function updateSelectionBadge() { shown.push('badge ' + selectedCellIds.length); }\n" +
+    "function updateExportButtons() { shown.push('share ' + selectedCellIds.length); }\n" +
+    viewerFunction.source("removeOrphanCells") + viewerFunction.source("refreshSelectionHighlights") +
+    "\nreturn { removeOrphanCells: removeOrphanCells, selected: function() { return selectedCellIds; } };")(graph, shown);
+
+  // A cell that isn't marked goes: the selection stays as it is
+  viewer.removeOrphanCells(graph, { a: true, b: true });
+  assert.deepEqual(viewer.selected(), ["a", "b"]);
+  assert.deepEqual(shown, []);
+
+  // One of the marked cells goes
+  viewer.removeOrphanCells(graph, { a: true, d: true });
+  assert.deepEqual(viewer.selected(), ["a"]);
+  assert.deepEqual(shown, ["badge 1", "share 1"]);
+
+  // The last one goes: nothing is marked, Share takes the whole diagram again
+  viewer.removeOrphanCells(graph, { d: true });
+  assert.deepEqual(viewer.selected(), []);
+  assert.deepEqual(shown, ["badge 1", "share 1", "badge 0", "share 0"]);
+});
