@@ -3,10 +3,15 @@ import { basename, dirname, join, resolve } from "path";
 import { randomBytes } from "crypto";
 import pako from "pako";
 import { embeddedFormat, readEmbeddedDiagram } from "./embedded-diagram.js";
+// The well-formedness check every file this server writes or reads passes
+// (shared/xml-check.js, copied into src/ by copy-shared; in the repository it
+// is read from shared/ directly).
+const { assertWellFormed } = await import("./xml-check.js")
+  .catch(function() { return import("../../shared/xml-check.js"); });
 
 // The attributes of the opening tag may hold a `>` in a quoted value
 // (name="A > B" is valid XML), so the tag ends at the first `>` outside one.
-const DIAGRAM_RE = /<diagram\b((?:[^>"']|"[^"]*"|'[^']*')*?)(?:\/>|>([\s\S]*?)<\/diagram>)/g;
+const DIAGRAM_RE = /<diagram\b((?:[^>"']|"[^"]*"|'[^']*')*?)(?:\/>|>([\s\S]*?)<\/diagram\s*>)/g;
 const ATTR_RE = /([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
 const ENTITY_RE = /&(#x[0-9a-fA-F]+|#[0-9]+|amp|lt|gt|quot|apos);/g;
 const ENTITIES = { amp: "&", lt: "<", gt: ">", quot: "\"", apos: "'" };
@@ -101,6 +106,7 @@ export function parseDiagrams(mxfileText)
   while ((match = DIAGRAM_RE.exec(mxfileText)) !== null)
   {
     const end = match.index + match[0].length;
+    const bodyStart = (match[2] != null) ? match.index + "<diagram".length + match[1].length + 1 : end;
 
     diagrams.push({
       index: index++,
@@ -109,9 +115,10 @@ export function parseDiagrams(mxfileText)
       start: match.index,
       end: end,
       // Where the body starts and ends: after the opening tag's `>`, before
-      // `</diagram>` (both at the end for a self-closing page).
-      bodyStart: (match[2] != null) ? match.index + "<diagram".length + match[1].length + 1 : end,
-      bodyEnd: (match[2] != null) ? end - "</diagram>".length : end,
+      // the end tag, which may have white space before its `>` (both at the
+      // end for a self-closing page).
+      bodyStart: bodyStart,
+      bodyEnd: (match[2] != null) ? bodyStart + match[2].length : end,
     });
   }
 
@@ -417,223 +424,6 @@ function newPageId()
   return randomBytes(15).toString("base64").replace(/\+/g, "-").replace(/\//g, "_");
 }
 
-// A tag or attribute name: anything up to the characters that end one.
-const XML_NAME_RE = /[^\s<>\/="'!?&]+/y;
-
-// `&` starts an entity: one of XML's five or a character reference. A file
-// has no DTD, so &nbsp; and the other HTML names are errors to a parser.
-const BAD_ENTITY_RE = /&(?!(?:amp|lt|gt|quot|apos|#[0-9]+|#x[0-9a-fA-F]+);)/;
-
-/**
- * Checks that `text` is a well-formed XML document, as draw.io's parser
- * needs it: tags that close in order, quoted attribute values without `<`,
- * entities XML knows, one root element and no text outside it. Returns the
- * name of the root element; throws naming the first problem and its line.
- * Comments, CDATA sections and processing instructions are skipped; a
- * DOCTYPE is refused, as it could define entities.
- */
-function assertWellFormed(text)
-{
-  const stack = [];
-  let root = null;
-  let i = 0;
-
-  function fail(detail, at)
-  {
-    const line = text.slice(0, at).split("\n").length;
-
-    throw new Error(`not well-formed: ${detail} at line ${line}`);
-  }
-
-  function name(at)
-  {
-    XML_NAME_RE.lastIndex = at;
-    const match = XML_NAME_RE.exec(text);
-
-    return (match != null) ? match[0] : null;
-  }
-
-  function checkEntities(chunk, at)
-  {
-    const bad = BAD_ENTITY_RE.exec(chunk);
-
-    if (bad != null)
-    {
-      fail("& that starts no entity (write &amp;)", at + bad.index);
-    }
-  }
-
-  while (i < text.length)
-  {
-    const lt = text.indexOf("<", i);
-    const chunk = text.slice(i, (lt === -1) ? text.length : lt);
-
-    if (stack.length === 0 && chunk.trim() !== "")
-    {
-      fail("text outside the root element", i);
-    }
-
-    checkEntities(chunk, i);
-
-    if (lt === -1)
-    {
-      break;
-    }
-
-    if (text.startsWith("<!--", lt) || text.startsWith("<![CDATA[", lt) || text.startsWith("<?", lt))
-    {
-      const marker = text.startsWith("<!--", lt) ? "-->" : (text.startsWith("<?", lt) ? "?>" : "]]>");
-      const end = text.indexOf(marker, lt + 2);
-
-      if (end === -1)
-      {
-        fail("a comment, CDATA section or processing instruction that never ends", lt);
-      }
-
-      if (marker === "]]>" && stack.length === 0)
-      {
-        fail("text outside the root element", lt);
-      }
-
-      i = end + marker.length;
-    }
-    else if (text.startsWith("<!", lt))
-    {
-      fail("a DOCTYPE or other declaration, which draw.io files don't have", lt);
-    }
-    else if (text.startsWith("</", lt))
-    {
-      const tag = name(lt + 2);
-      const close = (tag != null) ? /^\s*>/.exec(text.slice(lt + 2 + tag.length, lt + 2 + tag.length + 200)) : null;
-
-      if (close == null)
-      {
-        fail("an end tag that isn't </name>", lt);
-      }
-
-      if (stack.length === 0)
-      {
-        fail(`</${tag}> without its start tag`, lt);
-      }
-
-      const open = stack.pop();
-
-      if (open !== tag)
-      {
-        fail(`</${tag}> closes <${open}>`, lt);
-      }
-
-      i = lt + 2 + tag.length + close[0].length;
-    }
-    else
-    {
-      const tag = name(lt + 1);
-
-      if (tag == null)
-      {
-        fail("a < that starts no tag (write &lt;)", lt);
-      }
-
-      if (stack.length === 0 && root != null)
-      {
-        fail(`a second root element <${tag}>`, lt);
-      }
-
-      const seen = new Set();
-      let j = lt + 1 + tag.length;
-      let selfClosing = false;
-
-      while (true)
-      {
-        const before = j;
-
-        while (j < text.length && /\s/.test(text.charAt(j)))
-        {
-          j++;
-        }
-
-        if (text.charAt(j) === ">")
-        {
-          j++;
-          break;
-        }
-
-        if (text.startsWith("/>", j))
-        {
-          j += 2;
-          selfClosing = true;
-          break;
-        }
-
-        const attr = (j > before) ? name(j) : null;
-
-        if (attr == null)
-        {
-          fail(`<${tag}> has a malformed attribute or never ends`, j);
-        }
-
-        if (seen.has(attr))
-        {
-          fail(`<${tag}> has the attribute ${attr} twice`, j);
-        }
-
-        seen.add(attr);
-        j += attr.length;
-
-        const equals = /^\s*=\s*(["'])/.exec(text.slice(j, j + 200));
-
-        if (equals == null)
-        {
-          fail(`the attribute ${attr} of <${tag}> has no quoted value`, j);
-        }
-
-        const valueStart = j + equals[0].length;
-        const valueEnd = text.indexOf(equals[1], valueStart);
-
-        if (valueEnd === -1)
-        {
-          fail(`the value of ${attr} in <${tag}> never ends`, j);
-        }
-
-        const value = text.slice(valueStart, valueEnd);
-        const lessThan = value.indexOf("<");
-
-        if (lessThan !== -1)
-        {
-          fail(`a < in the value of ${attr} in <${tag}> (write &lt;)`, valueStart + lessThan);
-        }
-
-        checkEntities(value, valueStart);
-        j = valueEnd + 1;
-      }
-
-      if (root == null)
-      {
-        root = tag;
-      }
-
-      if (!selfClosing)
-      {
-        stack.push(tag);
-      }
-
-      i = j;
-    }
-  }
-
-  if (stack.length > 0)
-  {
-    fail(`<${stack[stack.length - 1]}> is never closed`, text.length);
-  }
-
-  if (root == null)
-  {
-    fail("no element", 0);
-  }
-
-  return root;
-}
-
 function pageLabel(page)
 {
   return `page ${page.index}` + (page.attrs.name != null ? ` ("${page.attrs.name}")` : "");
@@ -738,7 +528,7 @@ export function toDrawioFile(xml)
     return text + "\n";
   }
 
-  if (!/^<mxGraphModel\b/.test(trimmed) || !/<\/mxGraphModel>$/.test(trimmed))
+  if (!/^<mxGraphModel\b/.test(trimmed) || !/<\/mxGraphModel\s*>$/.test(trimmed))
   {
     throw new Error("content must be draw.io XML: a single <mxGraphModel> element, or an <mxfile> with one <diagram> per page");
   }

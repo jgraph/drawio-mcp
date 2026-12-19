@@ -83,22 +83,28 @@ function trimToDiagram(xml)
   if (file !== -1 && (model === -1 || file < model))
   {
     start = file;
-    endTag = "</mxfile>";
+    endTag = /<\/mxfile\s*>/g;
   }
   else if (model !== -1)
   {
     start = model;
-    endTag = "</mxGraphModel>";
+    endTag = /<\/mxGraphModel\s*>/g;
   }
 
-  var end = (start === -1) ? -1 : xml.indexOf(endTag, start);
+  var found = null;
 
-  if (end === -1)
+  if (start !== -1)
+  {
+    endTag.lastIndex = start;
+    found = endTag.exec(xml);
+  }
+
+  if (found == null)
   {
     return { xml: xml, trailing: "" };
   }
 
-  end += endTag.length;
+  var end = found.index + found[0].length;
 
   var prefix = xml.substring(0, start);
   var suffix = xml.substring(end);

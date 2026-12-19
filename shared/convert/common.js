@@ -3,6 +3,8 @@
 // as plain text, and CSS-like style declarations as draw.io style keys.
 // Headless: no DOM, the same in the Worker, Node and the browser.
 
+import { xmlChars } from "../semantic/xml-writer.js";
+
 /**
  * A syntax error as the model reads it: the format, the line, the text of
  * the line, what is wrong and how to fix it.
@@ -314,7 +316,7 @@ export function splitStatements(line)
  */
 export function escapeXml(s)
 {
-  return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+  return xmlChars(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;").replace(/\n/g, "&#10;");
 }
 

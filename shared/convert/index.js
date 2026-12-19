@@ -7,6 +7,7 @@
 // viewer). Headless and deterministic: the Worker, Node and the browser.
 
 import { semanticToXml } from "../semantic/index.js";
+import { xmlChars } from "../semantic/xml-writer.js";
 import { readHeader, parseFlowchart, parseErDiagram, parseSequence, mermaidTypeName, SERVER_TYPES } from "./mermaid.js";
 import { sequenceToXml } from "./sequence.js";
 import { convertPlantUml, plantUmlConverts, plantUmlTypeName } from "./plantuml.js";
@@ -289,5 +290,5 @@ function unescape(s)
 
 function escapeAttr(s)
 {
-  return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  return xmlChars(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }

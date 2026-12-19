@@ -130,31 +130,88 @@ export function createDiagramShorthand()
     return decode(decode(raw).replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]*>/g, ""));
   }
 
-  function attr(rawAttrs, name)
+  // The attributes of a start tag one after the other, from where the last
+  // one ended, in either quotes, as XML allows them: a `style="…"` inside an
+  // HTML label in single quotes is part of that label, not an attribute. A
+  // value is kept as written, as if in double quotes (a `"` in a single-quoted
+  // one becomes `&quot;`, which reads the same). What isn't an attribute is
+  // skipped up to the next white space.
+  function attrSpans(rawAttrs)
   {
-    var m = new RegExp("(?:^|\\s)" + name + "\\s*=\\s*\"([^\"]*)\"").exec(rawAttrs);
+    var spans = [];
+    var token = /(\s*)([^\s=\/>"']+)\s*=\s*(?:"([^"]*)"|'([^']*)')/y;
+    var skip = /\s*[^\s]+/y;
+    var at = 0;
 
-    return (m != null) ? m[1] : null;
-  }
-
-  function setAttr(rawAttrs, name, value)
-  {
-    var re = new RegExp("(^|\\s)" + name + "\\s*=\\s*\"[^\"]*\"");
-
-    if (re.test(rawAttrs))
+    while (at < rawAttrs.length)
     {
-      return rawAttrs.replace(re, function(m, lead)
+      token.lastIndex = at;
+
+      var m = token.exec(rawAttrs);
+
+      if (m == null)
       {
-        return lead + name + "=\"" + value + "\"";
-      });
+        skip.lastIndex = at;
+
+        if (skip.exec(rawAttrs) == null)
+        {
+          break;
+        }
+
+        at = skip.lastIndex;
+        continue;
+      }
+
+      spans.push({ name: m[2], value: (m[3] != null) ? m[3] : m[4].replace(/"/g, "&quot;"),
+        lead: at, start: at + m[1].length, end: token.lastIndex });
+      at = token.lastIndex;
     }
 
-    return rawAttrs + " " + name + "=\"" + value + "\"";
+    return spans;
+  }
+
+  function attrSpan(rawAttrs, name)
+  {
+    var spans = attrSpans(rawAttrs);
+
+    for (var i = 0; i < spans.length; i++)
+    {
+      if (spans[i].name === name)
+      {
+        return spans[i];
+      }
+    }
+
+    return null;
+  }
+
+  function attr(rawAttrs, name)
+  {
+    var span = attrSpan(rawAttrs, name);
+
+    return (span != null) ? span.value : null;
+  }
+
+  // Rewrites the attribute where it is written, in double quotes, or appends
+  // it; the value is given escaped.
+  function setAttr(rawAttrs, name, value)
+  {
+    var span = attrSpan(rawAttrs, name);
+    var written = name + "=\"" + value + "\"";
+
+    if (span != null)
+    {
+      return rawAttrs.substring(0, span.start) + written + rawAttrs.substring(span.end);
+    }
+
+    return rawAttrs + " " + written;
   }
 
   function removeAttr(rawAttrs, name)
   {
-    return rawAttrs.replace(new RegExp("\\s*\\b" + name + "\\s*=\\s*\"[^\"]*\""), "");
+    var span = attrSpan(rawAttrs, name);
+
+    return (span != null) ? rawAttrs.substring(0, span.lead) + rawAttrs.substring(span.end) : rawAttrs;
   }
 
   // ─── Styles ─────────────────────────────────────────────────────
@@ -486,7 +543,7 @@ export function createDiagramShorthand()
 
   // ─── The pass ───────────────────────────────────────────────────
 
-  var CELL = new RegExp("<mxCell\\b" + TAG_ATTRS + "(\\/>|>([\\s\\S]*?)<\\/mxCell>)", "g");
+  var CELL = new RegExp("<mxCell\\b" + TAG_ATTRS + "(\\/>|>([\\s\\S]*?)<\\/mxCell\\s*>)", "g");
 
   function parseCells(text)
   {
@@ -536,12 +593,12 @@ export function createDiagramShorthand()
     }
 
     // Ids on <object>/<UserObject> wrappers are taken too.
-    var wrapperId = new RegExp("<(?:object|UserObject)\\b" + TAG_ATTRS + "\\sid=\"([^\"]*)\"", "g");
+    var wrapperId = new RegExp("<(?:object|UserObject)\\b" + TAG_ATTRS + "\\sid\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')", "g");
     var w;
 
     while ((w = wrapperId.exec(text)) !== null)
     {
-      ids[w[2]] = true;
+      ids[(w[2] != null) ? w[2] : w[3].replace(/"/g, "&quot;")] = true;
     }
 
     var changed = 0;
@@ -803,12 +860,12 @@ export function createDiagramShorthand()
     // Each <mxGraphModel> is one page with ids of its own; a fragment without
     // one is a page.
     var pages = [];
-    var re = new RegExp("<mxGraphModel\\b" + TAG_ATTRS + ">([\\s\\S]*?)<\\/mxGraphModel>", "g");
+    var re = new RegExp("<mxGraphModel\\b" + TAG_ATTRS + ">([\\s\\S]*?)(<\\/mxGraphModel\\s*>)", "g");
     var m;
 
     while ((m = re.exec(xml)) !== null)
     {
-      pages.push({ start: m.index + m[0].length - m[2].length - "</mxGraphModel>".length, text: m[2] });
+      pages.push({ start: m.index + m[0].length - m[2].length - m[3].length, text: m[2] });
     }
 
     if (pages.length === 0)

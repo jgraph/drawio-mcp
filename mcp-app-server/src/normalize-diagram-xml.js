@@ -24,11 +24,31 @@ export function absolutizeImageUrls(xml)
     return xml;
   }
 
-  return xml.replace(/style="([^"]*)"/g, function(match, style)
-  {
-    return 'style="' + style.replace(/(^|;)image=(?!https?:|data:)\/?/g,
-      "$1image=https://app.diagrams.net/") + '"';
-  });
+  // Each start tag, read attribute by attribute in either quotes, so only a
+  // style attribute changes, never text that looks like one inside a value.
+  return xml.replace(/(<[^\s<>\/!?]+)((?:\s+[^\s=\/>"']+\s*=\s*(?:"[^"]*"|'[^']*'))*)(\s*\/?>)/g,
+    function(tag, open, attrs, close)
+    {
+      if (attrs.indexOf("image=") < 0)
+      {
+        return tag;
+      }
+
+      return open + attrs.replace(/(\s+([^\s=\/>"']+)\s*=\s*)(?:"([^"]*)"|'([^']*)')/g,
+        function(attr, lead, name, doubleQuoted, singleQuoted)
+        {
+          if (name !== "style")
+          {
+            return attr;
+          }
+
+          var quote = (doubleQuoted != null) ? "\"" : "'";
+          var style = (doubleQuoted != null) ? doubleQuoted : singleQuoted;
+
+          return lead + quote + style.replace(/(^|;)image=(?!https?:|data:)\/?/g,
+            "$1image=https://app.diagrams.net/") + quote;
+        }) + close;
+    });
 }
 
 /**

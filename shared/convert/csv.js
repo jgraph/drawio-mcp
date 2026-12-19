@@ -10,6 +10,7 @@
 
 import { syntaxError, plainLabel, listText, shorten } from "./common.js";
 import { blockWidth } from "../semantic/text-width.js";
+import { xmlChars } from "../semantic/xml-writer.js";
 
 const ERR = "CSV";
 
@@ -971,7 +972,7 @@ function sanitizeHtml(html)
 
 function escapeXml(s)
 {
-  return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;")
+  return xmlChars(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;")
     .replace(/\n/g, "&#10;");
 }
 

@@ -23,6 +23,7 @@ import { describeTool as describeSemanticTool, describeSchema as describeSemanti
 import { readList as readSemanticList, typeName as semanticTypeName, fieldText as semanticFieldText } from "../../shared/semantic/spec.js";
 import { convertSource, serverConverts, typeName, FORMATS as CONVERT_FORMATS } from "../../shared/convert/index.js";
 import { describeSelection, fitSelection } from "../../shared/selection.js";
+import { wellFormedError } from "../../shared/xml-check.js";
 import pkg from "../package.json" with { type: "json" };
 
 /**
@@ -14272,9 +14273,57 @@ export function unresolvedIconWarnings(unresolved)
   });
 }
 
+// The start tags of cells and their <object>/<UserObject> wrappers, read
+// attribute by attribute in either quotes, so a `>` or an `id="…"` inside a
+// value is part of that value: [{name, attrs, selfClosing, end}], the values
+// decoded, `end` just past the tag.
+function diagramCellTags(xml)
+{
+  var tags = [];
+  var tagRegex = /<(mxCell|object|UserObject)\b((?:\s+[^\s=\/>"']+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*(\/?)>/g;
+  var tagMatch;
+
+  while ((tagMatch = tagRegex.exec(xml)) !== null)
+  {
+    var attrs = {};
+    var attrRegex = /\s+([^\s=\/>"']+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+    var m;
+
+    while ((m = attrRegex.exec(tagMatch[2])) !== null)
+    {
+      attrs[m[1]] = decodeXmlValue((m[2] != null) ? m[2] : m[3]);
+    }
+
+    tags.push({ name: tagMatch[1], attrs: attrs, selfClosing: tagMatch[3] === "/",
+      end: tagMatch.index + tagMatch[0].length });
+  }
+
+  return tags;
+}
+
+// An attribute value as a parser reads it: a line break or tab written as such
+// is a space, entities and character references are decoded.
+function decodeXmlValue(value)
+{
+  var entities = { lt: "<", gt: ">", quot: "\"", apos: "'", amp: "&" };
+
+  return value.replace(/\r\n|[\r\n\t]/g, " ").replace(/&(#x[0-9a-fA-F]+|#[0-9]+|[a-z]+);/g, function(ref, name)
+  {
+    if (name.charAt(0) !== "#")
+    {
+      return (entities[name] != null) ? entities[name] : ref;
+    }
+
+    var code = (name.charAt(1) === "x") ? parseInt(name.substring(2), 16) : parseInt(name.substring(1), 10);
+
+    return (code > 0 && code <= 0x10FFFF) ? String.fromCodePoint(code) : ref;
+  });
+}
+
 /**
- * Validate draw.io XML and return errors/warnings.
- * Uses regex-based extraction — no XML parser needed.
+ * Validate draw.io XML and return errors/warnings: first whether it is
+ * well-formed XML at all (the viewer draws nothing otherwise), then the
+ * structure draw.io needs. No XML parser needed.
  *
  * @param {string} xml - Raw draw.io XML string.
  * @returns {{errors: string[], warnings: string[]}}
@@ -14284,25 +14333,33 @@ function validateDiagramXml(xml)
   var errors = [];
   var warnings = [];
 
+  // 0. Well-formed XML (shared/xml-check.js, the tool server's check)
+  var notWellFormed = wellFormedError(xml);
+
+  if (notWellFormed != null)
+  {
+    errors.push("The XML is " + notWellFormed + " — the viewer can't draw it until that is fixed");
+  }
+
   // 1. XML comments
   if (xml.indexOf("<!--") >= 0)
   {
     errors.push("XML comments (<!-- -->) are forbidden — remove all comments");
   }
 
-  // 2. Collect all IDs and cell metadata via regex
-  //    Match both <mxCell ...> and <mxCell .../> and <object ...>/<UserObject ...>
+  // 2. Collect the ids of all cells and their <object>/<UserObject> wrappers
+  var tags = diagramCellTags(xml);
   var allIds = new Set();
   var duplicateIds = [];
-  var cells = []; // {id, edge, vertex, source, target, parent, selfClosing, hasGeometryChild, line}
 
-  // Extract id attributes from all elements (mxCell, object, UserObject)
-  var idRegex = /\bid="([^"]*)"/g;
-  var idMatch;
-
-  while ((idMatch = idRegex.exec(xml)) !== null)
+  for (var t = 0; t < tags.length; t++)
   {
-    var id = idMatch[1];
+    var id = tags[t].attrs.id;
+
+    if (id == null)
+    {
+      continue;
+    }
 
     if (allIds.has(id))
     {
@@ -14330,34 +14387,18 @@ function validateDiagramXml(xml)
     errors.push("Missing default layer cell with id=\"1\" parent=\"0\" — every diagram needs <mxCell id=\"1\" parent=\"0\"/>");
   }
 
-  // 4. Parse mxCell elements for detailed checks
-  //    We split the XML by <mxCell to process each cell block
-  var cellBlocks = xml.split(/<mxCell\s/);
-
-  for (var i = 1; i < cellBlocks.length; i++)
+  // 4. The mxCell elements, for detailed checks
+  for (var i = 0; i < tags.length; i++)
   {
-    var block = cellBlocks[i];
+    var tag = tags[i];
 
-    // Find the end of the opening tag
-    var tagEnd = block.indexOf(">");
-
-    if (tagEnd < 0)
+    if (tag.name !== "mxCell")
     {
       continue;
     }
 
-    var tagContent = block.substring(0, tagEnd);
-    var isSelfClosing = tagContent.charAt(tagContent.length - 1) === "/";
-
-    // Extract attributes
-    var attrs = {};
-    var attrRegex = /(\w+)="([^"]*)"/g;
-    var m;
-
-    while ((m = attrRegex.exec(tagContent)) !== null)
-    {
-      attrs[m[1]] = m[2];
-    }
+    var attrs = tag.attrs;
+    var isSelfClosing = tag.selfClosing;
 
     var isEdge = attrs.edge === "1";
     var isVertex = attrs.vertex === "1";
@@ -14372,11 +14413,14 @@ function validateDiagramXml(xml)
     if (isEdge && !isSelfClosing)
     {
       // Check if the block between > and </mxCell> contains mxGeometry
-      var closingIdx = block.indexOf("</mxCell>");
+      var closing = /<\/mxCell\s*>/g;
+      closing.lastIndex = tag.end;
+      var closed = closing.exec(xml);
+      var closingIdx = (closed != null) ? closed.index : -1;
 
-      if (closingIdx > tagEnd)
+      if (closingIdx >= tag.end)
       {
-        var body = block.substring(tagEnd + 1, closingIdx);
+        var body = xml.substring(tag.end, closingIdx);
 
         if (body.indexOf("mxGeometry") < 0)
         {
@@ -14455,7 +14499,14 @@ function getTagMap(shapeIndex)
  */
 function drawioEditorUrl(data, type, linkBase)
 {
-  const compressed = pako.deflateRaw(encodeURIComponent(data));
+  // encodeURIComponent throws on half of a surrogate pair ("URI malformed"),
+  // which failed the whole call: such a half becomes U+FFFD, as UTF-8
+  // encoders write it, and the check of the diagram names it to the model.
+  const text = data.replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]|[\uD800-\uDFFF]/g, function(c)
+  {
+    return (c.length === 2) ? c : "\uFFFD";
+  });
+  const compressed = pako.deflateRaw(encodeURIComponent(text));
   const base64 = btoa(Array.from(compressed, function(b)
   {
     return String.fromCharCode(b);
