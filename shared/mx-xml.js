@@ -341,11 +341,17 @@ export function buildModel(cells)
 
   if (root == null) return null;
 
+  // A cell whose parent is itself or one of its own children (a ring) has no
+  // way up to the root, and draw.io doesn't open such a page. The cell that
+  // closes the ring moves to the default layer below, and its new parent is
+  // written back.
+  var rehung = findRings(cellList, byId, root);
+
   for (i = 0; i < cellList.length; i++)
   {
     var child = cellList[i];
 
-    if (child === root) continue;
+    if (child === root || rehung.has(child)) continue;
 
     var parent = byId.get(child.parent_);
 
@@ -395,7 +401,52 @@ export function buildModel(cells)
 
   if (layer == null) return null;
 
-  return new MxGraph(new MxGraphModel(root), layer);
+  var model = new MxGraphModel(root);
+
+  rehung.forEach(function(cell)
+  {
+    cell.parent = layer;
+    layer.children.push(cell);
+    model.changedParent.add(cell);
+  });
+
+  return new MxGraph(model, layer);
+}
+
+// The cells that close a ring of parents, found in one walk up from each
+// cell: a walk that comes back to a cell it passed is in a ring, and the
+// last cell before it is the one to move.
+function findRings(cellList, byId, root)
+{
+  var IN_WALK = 1;
+  var REACHES_ROOT = 2;
+  var state = new Map([[root, REACHES_ROOT]]);
+  var rehung = new Set();
+
+  for (var i = 0; i < cellList.length; i++)
+  {
+    var walk = [];
+    var cell = cellList[i];
+
+    while (!state.has(cell))
+    {
+      state.set(cell, IN_WALK);
+      walk.push(cell);
+      cell = byId.get(cell.parent_) || root;
+    }
+
+    if (state.get(cell) === IN_WALK)
+    {
+      rehung.add(walk[walk.length - 1]);
+    }
+
+    for (var j = 0; j < walk.length; j++)
+    {
+      state.set(walk[j], REACHES_ROOT);
+    }
+  }
+
+  return rehung;
 }
 
 // ─── Write-back ──────────────────────────────────────────────────
@@ -582,23 +633,27 @@ function transformPage(text, transform)
 
     if (changed.size === 0) return null;
 
-    // Splice back to front so the recorded offsets stay valid.
+    // In one pass from the front: splicing each cell into the whole page
+    // would copy it once per cell, which thousands of cells make slow.
     var dirty = Array.from(changed)
       .filter(function(cell) { return cell.block != null; })
-      .sort(function(a, b) { return b.block.start - a.block.start; });
+      .sort(function(a, b) { return a.block.start - b.block.start; });
 
-    var out = text;
+    var parts = [];
+    var at = 0;
 
     for (var i = 0; i < dirty.length; i++)
     {
       var block = dirty[i].block;
 
-      out = out.substring(0, block.start) +
-        buildCellBlock(dirty[i], model.changedGeometry.has(dirty[i])) +
-        out.substring(block.end);
+      parts.push(text.substring(at, block.start),
+        buildCellBlock(dirty[i], model.changedGeometry.has(dirty[i])));
+      at = block.end;
     }
 
-    return { text: out, changed: dirty.length };
+    parts.push(text.substring(at));
+
+    return { text: parts.join(""), changed: dirty.length };
   }
   catch (e)
   {

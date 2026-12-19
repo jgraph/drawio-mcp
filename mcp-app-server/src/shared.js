@@ -1286,7 +1286,7 @@ function expandEdgesToEndpointVertexIds(graph, ids)
   if (graph == null || ids == null) return [];
   var model = graph.getModel();
   var out = [];
-  var seen = {};
+  var seen = Object.create(null);
 
   for (var i = 0; i < ids.length; i++)
   {
@@ -3761,9 +3761,11 @@ function edgeLayoutIssues(graph)
       }
     }
 
-    // Along a frame's border, or in a narrow gap between two frames side by side
-    var along = {};
-    var gaps = {};
+    // Along a frame's border, or in a narrow gap between two frames side by
+    // side. Keyed by cell id, without a prototype: an id such as
+    // "constructor" is a key like any other.
+    var along = Object.create(null);
+    var gaps = Object.create(null);
 
     for (var k = 0; k < sg.length; k++)
     {
@@ -4070,7 +4072,7 @@ function layoutCheck(graph)
   // gave up to ten (a crossing per shape, its arrowhead, its label), and the
   // count on the chip is the number of lines
   var byEdge = [];
-  var edgeIndex = {};
+  var edgeIndex = Object.create(null);
 
   function edgeEntry(edge)
   {
@@ -7699,7 +7701,8 @@ function cellValueChanged(newValue, oldValue)
  */
 function getModelCellIds(model)
 {
-  var ids = {};
+  // Without a prototype: an id such as "constructor" is a key like any other
+  var ids = Object.create(null);
 
   if (model.cells != null)
   {
@@ -7739,7 +7742,7 @@ function findNewCellIds(model, prevIds)
  */
 function collectCellIdsFromXml(xmlNode)
 {
-  var ids = {};
+  var ids = Object.create(null);
   var list = listCellIdsFromXml(xmlNode);
 
   for (var i = 0; i < list.length; i++)
@@ -8201,9 +8204,11 @@ var ANIM_MAX_LEVEL = 6;
  */
 function computeAnimSchedule(readyVertices, readyEdges)
 {
-  var inDeg = {};
-  var outAdj = {};
-  var inBatch = {};
+  // Keyed by cell id, without a prototype: an id such as "constructor" is a
+  // key like any other.
+  var inDeg = Object.create(null);
+  var outAdj = Object.create(null);
+  var inBatch = Object.create(null);
 
   for (var v = 0; v < readyVertices.length; v++)
   {
@@ -8225,7 +8230,7 @@ function computeAnimSchedule(readyVertices, readyEdges)
     }
   }
 
-  var level = {};
+  var level = Object.create(null);
   var queue = [];
 
   for (var rId in inDeg)
@@ -8273,10 +8278,10 @@ function computeAnimSchedule(readyVertices, readyEdges)
     if (level[leftId] == null) level[leftId] = 0;
   }
 
-  var vertexDelay = {};
+  var vertexDelay = Object.create(null);
   for (var vid in level) vertexDelay[vid] = level[vid] * ANIM_LEVEL_STEP_MS;
 
-  var edgeDelay = {};
+  var edgeDelay = Object.create(null);
   for (var e2 = 0; e2 < readyEdges.length; e2++)
   {
     var edge2 = readyEdges[e2];
@@ -9180,12 +9185,13 @@ function getRecentVertexIds()
 function filterRecentAncestors(model, ids)
 {
   if (ids.length < 2) return ids;
-  var idSet = {};
+  // Without a prototype: an id such as "constructor" is a key like any other
+  var idSet = Object.create(null);
   for (var i = 0; i < ids.length; i++)
   {
     idSet[ids[i]] = true;
   }
-  var drop = {};
+  var drop = Object.create(null);
   for (var i = 0; i < ids.length; i++)
   {
     var cell = model.getCell(ids[i]);
@@ -14781,10 +14787,21 @@ function validateDiagramXml(xml)
     errors.push("XML comments (<!-- -->) are forbidden — remove all comments");
   }
 
-  // 2. Collect the ids of all cells and their <object>/<UserObject> wrappers
+  // 2. Collect the ids of all cells and their <object>/<UserObject> wrappers.
+  // An id is unique on its page: every page of an <mxfile> has its own 0 and 1.
   var tags = diagramCellTags(xml);
   var allIds = new Set();
+  var pageIds = new Set();
   var duplicateIds = [];
+  var pageStarts = [];
+  var pageRegex = /<diagram\b/g;
+  var pageMatch;
+  var page = 0;
+
+  while ((pageMatch = pageRegex.exec(xml)) !== null)
+  {
+    pageStarts.push(pageMatch.index);
+  }
 
   for (var t = 0; t < tags.length; t++)
   {
@@ -14795,14 +14812,26 @@ function validateDiagramXml(xml)
       continue;
     }
 
-    if (allIds.has(id))
+    if (page < pageStarts.length && tags[t].end > pageStarts[page])
+    {
+      while (page < pageStarts.length && tags[t].end > pageStarts[page])
+      {
+        page++;
+      }
+
+      pageIds = new Set();
+    }
+
+    if (pageIds.has(id))
     {
       duplicateIds.push(id);
     }
     else
     {
-      allIds.add(id);
+      pageIds.add(id);
     }
+
+    allIds.add(id);
   }
 
   if (duplicateIds.length > 0)

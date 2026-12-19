@@ -779,7 +779,7 @@ export function convertCsv(text, options)
         }
       });
 
-      if (link != null && item.data[link] != null && item.data[link] !== "" && !/^\s*javascript:/i.test(item.data[link]))
+      if (link != null && item.data[link] != null && item.data[link] !== "" && !isScriptLink(item.data[link]))
       {
         data += ' link="' + escapeXml(item.data[link]) + '"';
       }
@@ -958,6 +958,16 @@ function mergeStyle(base, own)
 function longest(text)
 {
   return text.split("\n").reduce(function(m, l) { return Math.max(m, l.length); }, 0);
+}
+
+/**
+ * Whether a link runs script when followed. Browsers drop tabs and line
+ * breaks anywhere in a URL and control characters before it, so
+ * `java\tscript:` is one too.
+ */
+function isScriptLink(value)
+{
+  return /^javascript:/i.test(String(value).replace(/[\u0000-\u0020]/g, ""));
 }
 
 /**

@@ -1088,10 +1088,10 @@ server.setRequestHandler(CallToolRequestSchema, async (request) =>
     {
       const query = args?.query;
 
-      if (!query)
+      if (!query || typeof query !== "string")
       {
         return {
-          content: [{ type: "text", text: "Error: query parameter is required" }],
+          content: [{ type: "text", text: "Error: query parameter must be the search words as a string" }],
           isError: true,
         };
       }
@@ -1110,7 +1110,9 @@ server.setRequestHandler(CallToolRequestSchema, async (request) =>
         };
       }
 
-      const limit = Math.min(args?.limit || 10, 50);
+      // A limit that isn't a positive number (a string, an object) would
+      // find nothing; it gets the default.
+      const limit = (typeof args?.limit === "number" && args.limit >= 1) ? Math.min(Math.floor(args.limit), 50) : 10;
       const iconSearch = await loadIconSearch();
       const results = iconSearch
         ? await iconSearch.searchShapesAndIcons(shapeSearch.shapeIndex,
@@ -1177,7 +1179,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) =>
     {
       const filePath = args?.path;
 
-      if (!filePath)
+      if (!filePath || typeof filePath !== "string")
       {
         return {
           content: [{ type: "text", text: "Error: path parameter is required" }],
@@ -1232,10 +1234,10 @@ server.setRequestHandler(CallToolRequestSchema, async (request) =>
 
       const newContent = args?.content;
 
-      if (!newContent)
+      if (!newContent || typeof newContent !== "string")
       {
         return {
-          content: [{ type: "text", text: "Error: content parameter is required" }],
+          content: [{ type: "text", text: "Error: content parameter must be the page XML as a string" }],
           isError: true,
         };
       }
