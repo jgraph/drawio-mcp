@@ -40,7 +40,7 @@ const SEQUENCE_LINE = new RegExp("^\\s*(" + PARTICIPANT_KINDS.join("|") + ")\\s+
 
 // A message: the sender, the arrow, the receiver, then ++ -- ** !! and `: text`
 // (an `o` or `x` at either end only apart from the names: `Bo->Max`)
-const ARROW = /^(.*?)\s*((?:(?<=^|\s)[ox])?(?:<<|<|\\\\|\\|\/\/|\/)?-+(?:\[[^\]]*\]-*)?(?:>>|>|\\\\|\\|\/\/|\/)?(?:[ox](?=\s|$|:))?)\s*(.*)$/;
+const ARROW = /^(.*?)\s*((?:(?<=^|\s|\[|\?)[ox])?(?:<<|<|\\\\|\\|\/\/|\/)?-+(?:\[[^\]]*\]-*)?(?:>>|>|\\\\|\\|\/\/|\/)?(?:[ox](?=\s|$|:|\]|\?))?)\s*(.*)$/;
 
 /**
  * The lines of a PlantUML diagram between its `@start…` and `@end…` lines,

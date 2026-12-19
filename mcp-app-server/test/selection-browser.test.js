@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
+import pako from "pako";
 import { buildHtml } from "../src/shared.js";
 
 // The user switches the finished inline diagram from the hand tool (pan, the
@@ -38,14 +39,22 @@ const APP_STUB = "var App = function() { this.tools = {}; };" +
   " return Promise.resolve(); };";
 
 // A host that also saves files (ui/download-file, kept in window.__downloads),
-// for Copy and Export, and whose copies are kept in window.__copied
+// for Copy and Export, and whose copies are kept in window.__copied, with what
+// the browser's execCommand answered in window.__copyResults
 const EXPORT_STUB = APP_STUB.replace("{ updateModelContext: { text: {} } }",
   "{ updateModelContext: { text: {} }, downloadFile: {} }") +
   "App.prototype.downloadFile = function(request) { (window.__downloads = window.__downloads || []).push(request);" +
   " return Promise.resolve({ isError: false }); };" +
   "(function() { var exec = document.execCommand.bind(document);" +
   " document.execCommand = function(command) { if (command === 'copy') { var all = document.querySelectorAll('textarea');" +
-  " (window.__copied = window.__copied || []).push(all[all.length - 1].value); } return exec.apply(null, arguments); }; })();";
+  " (window.__copied = window.__copied || []).push(all[all.length - 1].value); }" +
+  " var ok = exec.apply(null, arguments); if (command === 'copy') { (window.__copyResults = window.__copyResults || []).push(ok); }" +
+  " return ok; }; })();";
+
+// A host that saves files and grants the clipboard (clipboardWrite): Share
+// has every entry
+const FULL_STUB = EXPORT_STUB.replace("downloadFile: {} }",
+  "downloadFile: {}, sandbox: { permissions: { clipboardWrite: {} } } }");
 
 // A host that also takes messages from the app (ui/message), for the
 // questions about the selection: each message is kept in window.__messages
@@ -90,7 +99,7 @@ const XML = '<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>' +
   '</root></mxGraphModel>';
 
 // The same with a line back from Payment to Cart over the top, as a loop
-// back to a decision: Copy and Export (runExports) mark both boxes and the
+// back to a decision: Share's Copy and Export (runExports) mark both boxes and the
 // line from Cart to Payment, but not this one
 const EXPORT_XML = XML.replace("</root>",
   '<mxCell id="e3" value="retry" style="edgeStyle=orthogonalEdgeStyle;html=1;exitX=0.5;exitY=0;entryX=0.5;entryY=0;" edge="1" parent="1" source="b" target="a">' +
@@ -579,7 +588,8 @@ function selectionOf(text)
   return JSON.parse(text.substring(text.indexOf("\n\n") + 2));
 }
 
-// Runs in the page: what Copy and Export say they take, and what they took
+// Runs in the page: what Share says it takes, what its menu lists (# a
+// caption, - a disabled entry) and what it took
 function exportState()
 {
   function button(id)
@@ -590,20 +600,34 @@ function exportState()
       color: getComputedStyle(el).color, shown: el.offsetParent != null };
   }
 
+  var shown = document.querySelector("#toolbar-menu.shown") != null;
+
   return {
     ids: selectedCellIds.slice(),
-    copy: button("copy-xml-btn"),
-    copyMenu: button("copy-menu-btn"),
-    export: button("export-btn"),
-    exportMenu: button("export-menu-btn"),
+    share: button("share-btn"),
     open: button("open-drawio"),
-    forSelection: ["copy-split", "export-split"].filter(function(id)
+    forSelection: document.getElementById("share-btn").classList.contains("for-selection"),
+    menu: shown ? Array.prototype.map.call(document.querySelectorAll("#toolbar-menu .menu-caption, #toolbar-menu button"),
+      function(el)
+      {
+        if (el.classList.contains("menu-caption"))
+        {
+          return "# " + el.textContent;
+        }
+
+        var label = el.querySelector(".menu-label");
+
+        return ((el.getAttribute("aria-disabled") === "true") ? "- " : "") +
+          ((label != null) ? label.textContent : el.textContent);
+      }) : null,
+    hints: shown ? Array.prototype.map.call(document.querySelectorAll("#toolbar-menu button"), function(el)
     {
-      return document.getElementById(id).classList.contains("for-selection");
-    }),
-    menu: document.querySelector("#toolbar-menu.shown") != null ? Array.prototype.map.call(
-      document.querySelectorAll("#toolbar-menu button"), function(el) { return el.textContent; }) : null,
+      var hint = el.querySelector(".menu-hint");
+
+      return (hint != null) ? hint.textContent : null;
+    }) : null,
     copied: (window.__copied || []).slice(),
+    copyResults: (window.__copyResults || []).slice(),
     downloads: (window.__downloads || []).map(function(request)
     {
       var r = request.contents[0].resource;
@@ -612,6 +636,118 @@ function exportState()
     }),
     currentXml: currentXml
   };
+}
+
+// Runs in the page: draw.io's explorer over the diagram, which shape it
+// shows in its center, and where the keyboard focus is
+function exploreState()
+{
+  var active = (typeof ForceExplorer === "function") ? ForceExplorer.active : null;
+  var r = (active != null && active.container != null) ? active.container.getBoundingClientRect() : null;
+
+  return {
+    open: active != null,
+    focus: (active != null && active.focus != null && active.focus.source != null) ? active.focus.source.id : null,
+    covers: r != null && r.left <= 0 && r.top <= 0 && r.right >= window.innerWidth && r.bottom >= window.innerHeight,
+    label: (active != null && active.container != null) ? active.container.getAttribute("aria-label") : null,
+    dialogs: document.querySelectorAll('[role="dialog"]').length,
+    activeId: (document.activeElement != null) ? document.activeElement.id : null,
+    menuShown: document.querySelector("#toolbar-menu.shown") != null,
+    ids: selectedCellIds.slice()
+  };
+}
+
+// Runs in the page: the open menu of Share as the keyboard and a screen
+// reader find it, and where it lies in the frame
+function shareMenuState()
+{
+  var menu = document.getElementById("toolbar-menu");
+  var r = menu.getBoundingClientRect();
+  var items = Array.prototype.slice.call(menu.querySelectorAll("button"));
+  var focused = document.activeElement;
+
+  function labelOf(el)
+  {
+    var label = (el != null) ? el.querySelector(".menu-label") : null;
+
+    return (label != null) ? label.textContent : ((el != null) ? el.id || el.textContent : null);
+  }
+
+  return {
+    shown: menu.classList.contains("shown"),
+    expanded: document.getElementById("share-btn").getAttribute("aria-expanded"),
+    entries: items.map(function(el)
+    {
+      return ((el.getAttribute("aria-disabled") === "true") ? "- " : "") + labelOf(el);
+    }),
+    hints: items.map(function(el)
+    {
+      var hint = document.getElementById(el.getAttribute("aria-describedby"));
+
+      return (hint != null && el.contains(hint)) ? hint.textContent : null;
+    }),
+    shownHints: items.map(function(el)
+    {
+      var hint = document.getElementById(el.getAttribute("aria-describedby"));
+
+      return (hint != null && el.contains(hint) && hint.offsetHeight > 0) ? hint.textContent : null;
+    }).filter(function(hint) { return hint != null; }),
+    scrolls: menu.scrollHeight > menu.clientHeight,
+    glyphs: items.map(function(el)
+    {
+      return el.querySelector(".menu-glyph svg") != null;
+    }),
+    groups: Array.prototype.map.call(menu.querySelectorAll('[role="group"]'), function(group)
+    {
+      var caption = document.getElementById(group.getAttribute("aria-labelledby"));
+
+      return [(caption != null) ? caption.textContent : null, group.querySelectorAll('[role="menuitem"]').length];
+    }),
+    active: (items.indexOf(focused) >= 0) ? labelOf(focused) : ((focused != null) ? focused.id : null),
+    rect: { left: r.left, top: r.top, right: r.right, bottom: r.bottom },
+    width: window.innerWidth,
+    height: window.innerHeight,
+    background: getComputedStyle(menu).backgroundColor,
+    explorer: typeof ForceExplorer === "function" && ForceExplorer.active != null
+  };
+}
+
+// Clicks the entry of the open menu with the given label, as the mouse does
+async function chooseEntry(page, label)
+{
+  var at = await page.evaluate(function(label)
+  {
+    var items = document.querySelectorAll("#toolbar-menu button");
+
+    for (var i = 0; i < items.length; i++)
+    {
+      var text = items[i].querySelector(".menu-label") || items[i];
+
+      if (text.textContent === label)
+      {
+        var r = items[i].getBoundingClientRect();
+
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+      }
+    }
+
+    return null;
+  }, label);
+
+  if (at == null)
+  {
+    throw new Error("the open menu has no entry " + label);
+  }
+
+  await page.click(at.x, at.y);
+}
+
+// The diagram a Share link holds after its #R, as draw.io reads it
+function linkXml(link)
+{
+  var hash = link.substring(link.indexOf("#R") + 2);
+
+  return decodeURIComponent(pako.inflateRaw(Buffer.from(decodeURIComponent(hash), "base64"), { to: "string" }));
 }
 
 // Runs in the page: the cells of a diagram's XML (an mxGraphModel or an
@@ -715,10 +851,10 @@ function svgOf(markup)
   };
 }
 
-// Copy and Export on a page of their own, whose host saves files: with
-// nothing marked, then with Cart, Payment and the line from Cart to Payment
-// marked (not the line back), then with the lane and the line from Payment
-// to Receipt
+// Share on a page of its own, whose host saves files: with nothing marked,
+// then a link too long, then with Cart, Payment and the line from Cart to
+// Payment marked (not the line back), Explore from there, then with the lane
+// and the line from Payment to Receipt
 async function runExports(cdp, htmlFile, shots)
 {
   var page = await openPage(cdp, pathToFileURL(htmlFile).href);
@@ -748,12 +884,33 @@ async function runExports(cdp, htmlFile, shots)
     await page.click(c.x, c.y);
   }
 
+  // Opens Share and chooses an entry of its menu
+  async function share(label)
+  {
+    await press("share-btn");
+    await chooseEntry(page, label);
+  }
+
   // Nothing marked: the whole diagram, as before
   exp.none = await page.evaluate(exportState);
-  await press("copy-xml-btn");
-  await press("export-btn");
+  await press("share-btn");
+  exp.noneMenu = await page.evaluate(exportState);
+  await chooseEntry(page, "Copy as XML");
+  await share("Export as .drawio");
+  await share("Copy link");
+  exp.noneCopiedLabel = await page.evaluate(function() { return document.getElementById("share-label").textContent; });
   exp.noneImages = await page.evaluate(exportImages);
   exp.noneDone = await page.evaluate(exportState);
+
+  // A link longer than the limit: Copy link stays in the menu, disabled,
+  // says why, and a click on it copies nothing
+  await page.evaluate(function() { SHARE_LINK_MAX_LENGTH = 100; });
+  await press("share-btn");
+  exp.long = await page.evaluate(exportState);
+  await chooseEntry(page, "Copy link");
+  exp.longClicked = await page.evaluate(exportState);
+  await page.key("Escape");
+  await page.evaluate(function() { SHARE_LINK_MAX_LENGTH = 32768; });
 
   // Cart, Payment and the line from Cart to Payment marked: the line back
   // from Payment to Cart stays out
@@ -763,30 +920,30 @@ async function runExports(cdp, htmlFile, shots)
   await page.click(at.e1.x, at.e1.y);
   exp.marked = await page.evaluate(exportState);
 
-  var copyAt = await center("copy-xml-btn");
+  var shareAt = await center("share-btn");
 
-  await page.hover(copyAt.x, copyAt.y, 900);
-  exp.copyTip = await page.evaluate(tipOf, "copy-xml-btn");
+  await page.hover(shareAt.x, shareAt.y, 900);
+  exp.shareTip = await page.evaluate(tipOf, "share-btn");
 
   if (shots != null)
   {
-    await page.screenshot(path.join(shots, "export-tip.png"));
+    await page.screenshot(path.join(shots, "share-tip.png"));
   }
 
-  await press("copy-xml-btn");
-  await press("export-btn");
-  await press("export-menu-btn");
+  await press("share-btn");
   exp.menu = await page.evaluate(exportState);
 
   if (shots != null)
   {
-    await page.screenshot(path.join(shots, "export-menu.png"));
+    await page.screenshot(path.join(shots, "share-menu.png"));
   }
 
-  await press("export-menu-btn");
+  await chooseEntry(page, "Copy selection as XML");
+  await share("Export selection as .drawio");
+  await share("Copy selection as link");
   exp.markedImages = await page.evaluate(exportImages);
   exp.markedDone = await page.evaluate(exportState);
-  exp.markedCells = await page.evaluate(cellsOf, exp.markedDone.copied[1]);
+  exp.markedCells = await page.evaluate(cellsOf, exp.markedDone.copied[2]);
 
   if (shots != null)
   {
@@ -798,10 +955,24 @@ async function runExports(cdp, htmlFile, shots)
     });
   }
 
+  // Explore starts at the first marked shape, Cart; Escape closes it, and
+  // the focus goes back to Share, with the marks kept
+  await share("Explore");
+  await new Promise(function(resolve) { setTimeout(resolve, 1500); });
+  exp.explore = await page.evaluate(exploreState);
+
+  if (shots != null)
+  {
+    await page.screenshot(path.join(shots, "explore.png"));
+  }
+
+  await page.key("Escape");
+  exp.explored = await page.evaluate(exploreState);
+
   // Escape: the whole diagram again
   await page.key("Escape");
   exp.cleared = await page.evaluate(exportState);
-  await press("copy-xml-btn");
+  await share("Copy as XML");
 
   // The lane with its task, and the line from Payment to Receipt alone
   var e2 = await page.evaluate(function()
@@ -814,11 +985,298 @@ async function runExports(cdp, htmlFile, shots)
 
   await page.click(at.lane.x, at.lane.y);
   await page.click(e2.x, e2.y);
-  await press("copy-xml-btn");
+  await share("Copy selection as XML");
   exp.lane = await page.evaluate(exportState);
   exp.laneCells = await page.evaluate(cellsOf, exp.lane.copied[exp.lane.copied.length - 1]);
 
   return exp;
+}
+
+// Two shapes and no line between them: nothing to explore
+const LONE_XML = '<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>' +
+  '<mxCell id="a" value="Alone" style="rounded=1;whiteSpace=wrap;html=1;" vertex="1" parent="1">' +
+  '<mxGeometry x="40" y="40" width="120" height="60" as="geometry"/></mxCell>' +
+  '<mxCell id="b" value="Apart" style="rounded=1;whiteSpace=wrap;html=1;" vertex="1" parent="1">' +
+  '<mxGeometry x="260" y="40" width="120" height="60" as="geometry"/></mxCell></root></mxGraphModel>';
+
+// Share where the host neither saves files nor grants the clipboard: its
+// menu with the keyboard, in dark mode, on a phone, and for a diagram
+// without lines; and where the host does both (fullFile), with every entry
+// in the lowest frame
+async function runShareMenu(cdp, htmlFile, fullFile, shots)
+{
+  var page = await openPage(cdp, pathToFileURL(htmlFile).href);
+
+  if (await page.evaluate(render, EXPORT_XML) !== true)
+  {
+    return null;
+  }
+
+  var out = {};
+
+  async function openShare()
+  {
+    var c = await page.evaluate(function()
+    {
+      var r = document.getElementById("share-btn").getBoundingClientRect();
+
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    });
+
+    await page.click(c.x, c.y);
+  }
+
+  await openShare();
+  out.menu = await page.evaluate(shareMenuState);
+  await page.press("ArrowDown");
+  out.down = await page.evaluate(shareMenuState);
+  await page.press("ArrowUp");
+  await page.press("ArrowUp");
+  out.up = await page.evaluate(shareMenuState);
+  await page.key("Escape");
+  out.closed = await page.evaluate(shareMenuState);
+
+  await page.dark(true);
+  await openShare();
+  out.dark = await page.evaluate(shareMenuState);
+
+  if (shots != null)
+  {
+    await page.screenshot(path.join(shots, "share-menu-dark.png"));
+  }
+
+  await page.key("Escape");
+  await page.dark(false);
+
+  await page.resize(340, 640);
+  await openShare();
+  out.phone = await page.evaluate(shareMenuState);
+
+  if (shots != null)
+  {
+    await page.screenshot(path.join(shots, "share-menu-phone.png"));
+  }
+
+  await page.key("Escape");
+
+  // Every entry (files and clipboard) for a diagram of one row, in the
+  // lowest frame the viewer has: the menu is higher than the room above Share
+  var full = await openPage(cdp, pathToFileURL(fullFile).href);
+
+  if (await full.evaluate(render, LONE_XML) === true)
+  {
+    page = full;
+    await openShare();
+    out.full = await page.evaluate(shareMenuState);
+
+    if (shots != null)
+    {
+      await page.screenshot(path.join(shots, "share-menu-full.png"));
+    }
+
+    await page.key("Escape");
+  }
+
+  var lone = await openPage(cdp, pathToFileURL(htmlFile).href);
+
+  if (await lone.evaluate(render, LONE_XML) !== true)
+  {
+    return out;
+  }
+
+  page = lone;
+  await openShare();
+  out.lone = await page.evaluate(shareMenuState);
+  await chooseEntry(page, "Explore");
+  out.loneClicked = await page.evaluate(shareMenuState);
+
+  return out;
+}
+
+// Runs in the page: the PNG a Share entry makes (action, as copy.png or
+// export.lightpng), as Copy as Image hands it to the clipboard (a stub of
+// navigator.clipboard.write keeps the ClipboardItem) or as Export as PNG
+// saves it, decoded: its type, the RGBA of its corner, the share of its
+// pixels that are clear, and of those drawn opaque the share that is light
+function sharePng(action)
+{
+  var before = (window.__downloads || []).length;
+  var item = null;
+
+  navigator.clipboard.write = function(items)
+  {
+    item = items[0];
+
+    return Promise.resolve();
+  };
+
+  try
+  {
+    SHARE_ACTIONS[action]();
+  }
+  catch (e)
+  {
+    return { error: String(e && e.message) };
+  }
+
+  return new Promise(function(resolve, reject)
+  {
+    var start = Date.now();
+
+    (function poll()
+    {
+      var downloads = window.__downloads || [];
+
+      if (item != null)
+      {
+        resolve(item.getType("image/png"));
+      }
+      else if (downloads.length > before)
+      {
+        var r = downloads[downloads.length - 1].contents[0].resource;
+
+        resolve(fetch("data:" + r.mimeType + ";base64," + r.blob).then(function(res) { return res.blob(); }));
+      }
+      else if (Date.now() - start > 30000)
+      {
+        reject(new Error("no PNG from " + action));
+      }
+      else
+      {
+        setTimeout(poll, 50);
+      }
+    })();
+  }).then(function(png)
+  {
+    return createImageBitmap(png).then(function(img)
+    {
+      var canvas = document.createElement("canvas");
+
+      canvas.width = img.width;
+      canvas.height = img.height;
+
+      var ctx = canvas.getContext("2d");
+
+      ctx.drawImage(img, 0, 0);
+
+      var data = ctx.getImageData(0, 0, img.width, img.height).data;
+      var clear = 0;
+      var opaque = 0;
+      var light = 0;
+
+      for (var i = 0; i < data.length; i += 4)
+      {
+        if (data[i + 3] == 0)
+        {
+          clear++;
+        }
+        else if (data[i + 3] == 255)
+        {
+          opaque++;
+
+          if (0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2] > 128)
+          {
+            light++;
+          }
+        }
+      }
+
+      return { type: png.type, corner: Array.prototype.slice.call(data, 0, 4), clear: clear / (data.length / 4),
+        light: (opaque > 0) ? light / opaque : null };
+    });
+  }, function(e)
+  {
+    return { error: String(e && e.message) };
+  });
+}
+
+// Runs in the page: the SVG Export as SVG saves, once it is made
+function shareSvg()
+{
+  var before = (window.__downloads || []).length;
+
+  MENU_ACTIONS.export.svg();
+
+  return new Promise(function(resolve)
+  {
+    var start = Date.now();
+
+    (function poll()
+    {
+      var downloads = window.__downloads || [];
+
+      if (downloads.length > before || Date.now() - start > 30000)
+      {
+        resolve((downloads.length > before) ? downloads[downloads.length - 1].contents[0].resource.text : null);
+      }
+      else
+      {
+        setTimeout(poll, 50);
+      }
+    })();
+  });
+}
+
+// Share's PNGs (sharePng) where the host saves files and grants the
+// clipboard: in the light color scheme; in the dark one, with the light PNG
+// beside the dark one; and for a diagram with a page color. And the SVG in
+// the dark color scheme, which follows the page it is shown on.
+async function runPng(cdp, fullFile, shots)
+{
+  var page = await openPage(cdp, pathToFileURL(fullFile).href);
+
+  if (await page.evaluate(render, EXPORT_XML) !== true)
+  {
+    return null;
+  }
+
+  var out = {};
+
+  async function menu(name)
+  {
+    var c = await page.evaluate(function()
+    {
+      var r = document.getElementById("share-btn").getBoundingClientRect();
+
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    });
+
+    await page.click(c.x, c.y);
+
+    var state = await page.evaluate(exportState);
+
+    if (shots != null && name != null)
+    {
+      await page.screenshot(path.join(shots, name + ".png"));
+    }
+
+    await page.key("Escape");
+
+    return { menu: state.menu, hints: state.hints };
+  }
+
+  out.lightMenu = await menu(null);
+  out.copy = await page.evaluate(sharePng, "copy.png");
+  out.export = await page.evaluate(sharePng, "export.png");
+
+  await page.dark(true);
+  out.darkMenu = await menu("share-menu-dark-png");
+  out.darkCopy = await page.evaluate(sharePng, "copy.png");
+  out.darkExport = await page.evaluate(sharePng, "export.png");
+  out.lightCopy = await page.evaluate(sharePng, "copy.lightpng");
+  out.lightExport = await page.evaluate(sharePng, "export.lightpng");
+  out.darkSvg = await page.evaluate(shareSvg);
+  await page.dark(false);
+
+  var colored = await openPage(cdp, pathToFileURL(fullFile).href);
+
+  if (await colored.evaluate(render, EXPORT_XML.replace("<mxGraphModel>", '<mxGraphModel background="#FFF2CC">')) === true)
+  {
+    out.pageColor = await colored.evaluate(sharePng, "copy.png");
+    out.pageColorExport = await colored.evaluate(sharePng, "export.png");
+  }
+
+  return out;
 }
 
 // Runs in the page: the selection as the viewer holds it, as the last
@@ -1620,9 +2078,11 @@ async function run()
   var shots = process.env.SELECTION_SCREENSHOTS || null;
 
   var exportFile = path.join(dir, "export.html");
+  var fullFile = path.join(dir, "full.html");
 
   fs.writeFileSync(htmlFile, buildHtml(APP_STUB, "", null, {}));
   fs.writeFileSync(exportFile, buildHtml(EXPORT_STUB, "", null, {}));
+  fs.writeFileSync(fullFile, buildHtml(FULL_STUB, "", null, {}));
 
   var askFile = path.join(dir, "ask.html");
   var chatGptFile = path.join(dir, "chatgpt.html");
@@ -1817,6 +2277,7 @@ async function run()
     await step("phone");
 
     return { steps: steps, tips: tips, exports: await runExports(cdp, exportFile, shots),
+      share: await runShareMenu(cdp, htmlFile, fullFile, shots), png: await runPng(cdp, fullFile, shots),
       findings: await runFindings(cdp, htmlFile), reset: await runReset(cdp, htmlFile),
       suggestions: await runSuggestions(cdp, askFile, shots), chatGpt: await runChatGptSuggestions(cdp, chatGptFile),
       asking: await runAskFindings(cdp, askFile) };
@@ -1866,7 +2327,7 @@ function assertPills(bar, label)
   });
 }
 
-test("the toolbar has its groups, each a pill: the tools, zoom, open and copy, fullscreen and expand, help", { skip: skip }, function()
+test("the toolbar has its groups, each a pill: the tools, zoom, open and share, fullscreen and expand, help", { skip: skip }, function()
 {
   const bar = results.steps.shown.toolbar;
 
@@ -1876,16 +2337,16 @@ test("the toolbar has its groups, each a pill: the tools, zoom, open and copy, f
   assert.deepEqual(bar.groups.map(function(g) { return g.buttons; }), [
     ["hand-tool-btn", "select-tool-btn"],
     ["zoom-out-btn", "zoom-in-btn", "zoom-fit-btn"],
-    ["open-drawio", "copy-xml-btn"],
+    ["open-drawio", "share-btn"],
     ["fullscreen-btn", "expand-btn"],
     ["help-btn"]]);
   assertPills(bar, "");
   assert.equal(bar.compact, false);
-  assert.deepEqual(bar.labels, ["Open in draw.io", "Copy"]);
+  assert.deepEqual(bar.labels, ["Open in draw.io", "Share"]);
   assert.equal(bar.overflow, false);
 });
 
-test("narrow, Open and Copy lose their labels, and on a phone the pills wrap whole", { skip: skip }, function()
+test("narrow, Open and Share lose their labels, and on a phone the pills wrap whole", { skip: skip }, function()
 {
   [results.steps.narrow, results.steps.phone].forEach(function(step)
   {
@@ -2199,9 +2660,9 @@ test("get_selection answers with what the model context has", { skip: skip }, fu
   assert.deepEqual(results.steps.shown.tool.result.structuredContent.selection, []);
 });
 
-// Copy and Export take the marked cells while cells are marked, and the
-// whole diagram while none are (runExports)
-const exportSkip = skip || ((results.exports == null) ? "the viewer could not be loaded for Copy and Export" : false);
+// Share's Copy and Export take the marked cells while cells are marked, and
+// the whole diagram while none are (runExports)
+const exportSkip = skip || ((results.exports == null) ? "the viewer could not be loaded for Share" : false);
 
 function fileOf(xml)
 {
@@ -2213,19 +2674,34 @@ function byUri(downloads)
   return downloads.slice().sort(function(a, b) { return a.uri < b.uri ? -1 : 1; });
 }
 
-test("with nothing marked, Copy and Export take the whole diagram, as before", { skip: exportSkip }, function()
+const BLUE = ["rgb(0, 134, 204)", "rgb(77, 184, 255)"];
+
+test("with nothing marked, Share copies and exports the whole diagram, as before, and Copy link holds it", { skip: exportSkip }, function()
 {
   const exp = results.exports;
   const done = exp.noneDone;
 
   assert.deepEqual(exp.none.ids, []);
-  assert.deepEqual(exp.none.forSelection, []);
-  assert.equal(exp.none.copy.title, "Copy diagram XML to clipboard");
-  assert.equal(exp.none.copy.label, "Copy XML");
-  assert.equal(exp.none.export.title, "Export as a draw.io file");
-  assert.equal(exp.none.export.shown, true, "the host saves files, but there is no Export button");
+  assert.equal(exp.none.forSelection, false);
+  assert.equal(exp.none.share.title, "Share, copy or export the diagram");
+  assert.equal(exp.none.share.label, "Share");
+  assert.equal(exp.none.share.shown, true);
+  assert.equal(exp.none.menu, null, "the menu is open before Share is pressed");
+  assert.deepEqual(exp.noneMenu.menu, ["# Share", "Copy link", "Copy as XML", "Export as .drawio", "Export as PNG",
+    "Export as SVG", "# Present", "Explore"]);
   assert.equal(exp.noneImages, 2, "the PNG and the SVG were not saved");
-  assert.deepEqual(done.copied, [done.currentXml]);
+  assert.equal(done.menu, null, "the menu stays open after its entry ran");
+  assert.equal(done.copied.length, 2);
+  assert.equal(done.copied[0], done.currentXml);
+  // The browser copied both, and Share said so
+  assert.deepEqual(done.copyResults, [true, true]);
+  assert.equal(exp.noneCopiedLabel, "Copied!");
+
+  const link = done.copied[1];
+
+  assert.ok(link.startsWith("https://viewer.diagrams.net/?lightbox=1&viewer-ui=modern&edit=_blank&layers=1&nav=1&dark=auto#R"),
+    link.substring(0, 110));
+  assert.equal(linkXml(link), done.currentXml, "the link doesn't hold the diagram");
 
   const files = byUri(done.downloads);
 
@@ -2239,39 +2715,60 @@ test("with nothing marked, Copy and Export take the whole diagram, as before", {
   assert.match(files[2].text, /retry/, "the whole diagram's SVG has no line back from Payment to Cart");
 });
 
-test("with cells marked, Copy and Export say they take the selection, in their tooltips, menus and color", { skip: exportSkip }, function()
+test("a link longer than the limit is disabled, says to export instead, and copies nothing", { skip: exportSkip }, function()
+{
+  const exp = results.exports;
+
+  assert.deepEqual(exp.long.menu.slice(0, 3), ["# Share", "- Copy link", "Copy as XML"]);
+  assert.equal(exp.long.hints[0], "Too large for a link: use Export as .drawio");
+  assert.ok(exp.longClicked.menu != null, "a click on the disabled entry closed the menu");
+  assert.equal(exp.longClicked.copied.length, exp.noneDone.copied.length, "the disabled entry copied something");
+});
+
+test("with cells marked, Share says it takes the selection, in its tooltip, its menu and its color", { skip: exportSkip }, function()
 {
   const exp = results.exports;
   const marked = exp.marked;
 
   assert.deepEqual(marked.ids, ["a", "b", "e1"]);
-  assert.deepEqual(marked.forSelection, ["copy-split", "export-split"]);
-  assert.equal(marked.copy.title, "Copy selection (3 shapes) as XML");
-  assert.equal(marked.copy.label, "Copy selection as XML");
-  assert.equal(marked.export.title, "Export selection (3 shapes) as a draw.io file");
-  assert.equal(marked.export.label, "Export selection");
-  assert.equal(marked.exportMenu.title, "More ways to export the selection");
+  assert.equal(marked.forSelection, true);
+  assert.equal(marked.share.title, "Share, copy or export the selection (3 shapes)");
+  assert.equal(marked.share.label, "Share selection");
   assert.equal(marked.open.title, exp.none.open.title, "Open in draw.io still opens the whole diagram");
-  assert.ok(["rgb(0, 134, 204)", "rgb(77, 184, 255)"].indexOf(marked.copy.color) >= 0,
-    "Copy is not blue while cells are marked: " + marked.copy.color);
-  assert.ok(["rgb(0, 134, 204)", "rgb(77, 184, 255)"].indexOf(marked.export.color) >= 0);
-  assert.notEqual(exp.none.copy.color, marked.copy.color);
-  assert.equal(exp.copyTip.shown, true);
-  assert.equal(exp.copyTip.text, "Copy selection (3 shapes) as XML");
-  assert.equal(exp.menu.menu[0], "Export selection as .drawio");
-  assert.ok(exp.menu.menu.length >= 2 && exp.menu.menu.every(function(label) { return label.indexOf("Export selection as ") == 0; }),
-    "a menu entry doesn't say it takes the selection: " + exp.menu.menu.join(", "));
+  assert.ok(BLUE.indexOf(marked.share.color) >= 0, "Share is not blue while cells are marked: " + marked.share.color);
+  assert.notEqual(exp.none.share.color, marked.share.color);
+  assert.equal(exp.shareTip.shown, true);
+  assert.equal(exp.shareTip.text, "Share, copy or export the selection (3 shapes)");
+  assert.deepEqual(exp.menu.menu, ["# Share", "Copy selection as link", "Copy selection as XML",
+    "Export selection as .drawio", "Export selection as PNG", "Export selection as SVG", "# Present", "Explore"]);
+  assert.equal(exp.menu.hints[0], "Opens a copy, edits aren't saved back");
   assert.deepEqual(exp.markedDone.ids, ["a", "b", "e1"], "Copy or Export changed the selection");
+  assert.equal(linkXml(exp.markedDone.copied[3]), exp.markedDone.copied[2], "the link doesn't hold the selection");
 });
 
-test("Copy and Export take only the marked cells, not a line between them that isn't marked, with their ids, cropped to them", { skip: exportSkip }, function()
+test("Explore opens draw.io's explorer at the first marked shape; Escape closes it and gives the focus back to Share", { skip: exportSkip }, function()
+{
+  const exp = results.exports;
+
+  assert.equal(exp.explore.open, true, "the explorer did not open");
+  assert.equal(exp.explore.focus, "a");
+  assert.equal(exp.explore.covers, true, "the explorer doesn't cover the frame");
+  assert.equal(exp.explore.label, "Explore");
+  assert.equal(exp.explore.menuShown, false);
+  assert.equal(exp.explored.open, false, "Escape did not close the explorer");
+  assert.equal(exp.explored.dialogs, 0);
+  assert.equal(exp.explored.activeId, "share-btn");
+  assert.deepEqual(exp.explored.ids, ["a", "b", "e1"], "closing the explorer dropped the marks");
+});
+
+test("Share takes only the marked cells, not a line between them that isn't marked, with their ids, cropped to them", { skip: exportSkip }, function()
 {
   const exp = results.exports;
   const done = exp.markedDone;
   const cells = exp.markedCells;
-  const xml = done.copied[1];
+  const xml = done.copied[2];
 
-  assert.equal(done.copied.length, 2);
+  assert.equal(done.copied.length, 4);
   assert.deepEqual(cells.map(function(c) { return c.id; }), ["0", "1", "a", "b", "e1"],
     "not just the marked cells: the line back from Payment to Cart isn't marked");
   assert.deepEqual(cells.filter(function(c) { return c.id == "e1"; }).map(function(c) { return [c.source, c.target]; }), [["a", "b"]]);
@@ -2303,10 +2800,10 @@ test("without marks again, Copy takes the whole diagram; a lane comes with its c
   const exp = results.exports;
 
   assert.deepEqual(exp.cleared.ids, []);
-  assert.deepEqual(exp.cleared.forSelection, []);
-  assert.equal(exp.cleared.copy.title, "Copy diagram XML to clipboard");
-  assert.equal(exp.cleared.export.label, "Export");
-  assert.equal(exp.lane.copied[2], exp.lane.currentXml);
+  assert.equal(exp.cleared.forSelection, false);
+  assert.equal(exp.cleared.share.title, "Share, copy or export the diagram");
+  assert.equal(exp.cleared.share.label, "Share");
+  assert.equal(exp.lane.copied[4], exp.lane.currentXml);
 
   const cells = exp.laneCells;
 
@@ -2326,7 +2823,129 @@ test("without marks again, Copy takes the whole diagram; a lane comes with its c
     "the line's end is not where it is drawn: " + JSON.stringify(e2.targetPoint));
 });
 
+// Share on a host without files or clipboard, and on one with both (runShareMenu)
+const shareSkip = skip || ((results.share == null) ? "the viewer could not be loaded for Share" : false);
+
+test("Share shows where the host neither saves files nor grants the clipboard: Copy link, Copy as XML, Explore", { skip: shareSkip }, function()
+{
+  const menu = results.share.menu;
+
+  assert.equal(menu.shown, true);
+  assert.equal(menu.expanded, "true");
+  assert.deepEqual(menu.entries, ["Copy link", "Copy as XML", "Explore"]);
+  assert.deepEqual(menu.hints, ["Opens a copy, edits aren't saved back", "To paste into draw.io", "Follow the connections"]);
+  assert.deepEqual(menu.glyphs, [true, true, true]);
+  assert.deepEqual(menu.groups, [["Share", 2], ["Present", 1]]);
+  assert.equal(menu.active, "Copy link", "the first entry doesn't have the focus");
+});
+
+test("the keyboard moves through Share's menu, and Escape closes it on Share", { skip: shareSkip }, function()
+{
+  assert.equal(results.share.down.active, "Copy as XML");
+  assert.equal(results.share.up.active, "Explore", "ArrowUp from the first entry doesn't go to the last");
+  assert.equal(results.share.closed.shown, false);
+  assert.equal(results.share.closed.expanded, "false");
+  assert.equal(results.share.closed.active, "share-btn");
+});
+
+test("Share's menu fits a phone, and takes the dark colors", { skip: shareSkip }, function()
+{
+  const phone = results.share.phone;
+
+  assert.ok(phone.rect.left >= 0 && phone.rect.right <= phone.width, "the menu is cut off: " + JSON.stringify(phone.rect));
+  assert.ok(phone.rect.top >= 0, "the menu is cut off at the top: " + JSON.stringify(phone.rect));
+  assert.notEqual(results.share.dark.background, results.share.menu.background);
+});
+
+test("with files and the clipboard, every entry of Share shows without scrolling in the lowest frame: the hints go, the reason of a disabled entry stays", { skip: shareSkip }, function()
+{
+  const full = results.share.full;
+
+  assert.ok(full != null, "the host with files and the clipboard did not load");
+  assert.deepEqual(full.entries, ["Copy link", "Copy as XML", "Copy as Image", "Copy as SVG", "Export as .drawio",
+    "Export as PNG", "Export as SVG", "- Explore"]);
+  assert.ok(full.rect.top >= 0, "the menu is cut off at the top: " + JSON.stringify(full.rect));
+  assert.equal(full.scrolls, false, "the menu scrolls, Explore is out of sight: " + JSON.stringify(full.rect));
+  assert.deepEqual(full.shownHints, ["No shape has a connection"]);
+  assert.equal(full.hints[0], "Opens a copy, edits aren't saved back", "the hint is gone for a screen reader too");
+});
+
+test("a diagram without lines has Explore disabled, and a click on it opens nothing", { skip: shareSkip }, function()
+{
+  assert.ok(results.share.lone != null, "the diagram without lines did not load");
+  assert.deepEqual(results.share.lone.entries, ["Copy link", "Copy as XML", "- Explore"]);
+  assert.equal(results.share.lone.hints[2], "No shape has a connection");
+  assert.equal(results.share.loneClicked.shown, true);
+  assert.equal(results.share.loneClicked.explorer, false);
+});
+
 // The findings of the review (runFindings, runReset)
+const pngSkip = skip || ((results.png == null) ? "the viewer could not be loaded for the PNGs" : false);
+
+// As draw.io's Copy as Image (EditorUi.copyImage): a diagram without a page
+// color goes transparent, so the picture takes the page it is pasted on
+test("Copy as Image and Export as PNG are transparent where the diagram has no page color", { skip: pngSkip }, function()
+{
+  const png = results.png;
+
+  for (const name of ["copy", "export"])
+  {
+    assert.equal(png[name].error, undefined, name + ": " + png[name].error);
+    assert.equal(png[name].type, "image/png", name);
+    assert.equal(png[name].corner[3], 0, name + " has a background: " + png[name].corner);
+    assert.ok(png[name].clear > 0.3, name + " is clear on " + png[name].clear);
+    assert.ok(png[name].light > 0.5, name + " isn't in the light colors: " + png[name].light);
+  }
+
+  assert.deepEqual(png.lightMenu.menu.filter(function(label) { return /Light/.test(label); }), [],
+    "the light PNG is offered in the light color scheme");
+});
+
+test("a diagram with a page color keeps it in Copy as Image and Export as PNG", { skip: pngSkip }, function()
+{
+  const png = results.png;
+
+  for (const name of ["pageColor", "pageColorExport"])
+  {
+    assert.equal(png[name].error, undefined, name + ": " + png[name].error);
+    assert.deepEqual(png[name].corner, [255, 242, 204, 255], name);
+    assert.equal(png[name].clear, 0, name);
+  }
+});
+
+// A PNG can't follow light and dark mode: in dark mode it is as shown, and
+// the menu has a light one beside it, transparent too
+test("in dark mode the PNG is dark as shown, and Share has a light one beside it to copy and to save", { skip: pngSkip }, function()
+{
+  const png = results.png;
+
+  assert.deepEqual(png.darkMenu.menu, ["# Share", "Copy link", "Copy as XML", "Copy as Image", "Copy as Light Image",
+    "Copy as SVG", "Export as .drawio", "Export as PNG", "Export as Light PNG", "Export as SVG", "# Present", "Explore"]);
+
+  for (const name of ["darkCopy", "darkExport", "lightCopy", "lightExport"])
+  {
+    assert.equal(png[name].error, undefined, name + ": " + png[name].error);
+    assert.equal(png[name].type, "image/png", name);
+    assert.equal(png[name].corner[3], 0, name + " has a background: " + png[name].corner);
+  }
+
+  assert.ok(png.darkCopy.light < 0.5, "the copy isn't dark: " + png.darkCopy.light);
+  assert.ok(png.darkExport.light < 0.5, "the export isn't dark: " + png.darkExport.light);
+  assert.ok(png.lightCopy.light > 0.5, "the light copy isn't light: " + png.lightCopy.light);
+  assert.ok(png.lightExport.light > 0.5, "the light export isn't light: " + png.lightExport.light);
+});
+
+// draw.io's SVG with theme auto: its colors as light-dark() pairs, so it
+// follows the page it is shown on, also when made in dark mode
+test("the SVG made in dark mode still follows light and dark mode, with no page of its own", { skip: pngSkip }, function()
+{
+  const svg = results.png.darkSvg;
+
+  assert.ok(svg != null, "no SVG saved");
+  assert.match(svg, /light-dark\(/);
+  assert.match(svg, /color-scheme:\s*light dark/);
+});
+
 const findingsSkip = skip || ((results.findings == null) ? "the viewer could not be loaded for the findings" : false);
 const resetSkip = skip || ((results.reset == null) ? "the viewer could not be loaded for the reset" : false);
 
