@@ -7,7 +7,9 @@ import { embeddedFormat, readEmbeddedDiagram } from "./embedded-diagram.js";
 // The attributes of the opening tag may hold a `>` in a quoted value
 // (name="A > B" is valid XML), so the tag ends at the first `>` outside one.
 const DIAGRAM_RE = /<diagram\b((?:[^>"']|"[^"]*"|'[^']*')*?)(?:\/>|>([\s\S]*?)<\/diagram>)/g;
-const ATTR_RE = /([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*"([^"]*)"/g;
+const ATTR_RE = /([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+const ENTITY_RE = /&(#x[0-9a-fA-F]+|#[0-9]+|amp|lt|gt|quot|apos);/g;
+const ENTITIES = { amp: "&", lt: "<", gt: ">", quot: "\"", apos: "'" };
 
 // Cap on decompressed page size so a crafted deflate bomb in a local file
 // can't OOM the server process.
@@ -58,6 +60,23 @@ export function readDiagramFile(filePath)
   return text;
 }
 
+// An attribute value as XML reads it, so that a page is found by the name
+// draw.io shows ("R&D", written R&amp;D). One pass: &amp;lt; stays &lt;.
+function decodeAttr(value)
+{
+  return value.replace(ENTITY_RE, function (match, entity)
+  {
+    if (entity.charAt(0) !== "#")
+    {
+      return ENTITIES[entity];
+    }
+
+    const code = (entity.charAt(1) === "x") ? parseInt(entity.slice(2), 16) : parseInt(entity.slice(1), 10);
+
+    return (code <= 0x10FFFF) ? String.fromCodePoint(code) : match;
+  });
+}
+
 function parseAttrs(rawAttrs)
 {
   const attrs = {};
@@ -66,7 +85,7 @@ function parseAttrs(rawAttrs)
   ATTR_RE.lastIndex = 0;
   while ((match = ATTR_RE.exec(rawAttrs)) !== null)
   {
-    attrs[match[1]] = match[2];
+    attrs[match[1]] = decodeAttr((match[2] != null) ? match[2] : match[3]);
   }
 
   return attrs;
