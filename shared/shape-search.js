@@ -66,7 +66,9 @@ function soundex(name)
  */
 export function buildTagMap(shapeIndex)
 {
-  var tagMap = {};
+  // Maps without a prototype here and below: a tag such as "constructor"
+  // is a word like any other, not a property every object has.
+  var tagMap = Object.create(null);
 
   for (var i = 0; i < shapeIndex.length; i++)
   {
@@ -78,7 +80,7 @@ export function buildTagMap(shapeIndex)
     }
 
     var tokens = rawTags.toLowerCase().replace(/[\/,()]/g, " ").split(" ");
-    var seen = {};
+    var seen = Object.create(null);
 
     for (var j = 0; j < tokens.length; j++)
     {
@@ -236,7 +238,7 @@ export function searchShapesWithMeta(shapeIndex, tagMap, query, limit)
   // Normalize: split compound tokens like "pid2misc" → ["pid", "misc"]
   var rawTerms = query.toLowerCase().split(/\s+/).filter(function(t) { return t.length > 0; });
   var terms = [];
-  var seen = {};
+  var seen = Object.create(null);
 
   for (var i = 0; i < rawTerms.length; i++)
   {

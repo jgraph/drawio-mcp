@@ -65,6 +65,17 @@ A release cycle ships everything on `main` that isn't live yet to every channel 
 
 Version bumps are their own commits (`chore(app-server): bump version to x.y.z`); pushing main deploys nothing by itself.
 
+## Tests
+
+Every change that reads input (diagram XML, CSV, Mermaid, PlantUML, the JSON arguments of a tool, URLs and links, file paths, page names, labels, shape queries) comes with tests for unusual and malicious input, not only for what a model usually writes. As far as they apply:
+
+- **XML** cut off, with a DOCTYPE or entities (nested or external), very deep nesting, very long attributes, characters XML can't hold (control characters, half a surrogate pair), CDATA and comments; cells that are their own parent or close a ring of parents, ids twice or missing.
+- **Text formats** (CSV, Mermaid, PlantUML) empty, very large, with a BOM, mixed line ends, quotes that don't close.
+- **Arguments** of the wrong type (a number, an object or a list where a string goes), keys such as `__proto__` and `constructor`, paths outside their folder or with another extension, `javascript:` and `data:` links (also with tabs or control characters in them), markup and script in labels.
+- **Size**: a diagram of thousands of cells stays within seconds. A pass that could run forever runs in a child process or with a request timeout, so the test fails instead of blocking the run.
+
+Each such test fails without the check or the fix it covers (run it once against the code before) and passes with it. Where inputs are cheap to generate, a seeded generator covers what single cases miss (`mcp-app-server/test/unusual-input.test.js`; `DRAWIO_FUZZ_SEED` and `DRAWIO_FUZZ_RUNS` try others). What such a test finds is fixed in the same change, or named as open if it is big.
+
 ## Coding Conventions
 
 - **Allman brace style**: Opening braces go on their own line for all control structures, functions, objects, and callbacks.

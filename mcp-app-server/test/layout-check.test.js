@@ -473,3 +473,18 @@ test("images go only to hosts that declare them, and not to ChatGPT yet", functi
   assert.equal(fns.hostAcceptsContextImages({ updateModelContext: { text: {} } }, false), false);
   assert.equal(fns.hostAcceptsContextImages(null, false), false);
 });
+
+test("cells whose ids are also properties of every object are checked like any other", function()
+{
+  const through = fns.layoutCheck(graphOf([box("toString", 0, 200, 80, 40, "Web"), box("valueOf", 200, 200, 80, 40, "Cache"),
+    box("hasOwnProperty", 400, 200, 80, 40, "DB"),
+    { id: "constructor", e: true, source: "toString", target: "hasOwnProperty", style: {}, points: [[80, 220], [400, 220]] }]));
+
+  assert.deepEqual(lines(through), ["The edge (id constructor) from \"Web\" to \"DB\" runs through \"Cache\" (id valueOf)."]);
+
+  const border = fns.layoutCheck(graphOf([frame("constructor", 0, 0, 400, 300, "Zone"),
+    child(box("a", 40, 40, 100, 40, "A"), "constructor"), child(box("b", 40, 200, 100, 40, "B"), "constructor"),
+    edge("toString", "a", "b", [[40, 60], [2, 60], [2, 220], [40, 220]])]));
+
+  assert.deepEqual(lines(border), ["The edge (id toString) from \"A\" to \"B\" runs along the border of \"Zone\" (id constructor), 2 away."]);
+});

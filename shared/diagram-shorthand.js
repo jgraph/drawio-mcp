@@ -683,19 +683,24 @@ export function createDiagramShorthand()
       return null;
     }
 
-    // Back to front, so that the offsets stay valid.
-    replacements.sort(function(a, b) { return b.cell.start - a.cell.start; });
+    // In one pass from the front: splicing each cell into the whole page
+    // would copy it once per cell, which thousands of cells make slow.
+    replacements.sort(function(a, b) { return a.cell.start - b.cell.start; });
 
-    var out = text;
+    var parts = [];
+    var at = 0;
 
     for (i = 0; i < replacements.length; i++)
     {
       var r = replacements[i];
 
-      out = out.substring(0, r.cell.start) + r.xml + out.substring(r.cell.end);
+      parts.push(text.substring(at, r.cell.start), r.xml);
+      at = r.cell.end;
     }
 
-    return { text: out, changed: changed };
+    parts.push(text.substring(at));
+
+    return { text: parts.join(""), changed: changed };
   }
 
   // The table cell without its rows attribute, in its full style and size,

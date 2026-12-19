@@ -29,8 +29,10 @@ export function describeSelection(model, cells, options)
   var opts = options || {};
   var limit = (opts.limit != null) ? opts.limit : 200;
   var entries = [];
-  var seen = {};
-  var chosen = {};
+  // Keyed by cell id, without a prototype: an id such as "constructor" is a
+  // key like any other.
+  var seen = Object.create(null);
+  var chosen = Object.create(null);
   var i;
 
   function labelOf(cell)

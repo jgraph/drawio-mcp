@@ -7,7 +7,8 @@
  *
  * - it is a non-empty JSON list,
  * - every entry has the fields the readers use: title, tags and a non-empty
- *   style as strings, w and h as numbers,
+ *   style as strings with only characters XML can hold (the style goes into
+ *   diagrams as it is), w and h as numbers not below 0,
  * - it has at most MAX_LOSS fewer entries than main's,
  * - at most MAX_LOSS of main's entry count more entries lack a title or tags.
  *
@@ -20,12 +21,17 @@ import { fileURLToPath } from "node:url";
 
 export var MAX_LOSS = 0.05;
 
+// What an XML document can't hold: the control characters but tab and line
+// breaks, U+FFFE and U+FFFF, and half a surrogate pair.
+var NOT_XML = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?:^|[^\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+
 function isEntry(entry)
 {
   return entry != null && typeof entry == "object" &&
     typeof entry.title == "string" && typeof entry.tags == "string" &&
     typeof entry.style == "string" && entry.style.length > 0 &&
-    Number.isFinite(entry.w) && Number.isFinite(entry.h);
+    !NOT_XML.test(entry.title) && !NOT_XML.test(entry.tags) && !NOT_XML.test(entry.style) &&
+    Number.isFinite(entry.w) && Number.isFinite(entry.h) && entry.w >= 0 && entry.h >= 0;
 }
 
 function isUnnamed(entry)
@@ -79,7 +85,7 @@ export function checkIndex(mainText, newText)
   if (broken.length > 0)
   {
     problems.push(broken.length + " of " + next.length + " entries of the new index lack " +
-      "title, tags or a style as strings or w or h as numbers, first: " +
+      "title, tags or a style as strings XML can hold or w or h as numbers not below 0, first: " +
       JSON.stringify(broken[0]).slice(0, 200));
   }
 
