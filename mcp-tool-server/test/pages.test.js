@@ -153,6 +153,26 @@ test("writePageXml rejects content containing <diagram> tags (structure injectio
   assert.equal(readFileSync(filePath, "utf8"), MIXED_FILE);
 });
 
+test("writePageXml writes nothing for content that isn't well-formed XML", function ()
+{
+  const filePath = makeFile("mixed.drawio", MIXED_FILE);
+  const model = function (value)
+  {
+    return `<mxGraphModel><root><mxCell id="0"/><mxCell id="1" value="${value}"/></root></mxGraphModel>`;
+  };
+
+  for (const content of [model("R&D"), model("a&nbsp;b"), model("<b>API</b>"), model("ok").slice(0, -20),
+    `${model("ok")}</content>`])
+  {
+    assert.throws(function ()
+    {
+      writePageXml(filePath, "First", content);
+    }, /set_page content is not well-formed/, content);
+  }
+
+  assert.equal(readFileSync(filePath, "utf8"), MIXED_FILE);
+});
+
 test("a page is found by its name as XML reads it", function ()
 {
   const file = `<mxfile><diagram id="p1" name="R&amp;D &quot;v2&quot; &#x2192; &amp;lt;">${PAGE1_XML}</diagram>` +

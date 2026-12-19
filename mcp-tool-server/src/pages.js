@@ -343,6 +343,17 @@ export function writePageXml(filePath, pageRef, newXml)
     throw new Error("set_page content must not contain <diagram> tags — pass the inner mxGraphModel XML of a single page");
   }
 
+  // Checked before anything is written: one malformed page would keep draw.io
+  // from opening the whole file, the other pages included.
+  try
+  {
+    assertWellFormed(trimmedXml);
+  }
+  catch (e)
+  {
+    throw new Error(`set_page content is ${e.message}`);
+  }
+
   const compressed = isLikelyCompressed(page.body);
   const newBody = compressed ? compressDiagram(trimmedXml) : trimmedXml;
 
