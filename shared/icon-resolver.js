@@ -750,10 +750,8 @@ export function createIconResolver(table, data)
 
     while ((pageMatch = pagePattern.exec(xml)) != null)
     {
-      var background = /\sbackground\s*=\s*(?:"([^"]*)"|'([^']*)')/.exec(pageMatch[1]);
-
       pageStarts.push(pageMatch.index);
-      pageBackgrounds.push(background != null ? (background[1] != null ? background[1] : background[2]) : null);
+      pageBackgrounds.push(attribute(pageMatch[1], "background"));
     }
 
     function pageAt(offset)
@@ -776,17 +774,32 @@ export function createIconResolver(table, data)
       return "";
     });
 
-    var ATTRIBUTES = {
-      id: /\sid\s*=\s*(?:"([^"]*)"|'([^']*)')/,
-      parent: /\sparent\s*=\s*(?:"([^"]*)"|'([^']*)')/,
-      style: /\sstyle\s*=\s*(?:"([^"]*)"|'([^']*)')/
-    };
+    // The attribute of a tag's attributes (a run of `name="value"` as CELL
+    // matches it), read one after the other, so a `style="…"` inside a value
+    // in the other quotes (an HTML label) isn't taken for the cell's own:
+    // {at, length, prefix, quote, value}, or null.
+    function attributeSpan(attrs, name)
+    {
+      var pattern = /(\s+([\w:.-]+)\s*=\s*)(?:"([^"]*)"|'([^']*)')/g;
+      var match;
+
+      while ((match = pattern.exec(attrs)) != null)
+      {
+        if (match[2] === name)
+        {
+          return { at: match.index, length: match[0].length, prefix: match[1],
+            quote: (match[3] != null) ? "\"" : "'", value: (match[3] != null) ? match[3] : match[4] };
+        }
+      }
+
+      return null;
+    }
 
     function attribute(attrs, name)
     {
-      var match = ATTRIBUTES[name].exec(attrs);
+      var span = attributeSpan(attrs, name);
 
-      return (match != null) ? (match[1] != null ? match[1] : match[2]) : null;
+      return (span != null) ? span.value : null;
     }
 
     // The cell's id; in <object id="…"><mxCell …> the wrapper, the tag just
@@ -821,7 +834,7 @@ export function createIconResolver(table, data)
       if (id != null)
       {
         cells[pageAt(offset) + " " + id] = { parent: attribute(attrs, "parent"),
-          style: /vertex\s*=\s*["']1["']/.test(attrs) ? attribute(attrs, "style") : null };
+          style: (attribute(attrs, "vertex") === "1") ? attribute(attrs, "style") : null };
       }
 
       return tag;
@@ -868,15 +881,15 @@ export function createIconResolver(table, data)
 
     var out = xml.replace(CELL, function(tag, attrs, space, selfClosing, offset)
     {
-      var styleMatch = /(\sstyle\s*=\s*)(?:"([^"]*)"|'([^']*)')/.exec(attrs);
+      var styleMatch = attributeSpan(attrs, "style");
 
-      if (styleMatch == null || !/vertex\s*=\s*["']1["']/.test(attrs))
+      if (styleMatch == null || attribute(attrs, "vertex") !== "1")
       {
         return tag;
       }
 
-      var quote = styleMatch[2] != null ? "\"" : "'";
-      var style = styleMatch[2] != null ? styleMatch[2] : styleMatch[3];
+      var quote = styleMatch.quote;
+      var style = styleMatch.value;
 
       if (!/(^|;)\s*icon\s*=/i.test(style))
       {
@@ -924,8 +937,8 @@ export function createIconResolver(table, data)
 
       resolved.push({ id: id, name: result.name, title: result.icon.title, provider: result.icon.provider });
 
-      return "<mxCell" + attrs.substring(0, styleMatch.index) + styleMatch[1] + quote + result.style + quote +
-        attrs.substring(styleMatch.index + styleMatch[0].length) + space + selfClosing + ">";
+      return "<mxCell" + attrs.substring(0, styleMatch.at) + styleMatch.prefix + quote + result.style + quote +
+        attrs.substring(styleMatch.at + styleMatch.length) + space + selfClosing + ">";
     });
 
     return { xml: out, resolved: resolved, unresolved: unresolved };

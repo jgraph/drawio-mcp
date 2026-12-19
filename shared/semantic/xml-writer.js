@@ -2,9 +2,25 @@
 // with the default layer, one <mxCell> per line, in the order given
 // (containers before their children, edges after the vertices).
 
+// Characters XML 1.0 doesn't allow in a document (control characters other
+// than tab, line feed and carriage return, U+FFFE, U+FFFF and a surrogate that
+// isn't half of a pair): a parser stops at them, so one in a label pasted into
+// the source would leave the whole diagram unreadable. Pairs are matched first
+// and kept.
+const NOT_XML_CHARS = /[\uD800-\uDBFF][\uDC00-\uDFFF]|[\x00-\x08\x0B\x0C\x0E-\x1F\uD800-\uDFFF\uFFFE\uFFFF]/g;
+
+// The text with each character XML doesn't allow written as a space.
+export function xmlChars(s)
+{
+  return String(s).replace(NOT_XML_CHARS, function(c)
+  {
+    return (c.length === 2) ? c : " ";
+  });
+}
+
 export function escapeXml(s)
 {
-  return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;")
+  return xmlChars(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;")
     .replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/\n/g, "&#10;");
 }
 
