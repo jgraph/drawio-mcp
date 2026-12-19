@@ -111,7 +111,8 @@ function attributeName(key)
  */
 function readCsv(text, partial)
 {
-  const lines = String(text || "").split("\n").map(function(l) { return l.replace(/\r$/, ""); });
+  // a byte order mark (files saved as "CSV UTF-8") would hide the first `#` line
+  const lines = String(text || "").replace(/^\uFEFF/, "").split("\n").map(function(l) { return l.replace(/\r$/, ""); });
   const config = {};
   const connects = [];
   const lists = [];
