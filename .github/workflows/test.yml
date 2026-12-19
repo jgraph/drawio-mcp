@@ -1,0 +1,76 @@
+name: Test
+
+# Runs each package's test suite on every pull request, from forks too, and
+# on every push to main, so a change arrives with its tests run.
+#
+# pull_request (never pull_request_target): a pull request from a fork runs
+# with a read-only token and no secrets, so the code it brings can't publish
+# or write anything. This workflow needs none either.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new push to a pull request cancels its run still in progress; on main
+# every push runs to the end.
+concurrency:
+  group: test-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ${{ matrix.package }} (Node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    strategy:
+      fail-fast: false
+      matrix:
+        # Each package on the oldest Node it runs on and on 22, which the
+        # publish workflows release from.
+        include:
+          # engines: >=18.14.1
+          - package: mcp-tool-server
+            node: "18"
+          - package: mcp-tool-server
+            node: "22"
+          # engines says >=18, but the HTTP entry uses the global crypto,
+          # which Node 18 lacks, and @modelcontextprotocol/ext-apps requires
+          # Node 20. The browser tests run once, on 22: they test the viewer
+          # in Chrome, which doesn't change with Node.
+          - package: mcp-app-server
+            node: "20"
+            browser: "off"
+          - package: mcp-app-server
+            node: "22"
+          # No engines; update-search-index.yml runs it on 22.
+          - package: shape-search
+            node: "22"
+
+    defaults:
+      run:
+        working-directory: ${{ matrix.package }}
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+
+      - name: Install dependencies
+        run: npm ci
+
+      # The app server's browser tests use the runner's Google Chrome and load
+      # the draw.io viewer from viewer.diagrams.net.
+      - name: Test
+        run: npm test
+        env:
+          DRAWIO_TEST_BROWSER: ${{ matrix.browser }}
