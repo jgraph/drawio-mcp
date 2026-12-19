@@ -1153,13 +1153,16 @@ function parseActivity(lines, partial)
     // an action: [#color]:text; over one or more lines, ending in ; | < > / ] }
     if ((m = /^(#[^:]+)?:(.*)$/.exec(s)) != null)
     {
-      const parts = [m[2]];
+      // `:action; <<input>>`: the stereotype after the `;` picks a shape in
+      // PlantUML and is no part of the text
+      const bare = function(line) { return line.replace(/;\s*<<[^<>]*>>\s*$/, ";"); };
+      const parts = [bare(m[2])];
       let j = i;
 
       while (!/[;|<>/\]}]\s*$/.test(parts[parts.length - 1]) && j + 1 < lines.length)
       {
         j++;
-        parts.push(lines[j].text);
+        parts.push(bare(lines[j].text));
       }
 
       if (!/[;|<>/\]}]\s*$/.test(parts[parts.length - 1]))
