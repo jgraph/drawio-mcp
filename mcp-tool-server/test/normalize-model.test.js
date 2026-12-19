@@ -316,3 +316,30 @@ test("content that isn't a diagram comes back untouched", function ()
   assert.equal(normalizeDiagram("").xml, "");
   assert.equal(normalizeDiagram(null).xml, null);
 });
+
+// ─── A raw > in an attribute value ──────────────────────────────
+
+test("a raw > in an attribute value doesn't end the tag", function ()
+{
+  // XML allows a raw > in attribute values, and the repair escapes only <.
+  const cells = '<mxCell id="a" value="Retries > 3?" style="rhombus;" vertex="1" parent="1">' +
+    '<mxGeometry x="40" y="40" width="140" height="60" as="geometry"/></mxCell>' +
+    '<object label="&lt;b>API&lt;/b>" id="b"><mxCell style="html=1;" vertex="1" parent="1">' +
+    '<mxGeometry x="240" y="40" width="140" height="60" as="geometry"/></mxCell></object>' +
+    '<mxCell id="e" value="x > y" style="html=1;" edge="1" parent="1" source="a" target="b">' +
+    '<mxGeometry relative="1" as="geometry"/></mxCell>';
+  const xml = '<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>' + cells + "</root></mxGraphModel>";
+  const result = transformPages(xml, function (graph)
+  {
+    const model = graph.getModel();
+    const [a, b, e] = model.getRoot().children[0].children;
+
+    assert.deepEqual([a.id, a.value, a.style, a.vertex], ["a", "Retries > 3?", "rhombus;", true]);
+    assert.deepEqual([b.id, b.value, b.vertex], ["b", "<b>API</b>", true]);
+    assert.deepEqual([e.value, e.edge, e.source, e.target], ["x > y", true, a, b]);
+    model.setStyle(a, "ellipse;");
+  });
+
+  // Only the style changes, in its own attribute
+  assert.equal(result.xml, xml.replace("rhombus;", "ellipse;"));
+});

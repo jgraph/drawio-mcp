@@ -173,6 +173,24 @@ test("writePageXml writes nothing for content that isn't well-formed XML", funct
   assert.equal(readFileSync(filePath, "utf8"), MIXED_FILE);
 });
 
+test("a page is found by its name as XML reads it", function ()
+{
+  const file = `<mxfile><diagram id="p1" name="R&amp;D &quot;v2&quot; &#x2192; &amp;lt;">${PAGE1_XML}</diagram>` +
+    `<diagram id='p2' name='Plan "B"'>${PAGE2_XML}</diagram></mxfile>`;
+  const filePath = makeFile("entities.drawio", file);
+
+  assert.deepEqual(listPageMeta(file).map(function (m) { return [m.id, m.name]; }),
+    [["p1", 'R&D "v2" \u2192 &lt;'], ["p2", 'Plan "B"']]);
+  assert.equal(readPageXml(filePath, 'R&D "v2" \u2192 &lt;').index, 0);
+  assert.equal(readPageXml(filePath, 'Plan "B"').index, 1);
+  assert.equal(readPageXml(filePath, "p2").xml, PAGE2_XML);
+
+  writePageXml(filePath, 'Plan "B"', PAGE1_XML);
+
+  // The opening tags keep their bytes
+  assert.equal(readFileSync(filePath, "utf8"), file.replace(PAGE2_XML, PAGE1_XML));
+});
+
 test("assertPagePath only allows .drawio, .xml and the images draw.io stores a diagram in", function ()
 {
   assertPagePath("/tmp/a.drawio");

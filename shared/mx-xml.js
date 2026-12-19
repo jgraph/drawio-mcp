@@ -20,6 +20,11 @@ import { MxCell, MxGeometry, MxPoint, MxGraphModel, MxGraph } from "./mx-model.j
 
 // ─── Parsing ─────────────────────────────────────────────────────
 
+// The attributes of a start tag, up to its end: a quoted value is taken
+// whole, since it may hold a raw `>` (`value="Retries > 3?"`, or
+// `&lt;b>API&lt;/b>` once the repair has escaped the `<`), which XML allows.
+var TAG_ATTRS = "(?:\"[^\"]*\"|'[^']*'|[^>\"'])*?";
+
 // Parse double-quoted attributes from a tag's attribute string into a map.
 export function parseAttrs(s)
 {
@@ -94,7 +99,7 @@ function fmt(n)
 function parseModelBlocks(xml)
 {
   var blocks = [];
-  var re = /<mxGraphModel\b[^>]*>([\s\S]*?)<\/mxGraphModel>/g;
+  var re = new RegExp("<mxGraphModel\\b" + TAG_ATTRS + ">([\\s\\S]*?)<\\/mxGraphModel>", "g");
   var m;
 
   while ((m = re.exec(xml)) !== null)
@@ -119,7 +124,7 @@ function parseModelBlocks(xml)
 function parseWrappers(text)
 {
   var wrappers = [];
-  var re = /<(object|UserObject)\b([^>]*?)>([\s\S]*?)<\/\1>/g;
+  var re = new RegExp("<(object|UserObject)\\b(" + TAG_ATTRS + ")>([\\s\\S]*?)<\\/\\1>", "g");
   var m;
 
   while ((m = re.exec(text)) !== null)
@@ -140,7 +145,7 @@ function parseCells(text)
 {
   var wrappers = parseWrappers(text);
   var cells = [];
-  var re = /<mxCell\b([^>]*?)(\/>|>([\s\S]*?)<\/mxCell>)/g;
+  var re = new RegExp("<mxCell\\b(" + TAG_ATTRS + ")(\\/>|>([\\s\\S]*?)<\\/mxCell>)", "g");
   var m;
 
   while ((m = re.exec(text)) !== null)

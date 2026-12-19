@@ -636,3 +636,14 @@ test("the tool's parameters say what is converted on the server", async function
   assert.doesNotMatch(offProps.mermaid.description, /on the server/);
   assert.match(offProps.csv.description, /\(not orgchart\)/);
 });
+
+test("a byte order mark before the CSV's settings changes nothing", async function()
+{
+  const text = "# label: %name%\n# connect: {\"from\": \"boss\", \"to\": \"name\"}\nname,boss\nAda,\nBob,Ada";
+  const plain = await convertSource("csv", text);
+  const marked = await convertSource("csv", "\uFEFF" + text);
+
+  assert.equal(plain.stats.edges, 1);
+  assert.deepEqual(marked.warnings, []);
+  assert.equal(marked.xml, plain.xml);
+});
