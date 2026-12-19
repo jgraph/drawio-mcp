@@ -1,5 +1,22 @@
 # Changelog
 
+## MCP App Server 1.14.0 (19 December 2026)
+
+- One Share menu in the viewer: the Copy and Export buttons become one Share button with a menu like draw.io's own, each entry with a second line that says what it does. New in it: Copy link, a link to draw.io's viewer that holds the diagram after the `#` (opens a copy, edits aren't saved back; greyed out over draw.io's link limit), and Explore, draw.io's explorer that follows the connections from a marked shape or the most connected one. Copy as Image and Export as PNG are transparent where the diagram has no page color; in dark mode, Copy as Light Image and Export as Light PNG give the picture in light colors. With shapes marked, every entry but Explore takes only those. Open in draw.io stays its own button ([#156](https://github.com/jgraph/drawio-mcp/pull/156)).
+- Diagram XML is read as an XML parser reads it: attribute values in single or double quotes, a `>` inside a value, end tags with white space before their `>` (`</mxCell >`), and a tab or line break in a value read as a space. Before, a cell with a raw `>` in its label could lose its style and position in the server's passes ([#155](https://github.com/jgraph/drawio-mcp/pull/155), [#161](https://github.com/jgraph/drawio-mcp/pull/161)).
+- `create_diagram` tells the model when a diagram is still not well-formed XML after the repairs, naming the problem and the line, so it can correct a diagram the viewer can't draw. The converters and the semantic engine write a character XML doesn't allow as a space ([#161](https://github.com/jgraph/drawio-mcp/pull/161)).
+- A CSV that starts with a byte order mark (Excel's "CSV UTF-8") keeps its `#` settings, labels and connections ([#159](https://github.com/jgraph/drawio-mcp/pull/159)).
+- PlantUML: in a sequence diagram, a circle or cross head next to the edge of the diagram (`A ->o] : m`, `[x<- A`) belongs to the arrow instead of adding a participant ([#163](https://github.com/jgraph/drawio-mcp/pull/163)); in an activity diagram, a stereotype after an action (`:Receive; <<input>>`) is no longer part of its text ([#164](https://github.com/jgraph/drawio-mcp/pull/164)).
+- A cell that is its own parent, or closes a ring of parents, moves onto the default layer; `create_diagram` counts ids per page, so each page of a file has its own `0` and `1`; very large diagrams (twenty thousand cells, a CSV of three thousand rows) take about a second ([#162](https://github.com/jgraph/drawio-mcp/pull/162)).
+- The MCP Registry entry (`io.draw/mcp`) lists the tool server `@drawio/mcp` 1.15.1.
+
+## @drawio/mcp 1.15.1 (19 December 2026)
+
+- `set_page` refuses content that isn't well-formed XML and leaves the file as it was; the error names the problem and the line. Before, such content was written and the whole `.drawio` file, its other pages included, could no longer be opened ([#157](https://github.com/jgraph/drawio-mcp/pull/157)).
+- `list_pages`, `get_page` and `set_page` read page names as draw.io shows them (`R&D`, not `R&amp;D`) and read names and ids in single quotes too. A name is passed as `list_pages` returns it ([#158](https://github.com/jgraph/drawio-mcp/pull/158)).
+- Diagram XML is read as an XML parser reads it, as in the MCP App Server 1.14.0; the well-formedness check of `create_drawio_file` and `set_page` also covers XML names, `]]>` in text, `--` in comments, the place of the XML declaration and the characters XML allows ([#155](https://github.com/jgraph/drawio-mcp/pull/155), [#161](https://github.com/jgraph/drawio-mcp/pull/161)).
+- A cell that is its own parent, or closes a ring of parents, moves onto the default layer in `open_drawio_xml` and `create_drawio_file`, also with ELK. `search_shapes`, `list_pages`, `get_page` and `set_page` check the types of their arguments, and a `limit` that isn't a positive number takes the default ([#162](https://github.com/jgraph/drawio-mcp/pull/162)).
+
 ## MCP App Server 1.13.0 (18 December 2026)
 
 - Questions about the marked shapes: where the host takes messages from the app, the badge that counts the marked shapes is a button. A click, a tap, or Enter, Space or the down arrow opens 3 or 4 questions under it, made by the viewer from the marked shapes and lines without asking a model (one shape by its label, one line by its ends, several counted, and labels suggested where they are missing); a click sends one as your message. A host without messages keeps the badge as it was ([#151](https://github.com/jgraph/drawio-mcp/pull/151)).
