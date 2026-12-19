@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import pako from "pako";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { buildHtml, createServer, editorLinkBase } from "../src/shared.js";
+import { buildHtml, createServer, editorLinkBase, viewerLinkBase } from "../src/shared.js";
 
 // The links to the draw.io editor. The link create_diagram hands a client that
 // doesn't render the app opens XML as a raw #R link and Mermaid as #create,
@@ -201,11 +201,62 @@ test("the base URL keeps its path and query, and loses its hash", function()
     "https://drawio.example.com/?offline=1&pv=0&grid=0");
 });
 
+// Share > Copy link opens draw.io's viewer in lightbox mode, as draw.io's
+// own link (File > Publish > Link, EditorUi.createLink), in the new Lightbox
+// (viewer-ui=modern) that follows the reader's light or dark system theme
+// (dark=auto); a self-hosted draw.io shows it itself.
+test("Copy link opens draw.io's modern viewer, or the self-hosted draw.io of DRAWIO_BASE_URL", function()
+{
+  assert.equal(viewerLinkBase(),
+    "https://viewer.diagrams.net/?lightbox=1&viewer-ui=modern&edit=_blank&layers=1&nav=1&dark=auto");
+  assert.equal(viewerLinkBase("https://drawio.example.com"),
+    "https://drawio.example.com/?lightbox=1&viewer-ui=modern&edit=_blank&layers=1&nav=1&dark=auto");
+  assert.equal(viewerLinkBase("https://drawio.example.com/?offline=1#x"),
+    "https://drawio.example.com/?offline=1&lightbox=1&viewer-ui=modern&edit=_blank&layers=1&nav=1&dark=auto");
+
+  // As draw.io reads them (urlParams): the new Lightbox, the theme of the system
+  const params = new URL(viewerLinkBase() + "#R").searchParams;
+
+  assert.equal(params.get("viewer-ui"), "modern");
+  assert.equal(params.get("dark"), "auto");
+
+  for (const base of [undefined, "http://localhost:8080/drawio/"])
+  {
+    const line = buildHtml("", "", null, { drawioBaseUrl: base }).match(/\n\s*(window\.__DRAWIO_VIEWER_URL = .*;)\n/);
+
+    assert.ok(line, "window.__DRAWIO_VIEWER_URL not set in the HTML");
+
+    const window = {};
+    new Function("window", line[1])(window);
+    assert.equal(window.__DRAWIO_VIEWER_URL, viewerLinkBase(base));
+  }
+});
+
+// Copy link is for others: a user name and password in DRAWIO_BASE_URL stay
+// out of it, and the reader signs in to that draw.io as they do
+test("Copy link leaves out a user name and password in DRAWIO_BASE_URL", function()
+{
+  const lightbox = "lightbox=1&viewer-ui=modern&edit=_blank&layers=1&nav=1&dark=auto";
+
+  assert.equal(viewerLinkBase("https://reader:example@drawio.example.com/drawio/"),
+    "https://drawio.example.com/drawio/?" + lightbox);
+  assert.equal(viewerLinkBase("http://reader@localhost:8080/?offline=1"),
+    "http://localhost:8080/?offline=1&" + lightbox);
+
+  const line = buildHtml("", "", null, { drawioBaseUrl: "https://reader:example@drawio.example.com/" })
+    .match(/\n\s*(window\.__DRAWIO_VIEWER_URL = .*;)\n/);
+  const window = {};
+
+  new Function("window", line[1])(window);
+  assert.equal(window.__DRAWIO_VIEWER_URL, "https://drawio.example.com/?" + lightbox);
+});
+
 test("a base URL that isn't http(s) fails at startup", function()
 {
   for (const bad of ["drawio.example.com", "javascript:alert(1)", "file:///drawio/"])
   {
     assert.throws(function() { editorLinkBase(bad); }, /DRAWIO_BASE_URL/, bad);
+    assert.throws(function() { viewerLinkBase(bad); }, /DRAWIO_BASE_URL/, bad);
     assert.throws(function() { buildHtml("", "", null, { drawioBaseUrl: bad }); }, /DRAWIO_BASE_URL/, bad);
     assert.throws(function() { createServer("", { drawioBaseUrl: bad }); }, /DRAWIO_BASE_URL/, bad);
   }
@@ -215,6 +266,8 @@ test("the base URL can't close the HTML's script element", function()
 {
   const html = buildHtml("", "", null, { drawioBaseUrl: "https://drawio.example.com/?a=</script><script>alert(1)//" });
   const line = html.match(/window\.__DRAWIO_EDITOR_URL = .*;/)[0];
+  const viewerLine = html.match(/window\.__DRAWIO_VIEWER_URL = .*;/)[0];
 
   assert.ok(!line.includes("<"), line);
+  assert.ok(!viewerLine.includes("<"), viewerLine);
 });

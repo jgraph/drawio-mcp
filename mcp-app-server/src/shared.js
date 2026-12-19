@@ -48,6 +48,38 @@ export const PLANTUML_URL = "https://viewer.diagrams.net/js/plantuml/drawio-plan
 export const DEFAULT_DRAWIO_BASE_URL = "https://app.diagrams.net/";
 
 /**
+ * The draw.io viewer that Share > Copy link opens, as draw.io's own links do
+ * (DRAWIO_LIGHTBOX_URL), unless DRAWIO_BASE_URL names a draw.io.
+ */
+export const DEFAULT_DRAWIO_VIEWER_URL = "https://viewer.diagrams.net/";
+
+// DRAWIO_BASE_URL, or the given default, as a URL without its hash. Anything
+// but an http(s) URL throws, so a typo fails at startup rather than in every
+// link.
+function parseDrawioBaseUrl(drawioBaseUrl, defaultUrl)
+{
+  var url;
+
+  try
+  {
+    url = new URL(drawioBaseUrl || defaultUrl);
+  }
+  catch (e)
+  {
+    url = null;
+  }
+
+  if (url == null || (url.protocol !== "https:" && url.protocol !== "http:"))
+  {
+    throw new Error("DRAWIO_BASE_URL is not an http(s) URL: " + drawioBaseUrl);
+  }
+
+  url.hash = "";
+
+  return url;
+}
+
+/**
  * The editor link up to its hash, for "Open in draw.io" and the link for
  * clients without an MCP Apps UI: the base URL with pv=0&grid=0 added to its
  * query. A self-hosted draw.io is set with DRAWIO_BASE_URL, as in the tool
@@ -61,24 +93,35 @@ export const DEFAULT_DRAWIO_BASE_URL = "https://app.diagrams.net/";
  */
 export function editorLinkBase(drawioBaseUrl)
 {
-  var url;
-
-  try
-  {
-    url = new URL(drawioBaseUrl || DEFAULT_DRAWIO_BASE_URL);
-  }
-  catch (e)
-  {
-    url = null;
-  }
-
-  if (url == null || (url.protocol !== "https:" && url.protocol !== "http:"))
-  {
-    throw new Error("DRAWIO_BASE_URL is not an http(s) URL: " + drawioBaseUrl);
-  }
-
-  url.hash = "";
+  var url = parseDrawioBaseUrl(drawioBaseUrl, DEFAULT_DRAWIO_BASE_URL);
   url.search = (url.search ? url.search + "&" : "?") + "pv=0&grid=0";
+
+  return url.href;
+}
+
+/**
+ * The link of Share > Copy link up to its hash: draw.io's viewer in lightbox
+ * mode, with the parameters of draw.io's own link (File > Publish > Link,
+ * EditorUi.createLink: the new Lightbox with viewer-ui=modern, an Edit button
+ * that opens the editor in a new tab, the layers and the page navigation),
+ * and dark=auto, so the viewer follows the reader's light or dark system
+ * theme (EditorUi.isAutoDarkMode). A self-hosted draw.io (DRAWIO_BASE_URL)
+ * shows the link itself, as draw.io does with lightbox=1; else it opens on
+ * viewer.diagrams.net. The diagram follows after the # (#R), so it reaches
+ * no server. The link is for others, so a user name and password in
+ * DRAWIO_BASE_URL are left out of it: the reader signs in to that draw.io
+ * as they do.
+ *
+ * @param {string} [drawioBaseUrl] - DRAWIO_BASE_URL (default viewer.diagrams.net).
+ * @returns {string}
+ */
+export function viewerLinkBase(drawioBaseUrl)
+{
+  var url = parseDrawioBaseUrl(drawioBaseUrl, DEFAULT_DRAWIO_VIEWER_URL);
+  url.username = "";
+  url.password = "";
+  url.search = (url.search ? url.search + "&" : "?") +
+    "lightbox=1&viewer-ui=modern&edit=_blank&layers=1&nav=1&dark=auto";
 
   return url.href;
 }
@@ -103,7 +146,7 @@ export function editorLinkBase(drawioBaseUrl)
  * @param {string} [options.libavoidJs] - If provided, inlines this libavoid-js bundle (the drawio-dev js/libavoid-js/libavoid.min.js pure-JS build, used as-is — a self-contained classic script that publishes `globalThis.Avoid` and parks `window.__libavoidReady` synchronously) with libavoid-routing.js (defines `globalThis.AvoidRouting`) appended, instead of loading the libavoid block from the CDN. Powers the `routing: "libavoid"` edge-routing pass.
  * @param {string[]} [options.libavoidUrls] - The two libavoid script URLs in load order (pure-JS router bundle, routing core), typically ETag-versioned (libavoid-versions.js) so a draw.io release busts the browser cache immediately. Defaults to the plain CDN URLs; ignored when libavoidJs inlines a local build.
  * @param {string} [options.buildId] - Build identifier (git SHA + timestamp). Exposed as window.__DRAWIO_BUILD in the iframe.
- * @param {string} [options.drawioBaseUrl] - The draw.io editor "Open in draw.io" opens (DRAWIO_BASE_URL, see editorLinkBase). Exposed as window.__DRAWIO_EDITOR_URL in the iframe; pass the same value to createServer.
+ * @param {string} [options.drawioBaseUrl] - The draw.io editor "Open in draw.io" opens (DRAWIO_BASE_URL, see editorLinkBase). Exposed as window.__DRAWIO_EDITOR_URL in the iframe, and the viewer of Share > Copy link (viewerLinkBase) as window.__DRAWIO_VIEWER_URL; pass the same value to createServer.
  * @param {string} [options.semanticJs] - The semantic engine as a classic script (bundleSemanticEngine in src/semantic-bundle.js), inlined so the viewer lays out a create_semantic_diagram description while it streams, and previews Mermaid, PlantUML and CSV with the server's conversion (shared/convert). Pass it when that tool is offered or a format is converted; without it the diagram shows when the result arrives.
  * @param {string[]} [options.convertFormats] - The formats create_diagram converts on the server (resolveConvertFormats); pass the same list to createServer. The viewer previews them with the same conversion.
  * @returns {string} Self-contained HTML string.
@@ -125,6 +168,7 @@ export function buildHtml(appWithDepsJs, pakoDeflateJs, mermaidJs, options)
   var buildId = (options && options.buildId) || "unknown";
   // The URL comes from the environment: never let it close the script element
   var editorUrlJs = JSON.stringify(editorLinkBase(options && options.drawioBaseUrl)).replace(/</g, "\\u003C");
+  var viewerUrlJs = JSON.stringify(viewerLinkBase(options && options.drawioBaseUrl)).replace(/</g, "\\u003C");
 
   // libavoid-js (obstacle-avoiding orthogonal edge router). libavoid.min.js
   // is the pure-JS Emscripten build from drawio-dev js/libavoid-js/ — a
@@ -423,8 +467,8 @@ export function buildHtml(appWithDepsJs, pakoDeflateJs, mermaidJs, options)
         max-width: none !important;
       }
 
-      /* The toolbar is a row of groups (.group): the tools, zoom, open, copy
-         and export, layout, fullscreen and expand, help. Each group is a
+      /* The toolbar is a row of groups (.group): the tools, zoom, open and
+         share, layout, fullscreen and expand, help. Each group is a
          pill, a rounded frame around its buttons, and a small gap sets the
          pills apart; a group with no button shown is left out (.empty,
          updateToolbarGroups). The pills are 34 px tall, so the toolbar's
@@ -538,7 +582,7 @@ export function buildHtml(appWithDepsJs, pakoDeflateJs, mermaidJs, options)
         cursor: default;
       }
       /* Tight toolbar: the chip's label goes first, before "Open in draw.io"
-         and "Copy" lose theirs (fitToolbarLabels) */
+         and "Share" lose theirs (fitToolbarLabels) */
       #toolbar.chip-compact #fix-layout-btn span {
         display: none;
       }
@@ -547,21 +591,8 @@ export function buildHtml(appWithDepsJs, pakoDeflateJs, mermaidJs, options)
         padding: 0;
         flex-shrink: 0;
       }
-      /* Export and Copy are split buttons: the button does what it did
-         alone, the arrow beside it (shown only when there is an image
-         format) opens a menu of that default and the image formats. The
-         halves meet without a gap, their inner corners square. */
-      #toolbar .split {
-        display: inline-flex;
-        min-width: 0;
-      }
-      #toolbar #export-split,
-      #toolbar.compact .split,
-      #toolbar.compact .split > button {
-        flex-shrink: 0;
-      }
-      /* Icons only: the narrower gap between the pills makes up for the
-         arrows. */
+      /* Icons only: a narrower gap between the pills, so that one row
+         holds them a little longer. */
       #toolbar.compact {
         gap: 4px;
       }
@@ -570,30 +601,14 @@ export function buildHtml(appWithDepsJs, pakoDeflateJs, mermaidJs, options)
       #toolbar.compact #layout-group {
         flex-shrink: 0;
       }
-      #toolbar .split.has-menu > button:first-child {
-        border-top-right-radius: 0;
-        border-bottom-right-radius: 0;
-      }
-      #toolbar button.split-arrow,
-      #toolbar.compact button.split-arrow {
-        width: 16px;
-        padding: 0;
-        flex-shrink: 0;
-        border-top-left-radius: 0;
-        border-bottom-left-radius: 0;
-      }
-      #toolbar button.split-arrow svg {
-        width: 12px;
-        height: 12px;
-      }
-      /* While cells are marked, Copy and Export take only them
-         (updateExportButtons): their icons and labels turn the blue of the
-         badge and the arrow tool, and their tooltips say so. */
-      #toolbar .split.for-selection > button {
+      /* While cells are marked, Share takes only them (updateExportButtons):
+         its icon and label turn the blue of the badge and the arrow tool,
+         and its tooltip says so. */
+      #toolbar #share-btn.for-selection {
         color: #0086cc;
       }
       @media (prefers-color-scheme: dark) {
-        #toolbar .split.for-selection > button {
+        #toolbar #share-btn.for-selection {
           color: #4db8ff;
         }
       }
@@ -749,6 +764,88 @@ export function buildHtml(appWithDepsJs, pakoDeflateJs, mermaidJs, options)
         margin: 4px 6px;
         background: var(--color-border, var(--viewer-btn-border));
       }
+      /* The Share menu (shareMenuEntries), grouped as draw.io's Share menu:
+         a caption over each group, each entry with a glyph and a second
+         line, its hint. Where the room above its button is lower than the
+         menu, the hints go (no-hints), and a menu still too high scrolls
+         (openToolbarMenu sets its max-height). */
+      #toolbar-menu.share {
+        width: max-content;
+        max-width: min(300px, calc(100vw - 8px));
+        overflow-y: auto;
+      }
+      #toolbar-menu .menu-group + .menu-group {
+        margin-top: 4px;
+        padding-top: 2px;
+        border-top: 1px solid var(--color-border, var(--viewer-btn-border));
+      }
+      #toolbar-menu .menu-caption {
+        padding: 6px 10px 3px;
+        font-size: 10px;
+        font-weight: 600;
+        line-height: 12px;
+        letter-spacing: 0.05em;
+        text-transform: uppercase;
+        color: var(--color-text-secondary, var(--viewer-btn-fg));
+        opacity: 0.75;
+      }
+      #toolbar-menu button.with-glyph {
+        display: grid;
+        grid-template-columns: 18px minmax(0, 1fr);
+        column-gap: 10px;
+        align-items: center;
+        padding: 5px 10px;
+        line-height: 16px;
+      }
+      #toolbar-menu .menu-glyph {
+        grid-row: 1 / span 2;
+        width: 18px;
+        height: 18px;
+      }
+      #toolbar-menu .menu-glyph svg {
+        display: block;
+        width: 18px;
+        height: 18px;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.8;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+      #toolbar-menu .menu-hint {
+        font-size: 11px;
+        line-height: 14px;
+        white-space: normal;
+        color: var(--color-text-secondary, var(--viewer-btn-fg));
+        opacity: 0.75;
+      }
+      /* Too little room above the button: the hints go but the reason of an
+         entry that can't run. Hidden, a hint stays the entry's description
+         (aria-describedby) for a screen reader. */
+      #toolbar-menu.no-hints button:not([aria-disabled="true"]) .menu-hint {
+        display: none;
+      }
+      /* An entry that can't run now (a link too long, no connection to
+         explore): it stays in the menu and its hint says why. It keeps the
+         focus, so the keyboard reaches the hint too. */
+      #toolbar-menu button[aria-disabled="true"] {
+        cursor: default;
+      }
+      #toolbar-menu button[aria-disabled="true"] .menu-glyph,
+      #toolbar-menu button[aria-disabled="true"] .menu-label {
+        opacity: 0.45;
+      }
+      #toolbar-menu button[aria-disabled="true"]:hover {
+        background: transparent;
+      }
+      #toolbar-menu button[aria-disabled="true"]:focus-visible {
+        background: var(--color-bg-hover, var(--viewer-btn-bg-hover));
+      }
+      @media (pointer: coarse) {
+        #toolbar-menu.share button {
+          min-height: 44px;
+        }
+      }
       /* The questions about the selection, under the badge: a long label
          wraps, and each is tall enough for a finger */
       #toolbar-menu.suggestions {
@@ -804,6 +901,7 @@ export function buildHtml(appWithDepsJs, pakoDeflateJs, mermaidJs, options)
     <script>
       window.__DRAWIO_BUILD = ${JSON.stringify(buildId)};
       window.__DRAWIO_EDITOR_URL = ${editorUrlJs};
+      window.__DRAWIO_VIEWER_URL = ${viewerUrlJs};
       // The last error in this frame, from the first script on, for the help
       // button (viewerDiagLines): a failure nobody sees shows there
       window.__DRAWIO_LAST_ERROR = null;
@@ -851,23 +949,10 @@ export function buildHtml(appWithDepsJs, pakoDeflateJs, mermaidJs, options)
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6"/><path d="M10 14L20 4"/><path d="M19 13v6a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h6"/></svg>
           <span>Open in draw.io</span>
         </button>
-        <div id="copy-split" class="split">
-          <button id="copy-xml-btn" title="Copy diagram XML to clipboard" aria-label="Copy XML">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-            <span id="copy-xml-label">Copy</span>
-          </button>
-          <button id="copy-menu-btn" class="split-arrow" style="display:none" title="More ways to copy" aria-label="More ways to copy" aria-haspopup="menu" aria-expanded="false">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="7 10 12 15 17 10"/></svg>
-          </button>
-        </div>
-        <div id="export-split" class="split" style="display:none">
-          <button id="export-btn" class="icon-only" title="Export as a draw.io file" aria-label="Export">
-            <svg viewBox="0 -960 960 960" aria-hidden="true"><path fill="currentColor" stroke="none" d="M480-320 280-520l56-58 104 104v-326h80v326l104-104 56 58-200 200ZM240-160q-33 0-56.5-23.5T160-240v-120h80v120h480v-120h80v120q0 33-23.5 56.5T720-160H240Z"/></svg>
-          </button>
-          <button id="export-menu-btn" class="split-arrow" style="display:none" title="More ways to export" aria-label="More ways to export" aria-haspopup="menu" aria-expanded="false">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="7 10 12 15 17 10"/></svg>
-          </button>
-        </div>
+        <button id="share-btn" title="Share, copy or export the diagram" aria-label="Share" aria-haspopup="menu" aria-expanded="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 14.5v-11M8.5 7 12 3.5 15.5 7"/><path d="M9 10H7a1.5 1.5 0 0 0-1.5 1.5V19A1.5 1.5 0 0 0 7 20.5h10a1.5 1.5 0 0 0 1.5-1.5v-7.5A1.5 1.5 0 0 0 17 10h-2"/></svg>
+          <span id="share-label">Share</span>
+        </button>
       </div>
       <div id="layout-group" class="group">
         <button id="layout-btn" class="icon-only" style="display:none" title="Layout: as authored" aria-label="Cycle layout">
@@ -1604,11 +1689,7 @@ const toolbarEl  = document.getElementById("toolbar");
 const mermaidPreviewEl = document.getElementById("mermaid-preview");
 const openDrawioBtn  = document.getElementById("open-drawio");
 const fullscreenBtn  = document.getElementById("fullscreen-btn");
-const copyXmlBtn     = document.getElementById("copy-xml-btn");
-const copyMenuBtn    = document.getElementById("copy-menu-btn");
-const exportSplit    = document.getElementById("export-split");
-const exportBtn      = document.getElementById("export-btn");
-const exportMenuBtn  = document.getElementById("export-menu-btn");
+const shareBtn       = document.getElementById("share-btn");
 const toolbarMenuEl  = document.getElementById("toolbar-menu");
 const layoutBtn     = document.getElementById("layout-btn");
 const fixLayoutBtn  = document.getElementById("fix-layout-btn");
@@ -2483,13 +2564,13 @@ function imageFileRequest(format, data, name)
   return { contents: [{ type: "resource", resource: resource }] };
 }
 
-// The image formats the Export and Copy menus offer, from what the host
-// declares (caps, its MCP Apps capabilities) and what the browser can do. A
-// host that lacks something gets no entry for it, and an arrow without
-// entries is hidden: no host is recognized by name. Export needs the
-// host's downloadFile; Copy as Image and Copy as SVG need the host to grant
-// clipboardWrite and the browser to write a ClipboardItem. PNG needs a canvas
-// that an SVG with HTML labels doesn't taint (Editor.useCanvasForExport).
+// The image formats the Share menu offers to export and to copy, from what
+// the host declares (caps, its MCP Apps capabilities) and what the browser
+// can do. A host that lacks something gets no entry for it: no host is
+// recognized by name. Export needs the host's downloadFile; Copy as Image and
+// Copy as SVG need the host to grant clipboardWrite and the browser to write
+// a ClipboardItem. PNG needs a canvas that an SVG with HTML labels doesn't
+// taint (Editor.useCanvasForExport).
 function toolbarMenuFormats(caps, browser)
 {
   var files = [];
@@ -2521,70 +2602,142 @@ function toolbarMenuFormats(caps, browser)
   return { export: files, copy: copy };
 }
 
-// The entries of the Export and Copy menus, in draw.io's words (its Edit
-// menu has Copy, Copy as Image, Copy as SVG; its File menu has Export as,
-// with PNG and SVG among the formats; the files are .drawio, PNG, SVG). The
-// first entry does what a click on the button does and is marked as the
-// default; the image formats (formats, from toolbarMenuFormats) follow. A
-// menu without an image format gets no entries, so its arrow stays hidden:
-// the default alone would only repeat the button. While cells are marked
-// (selected), every entry takes only them and says so.
-function toolbarMenuEntries(formats, selected)
+// The longest link Share > Copy link copies, as draw.io's (EmbedDialog.
+// maxLinkLength): the address bar of Chrome keeps 32 KiB, and mail and chat
+// apps cut long links off. A longer diagram goes as a file or as XML. As in
+// draw.io it counts the whole link, its base with the parameters too.
+var SHARE_LINK_MAX_LENGTH = 32768;
+
+// The link of Share > Copy link for a diagram (xml): base (viewerLinkBase,
+// window.__DRAWIO_VIEWER_URL) with the diagram after the #, compressed as
+// draw.io's #R links (Graph.compress, EditorUi.createLink). A browser sends
+// no hash to a server, so the diagram stays in the link.
+function shareLink(xml, base)
 {
-  function entries(defaultEntry, imageFormats, labels)
-  {
-    if (imageFormats.length == 0)
-    {
-      return [];
-    }
+  var compressed = pako.deflateRaw(encodeURIComponent(xml));
+  var base64 = btoa(Array.from(compressed, function(b) { return String.fromCharCode(b); }).join(""));
 
-    return [defaultEntry].concat(imageFormats.map(function(format)
-    {
-      return { action: format, label: labels[format] };
-    }));
-  }
-
-  if (selected)
-  {
-    return {
-      export: entries({ action: "drawio", label: "Export selection as .drawio", isDefault: true },
-        formats.export, { png: "Export selection as PNG", svg: "Export selection as SVG" }),
-      copy: entries({ action: "xml", label: "Copy selection as XML", isDefault: true },
-        formats.copy, { png: "Copy selection as Image", svg: "Copy selection as SVG" })
-    };
-  }
-
-  return {
-    export: entries({ action: "drawio", label: "Export as .drawio", isDefault: true },
-      formats.export, { png: "Export as PNG", svg: "Export as SVG" }),
-    copy: entries({ action: "xml", label: "Copy as XML", isDefault: true },
-      formats.copy, { png: "Copy as Image", svg: "Copy as SVG" })
-  };
+  return base + "#R" + encodeURIComponent(base64);
 }
 
-// The tooltips and accessible names of Copy and Export and their arrows,
-// by button id. With nothing marked (count 0) they are those of the HTML:
-// both take the whole diagram. While cells are marked they say that only the
-// marked cells go, and how many.
+// The entries of the Share menu, grouped as draw.io's Share menu
+// (Menus.getShareMenuGroups): a caption ({caption}) over Share and Present,
+// then entries {action, label, hint, glyph, disabled}. Share has Copy link
+// (shareLink), Copy as XML, the image formats (formats, from
+// toolbarMenuFormats) and Export where the host saves files; Present has
+// Explore. Copy link and Copy as XML need nothing from the host, so the menu
+// has entries with every host. The labels are those of draw.io (its Edit menu
+// has Copy as Image and Copy as SVG, its File menu Export as). While cells
+// are marked (selected), every entry but Explore takes only them and says so.
+// options: linkLength, the length of the link (longer than
+// SHARE_LINK_MAX_LENGTH, Copy link is disabled and its hint points to Export
+// or Copy as XML); explore, true where a shape has a connection, false where
+// none has (disabled), null where the viewer has no explorer (no Present);
+// lightImages, true where the PNG comes in dark colors (offersLightImages):
+// a PNG can't follow light and dark mode as an SVG does, so Copy as Light
+// Image and Export as Light PNG follow the PNG entries, and the hints say
+// which is which.
+function shareMenuEntries(formats, selected, options)
+{
+  options = options || {};
+  var what = selected ? "Copy selection as " : "Copy as ";
+  var saveAs = selected ? "Export selection as " : "Export as ";
+  var entries = [{ caption: "Share" }];
+  // The link opens draw.io's viewer, whose Edit button opens a copy in
+  // draw.io: nothing edited there comes back to the chat
+  var link = { action: "copy.link", label: selected ? "Copy selection as link" : "Copy link", glyph: "link",
+    hint: "Opens a copy, edits aren't saved back" };
+
+  if (options.linkLength > SHARE_LINK_MAX_LENGTH)
+  {
+    link.disabled = true;
+    link.hint = "Too large for a link: use " + ((formats.export.length > 0) ? saveAs + ".drawio" : what + "XML");
+  }
+
+  entries.push(link);
+  entries.push({ action: "copy.xml", label: what + "XML", hint: "To paste into draw.io", glyph: "copy" });
+
+  var copyLabels = { png: "Image", svg: "SVG" };
+  var copyHints = { png: "A picture to paste anywhere", svg: "A vector image to paste anywhere" };
+
+  if (options.lightImages)
+  {
+    copyHints.png = "In dark colors, as shown";
+  }
+
+  formats.copy.forEach(function(format)
+  {
+    entries.push({ action: "copy." + format, label: what + copyLabels[format], hint: copyHints[format],
+      glyph: "copy" });
+
+    if (format == "png" && options.lightImages)
+    {
+      entries.push({ action: "copy.lightpng", label: what + "Light Image", hint: "In light colors, for light pages",
+        glyph: "copy" });
+    }
+  });
+
+  // Export as .drawio needs what the image formats need: the host's
+  // downloadFile, which always brings SVG
+  if (formats.export.length > 0)
+  {
+    var exportHints = { png: "A picture that opens in draw.io", svg: "A vector image that opens in draw.io" };
+
+    if (options.lightImages)
+    {
+      exportHints.png = "In dark colors, opens in draw.io";
+    }
+
+    entries.push({ action: "export.drawio", label: saveAs + ".drawio", hint: "A file to edit in draw.io",
+      glyph: "export" });
+
+    formats.export.forEach(function(format)
+    {
+      entries.push({ action: "export." + format, label: saveAs + format.toUpperCase(), hint: exportHints[format],
+        glyph: "export" });
+
+      if (format == "png" && options.lightImages)
+      {
+        entries.push({ action: "export.lightpng", label: saveAs + "Light PNG",
+          hint: "In light colors, opens in draw.io", glyph: "export" });
+      }
+    });
+  }
+
+  if (options.explore != null)
+  {
+    var explore = { action: "present.explore", label: "Explore", hint: "Follow the connections", glyph: "explore" };
+
+    if (!options.explore)
+    {
+      explore.disabled = true;
+      explore.hint = "No shape has a connection";
+    }
+
+    entries.push({ caption: "Present" });
+    entries.push(explore);
+  }
+
+  return entries;
+}
+
+// The tooltip and accessible name of Share, by button id. With nothing
+// marked (count 0) they are those of the HTML: it takes the whole diagram.
+// While cells are marked they say that only the marked cells go, and how
+// many.
 function exportButtonTitles(count)
 {
   if (count == 0)
   {
     return {
-      "copy-xml-btn": { title: "Copy diagram XML to clipboard", label: "Copy XML" },
-      "copy-menu-btn": { title: "More ways to copy", label: "More ways to copy" },
-      "export-btn": { title: "Export as a draw.io file", label: "Export" },
-      "export-menu-btn": { title: "More ways to export", label: "More ways to export" }
+      "share-btn": { title: "Share, copy or export the diagram", label: "Share" }
     };
   }
 
   var shapes = (count == 1) ? "1 shape" : count + " shapes";
 
   return {
-    "copy-xml-btn": { title: "Copy selection (" + shapes + ") as XML", label: "Copy selection as XML" },
-    "copy-menu-btn": { title: "More ways to copy the selection", label: "More ways to copy the selection" },
-    "export-btn": { title: "Export selection (" + shapes + ") as a draw.io file", label: "Export selection" },
-    "export-menu-btn": { title: "More ways to export the selection", label: "More ways to export the selection" }
+    "share-btn": { title: "Share, copy or export the selection (" + shapes + ")", label: "Share selection" }
   };
 }
 
@@ -2734,7 +2887,7 @@ function applyDiagramBackground(xml)
 
 /**
  * Sets the authoritative diagram XML behind "Open in draw.io" and the
- * "Copy XML" button. Mermaid-derived diagrams are wrapped via the bundle's
+ * Share menu's Copy as XML. Mermaid-derived diagrams are wrapped via the bundle's
  * mxMermaidToDrawio.wrapGroup (same code path drawio-dev uses) so the source
  * round-trips on reopen; plain-XML diagrams (currentMermaidText == null) are
  * stored verbatim. The live streamGraph preview is intentionally left
@@ -7729,6 +7882,13 @@ function removeOrphanCells(graph, keepIds)
     if (di >= 0) deferredAnimCellIds.splice(di, 1);
   }
 
+  // Marked cells that are gone leave the selection now, not at the next
+  // commit, so the badge and Share stop saying the selection
+  if (removedIds.some(function(id) { return selectedCellIds.indexOf(id) >= 0; }))
+  {
+    refreshSelectionHighlights();
+  }
+
   return removedIds;
 }
 
@@ -9740,7 +9900,6 @@ function finalizeStreamingView(xml, opts)
   document.getElementById('zoom-out-btn').style.display = '';
   document.getElementById('zoom-fit-btn').style.display = '';
   document.getElementById('expand-btn').style.display = '';
-  updateToolbarMenus();
 
   // Layout button: shown for diagrams where re-layout is meaningful —
   // explicit verticalFlow/horizontalFlow postLayout, or any mermaid
@@ -12563,7 +12722,7 @@ function resetOpenFallbackLabels()
   document.getElementById('open-fallback-copy-xml').textContent = 'Copy XML';
 }
 
-// Copies as the Copy button does (a textarea and the copy command), within
+// Copies as Share > Copy as XML does (a textarea and the copy command), within
 // the click; the label says whether it worked. Where it didn't, the field
 // keeps the link selected, to copy by hand.
 function copyFromOpenFallback(btn, text, label)
@@ -12807,8 +12966,9 @@ function selectionDiagramXml(graph, cells, pageXml)
 // (selectionExportCells) as a diagram of their own named selection; else
 // the whole diagram as the viewer shows it (currentXml, so a Mermaid diagram
 // keeps its source), named diagram. Null when there is nothing to take, or
-// when the marked cells can't be taken: then nothing is copied or saved,
-// rather than the whole diagram while the button says the selection.
+// when the marked cells can't be taken or none of them is left in the
+// diagram: then nothing is copied or saved, rather than the whole diagram
+// while the button says the selection.
 function exportSubject()
 {
   if (!currentXml)
@@ -12827,7 +12987,9 @@ function exportSubject()
 
     if (cells == null)
     {
-      return { cells: null, xml: currentXml, name: 'diagram' };
+      console.log('[export] none of the marked cells is in the diagram');
+
+      return null;
     }
 
     return { cells: cells, xml: selectionDiagramXml(streamGraph, cells, currentXml), name: 'selection' };
@@ -12840,9 +13002,9 @@ function exportSubject()
   }
 }
 
-// The tooltips, accessible names and color of Copy and Export follow the
-// selection (exportButtonTitles): they say whether the whole diagram goes or
-// only the marked cells. Run whenever the selection changes.
+// The tooltip, accessible name and color of Share follow the selection
+// (exportButtonTitles): they say whether the whole diagram goes or only the
+// marked cells. Run whenever the selection changes.
 function updateExportButtons()
 {
   var count = selectedCellIds.length;
@@ -12859,15 +13021,7 @@ function updateExportButtons()
     }
   }
 
-  ['copy-split', 'export-split'].forEach(function(id)
-  {
-    var split = document.getElementById(id);
-
-    if (split != null)
-    {
-      split.classList.toggle('for-selection', count > 0);
-    }
-  });
+  shareBtn.classList.toggle('for-selection', count > 0);
 
   // An open menu lists the entries of when it was opened
   if (openMenuBtn != null)
@@ -12876,34 +13030,76 @@ function updateExportButtons()
   }
 }
 
-// The Copy button, and the default entry of its menu: the diagram's XML, or
-// the marked cells' (exportSubject)
+// Copies text as the user's copy does (a textarea and execCommand), which
+// needs no clipboard permission from the host. execCommand answers false (or
+// throws) where the browser copied nothing, and Share then says Copy failed,
+// as the Copy buttons of the open fallback do.
+function copyText(text)
+{
+  var ta = document.createElement("textarea");
+  ta.value = text;
+  ta.style.position = "fixed";
+  ta.style.left = "-9999px";
+  document.body.appendChild(ta);
+  ta.select();
+  var copied = false;
+
+  try
+  {
+    copied = document.execCommand("copy");
+  }
+  catch (e)
+  {
+    console.log('[share] copy failed', e && e.message);
+  }
+
+  document.body.removeChild(ta);
+  showCopied(!copied);
+}
+
+// Share > Copy as XML: the diagram's XML, or the marked cells'
+// (exportSubject)
 function copyXml()
 {
   var subject = exportSubject();
 
   if (subject == null) return;
 
-  var ta = document.createElement("textarea");
-  ta.value = subject.xml;
-  ta.style.position = "fixed";
-  ta.style.left = "-9999px";
-  document.body.appendChild(ta);
-  ta.select();
-  document.execCommand("copy");
-  document.body.removeChild(ta);
-  showCopied();
+  copyText(subject.xml);
 }
 
-copyXmlBtn.addEventListener("click", copyXml);
-
-function showCopied()
+// The link of Share > Copy link (shareLink) for the diagram, or for the
+// marked cells (exportSubject); null when there is nothing to take
+function currentShareLink()
 {
-  var label = document.getElementById('copy-xml-label');
+  var subject = exportSubject();
+
+  return (subject != null) ? shareLink(subject.xml, window.__DRAWIO_VIEWER_URL) : null;
+}
+
+// Share > Copy link: draw.io's viewer with the diagram in the link. The menu
+// disables it when the link is too long (SHARE_LINK_MAX_LENGTH).
+function copyLink()
+{
+  var link = currentShareLink();
+
+  if (link == null || link.length > SHARE_LINK_MAX_LENGTH) return;
+
+  copyText(link);
+}
+
+// Share says Copied! for 2 seconds after a copy, or Copy failed (failed)
+var copiedTimer = null;
+
+function showCopied(failed)
+{
+  var label = document.getElementById('share-label');
+
   if (label != null)
   {
-    label.textContent = 'Copied!';
-    setTimeout(function() { label.textContent = 'Copy'; }, 2000);
+    label.textContent = failed ? 'Copy failed' : 'Copied!';
+    clearTimeout(copiedTimer);
+    copiedTimer = setTimeout(function() { label.textContent = 'Share'; }, 2000);
   }
 }
 
@@ -12921,8 +13117,8 @@ function saveFile(request)
   });
 }
 
-// The Export button, and the default entry of its menu: the diagram, or
-// the marked cells (exportSubject)
+// Share > Export as .drawio: the diagram, or the marked cells
+// (exportSubject)
 function exportDrawio()
 {
   var subject = exportSubject();
@@ -12932,9 +13128,7 @@ function exportDrawio()
   saveFile(drawioFileRequest(subject.xml, subject.name));
 }
 
-exportBtn.addEventListener("click", exportDrawio);
-
-// --- Image export (Export and Copy menus) ---
+// --- Image export (Share menu) ---
 
 // The exports run draw.io's own code from the viewer bundle (Graph.getSvg,
 // Editor.exportToCanvas). The Editor lends only its export methods: its
@@ -13022,6 +13216,25 @@ function exportTheme(page, theme)
   return (page.adaptiveColors == 'none') ? 'light' : theme;
 }
 
+// Whether a PNG is transparent: as draw.io's Copy as Image (EditorUi.
+// copyImage) where the diagram has no page color, so the picture takes the
+// page it is pasted on; a page color stays. Copy and Export alike. The menu
+// has no JPEG, which would keep its background.
+function pngTransparent(page)
+{
+  return page.background == null;
+}
+
+// Whether Share offers a light PNG beside the PNG (shareMenuEntries): where
+// the PNG comes in dark colors, in the dark theme (viewerTheme) for a
+// diagram whose colors adapt (exportTheme). A PNG can't follow light and
+// dark mode as the SVG does (light-dark()), so the light one is for light
+// documents.
+function offersLightImages(page, theme)
+{
+  return theme == 'dark' && exportTheme(page, theme) == 'dark';
+}
+
 // The page of the SVG: the diagram's page color, else white for a diagram
 // whose colors don't adapt, so its dark text stays readable on a dark page,
 // else none, so the SVG takes the page it is shown on.
@@ -13054,21 +13267,23 @@ function exportGraphFor(graph, cells)
 }
 
 // The page settings (page, see diagramPage) are passed in: the viewer's
-// graph has none of them. With cells, only those (exportGraphFor).
-function exportPngCanvas(graph, page, callback, error, cells)
+// graph has none of them. Transparent without a page color (pngTransparent).
+// In the colors of theme, light or dark, else as the viewer shows them
+// (viewerTheme). With cells, only those (exportGraphFor).
+function exportPngCanvas(graph, page, callback, error, cells, theme)
 {
   whenFontsReady(function()
   {
     var source = exportGraphFor(graph, cells);
 
     exportEditor(source).exportToCanvas(callback, null, null, page.background, error, null, true,
-      PNG_EXPORT_SCALE, false, page.shadow, exportImageConverter(), source, EXPORT_BORDER,
-      null, false, exportTheme(page, viewerTheme()), (cells != null) ? null : 'diagram', cells);
+      PNG_EXPORT_SCALE, pngTransparent(page), page.shadow, exportImageConverter(), source, EXPORT_BORDER,
+      null, false, exportTheme(page, theme || viewerTheme()), (cells != null) ? null : 'diagram', cells);
   }, 2000);
 }
 
 // The PNG carries the .drawio file in a tEXt chunk, as draw.io writes it.
-function exportPng(graph, page, xml, callback, error, cells)
+function exportPng(graph, page, xml, callback, error, cells, theme)
 {
   exportPngCanvas(graph, page, function(canvas)
   {
@@ -13081,7 +13296,7 @@ function exportPng(graph, page, xml, callback, error, cells)
     {
       error(e);
     }
-  }, error, cells);
+  }, error, cells, theme);
 }
 
 // The SVG carries the .drawio file in its content attribute and, unless its
@@ -13140,9 +13355,10 @@ function exportSvg(graph, page, xml, callback, error, cells)
   }
 }
 
-// The Export menu's PNG and SVG: of the diagram, or of the marked cells
-// (exportSubject)
-function exportImageFile(format)
+// Share > Export as PNG and SVG: of the diagram, or of the marked cells
+// (exportSubject). The PNG in the colors of theme, else as shown
+// (exportPngCanvas).
+function exportImageFile(format, theme)
 {
   var subject = (streamGraph != null) ? exportSubject() : null;
 
@@ -13160,7 +13376,7 @@ function exportImageFile(format)
 
   if (format === 'png')
   {
-    exportPng(streamGraph, currentPage, subject.xml, save, fail, subject.cells);
+    exportPng(streamGraph, currentPage, subject.xml, save, fail, subject.cells, theme);
   }
   else
   {
@@ -13170,8 +13386,9 @@ function exportImageFile(format)
 
 // Runs in the click on the menu entry: the clipboard needs that user
 // gesture, so the PNG is handed over as a promise while it renders. Of the
-// diagram, or of the marked cells (exportSubject).
-function copyPng()
+// diagram, or of the marked cells (exportSubject). In the colors of theme,
+// else as shown (exportPngCanvas).
+function copyPng(theme)
 {
   var subject = (streamGraph != null) ? exportSubject() : null;
 
@@ -13194,7 +13411,7 @@ function copyPng()
           reject(new Error('Empty PNG'));
         }
       }, 'image/png');
-    }, reject, subject.cells);
+    }, reject, subject.cells, theme);
   });
 
   navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]).then(function()
@@ -13245,41 +13462,152 @@ function copySvg()
 
 var openMenuBtn = null;
 
-// What each menu entry (toolbarMenuEntries) runs
+// The shape Explore starts at, as draw.io's (EditorUi.getExploreCell): the
+// first marked shape that has a connection (of a marked line, its source),
+// else the shape with the most connections; null where no shape has one or
+// the viewer has no explorer.
+function exploreCell(graph, ids)
+{
+  if (graph == null || typeof ForceExplorer !== 'function' || ForceExplorer.getConnectionCount == null)
+  {
+    return null;
+  }
+
+  var model = graph.getModel();
+
+  for (var i = 0; i < ids.length; i++)
+  {
+    var cell = model.getCell(ids[i]);
+
+    if (cell != null && model.isEdge(cell))
+    {
+      cell = model.getTerminal(cell, true);
+    }
+
+    if (cell != null && ForceExplorer.getConnectionCount(graph, cell) > 0)
+    {
+      return cell;
+    }
+  }
+
+  var cells = model.getDescendants(model.getRoot());
+  var best = null;
+  var max = 0;
+
+  for (var j = 0; j < cells.length; j++)
+  {
+    var count = ForceExplorer.getConnectionCount(graph, cells[j]);
+
+    if (count > max)
+    {
+      best = cells[j];
+      max = count;
+    }
+  }
+
+  return best;
+}
+
+// The words of the explorer, where the viewer's bundle lacks them (draw.io's
+// resources, dia.txt)
+var EXPLORE_RESOURCES = {
+  back: 'Back',
+  close: 'Close',
+  explore: 'Explore',
+  reset: 'Reset',
+  selectCellsInDiagram: 'Select cells in diagram',
+  zoomIn: 'Zoom In',
+  zoomOut: 'Zoom Out'
+};
+
+// Share > Explore: draw.io's explorer (ForceExplorer, in the viewer's
+// bundle) over the diagram, from exploreCell. It takes the keyboard while it
+// is open, closes with Escape or its close button and then gives the focus
+// back to Share.
+function exploreDiagram()
+{
+  var cell = exploreCell(streamGraph, selectedCellIds);
+
+  if (cell == null) return;
+
+  try
+  {
+    for (var key in EXPLORE_RESOURCES)
+    {
+      if (mxResources.resources[key] == null)
+      {
+        mxResources.resources[key] = EXPLORE_RESOURCES[key];
+      }
+    }
+
+    shareBtn.focus();
+    new ForceExplorer(streamGraph, cell, {});
+  }
+  catch (e)
+  {
+    console.log('[explore] failed', e && e.message);
+  }
+}
+
+// What each Share entry (shareMenuEntries) runs, by its action group.name
 var MENU_ACTIONS = {
+  copy: {
+    link: copyLink,
+    xml: copyXml,
+    png: function() { copyPng(); },
+    lightpng: function() { copyPng('light'); },
+    svg: copySvg
+  },
   export: {
     drawio: exportDrawio,
     png: function() { exportImageFile('png'); },
+    lightpng: function() { exportImageFile('png', 'light'); },
     svg: function() { exportImageFile('svg'); }
   },
-  copy: {
-    xml: copyXml,
-    png: copyPng,
-    svg: copySvg
+  present: {
+    explore: exploreDiagram
   }
 };
 
-function menuEntries()
+// The same by the actions of the entries
+var SHARE_ACTIONS = (function()
 {
-  return toolbarMenuEntries(toolbarMenuFormats(app.getHostCapabilities(), browserExportFeatures()),
-    selectedCellIds.length > 0);
-}
+  var actions = {};
 
-// Shows each arrow only when its menu has entries. Run on connect and when
-// the toolbar appears, since the canvas check of the viewer bundle finishes
-// after it loads.
-function updateToolbarMenus()
-{
-  var entries = menuEntries();
-  var arrows = [[copyMenuBtn, entries.copy], [exportMenuBtn, entries.export]];
-
-  for (var i = 0; i < arrows.length; i++)
+  for (var group in MENU_ACTIONS)
   {
-    var shown = arrows[i][1].length > 0;
-    arrows[i][0].style.display = shown ? '' : 'none';
-    arrows[i][0].parentNode.classList.toggle('has-menu', shown);
+    for (var name in MENU_ACTIONS[group])
+    {
+      actions[group + '.' + name] = MENU_ACTIONS[group][name];
+    }
   }
+
+  return actions;
+})();
+
+// The entries of Share as of now: what the host and the browser allow, the
+// length of the link, whether a shape can be explored and whether the PNG
+// is dark, with a light one beside it
+function shareEntries()
+{
+  var link = currentShareLink();
+  var explore = (typeof ForceExplorer === 'function') ? exploreCell(streamGraph, selectedCellIds) != null : null;
+
+  return shareMenuEntries(toolbarMenuFormats(app.getHostCapabilities(), browserExportFeatures()),
+    selectedCellIds.length > 0, { linkLength: (link != null) ? link.length : 0, explore: explore,
+      lightImages: offersLightImages(currentPage, viewerTheme()) });
 }
+
+// The glyphs of the Share menu, those of draw.io's Share menu in Fusion
+// (Menus.shareMenuGlyphs, TemplateBrowser link): outlines on a 24 grid
+var MENU_GLYPHS = {
+  link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/>' +
+    '<path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
+  copy: '<rect x="8.5" y="8.5" width="12" height="12" rx="1.5"/>' +
+    '<path d="M15.5 8.5V5A1.5 1.5 0 0 0 14 3.5H5A1.5 1.5 0 0 0 3.5 5v9A1.5 1.5 0 0 0 5 15.5h3.5"/>',
+  export: '<path d="M12 4v11M7 10l5 5 5-5M5 19.5h14"/>',
+  explore: '<circle cx="12" cy="12" r="8.5"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/>'
+};
 
 function closeToolbarMenu()
 {
@@ -13291,15 +13619,67 @@ function closeToolbarMenu()
 
   toolbarMenuEl.classList.remove('shown');
   toolbarMenuEl.classList.remove('suggestions');
+  toolbarMenuEl.classList.remove('share');
+  toolbarMenuEl.classList.remove('no-hints');
   toolbarMenuEl.removeAttribute('aria-label');
+  toolbarMenuEl.style.maxHeight = '';
   toolbarMenuEl.innerHTML = '';
 }
 
-// The menu opens above its arrow: the iframe ends below the toolbar. The
+// A menu entry: its label, and where the entry has them, its glyph
+// (MENU_GLYPHS) before it and its hint under it. The hint describes the
+// entry for screen readers, whose name stays the label.
+function toolbarMenuItem(entry, index)
+{
+  var item = document.createElement('button');
+  item.setAttribute('role', 'menuitem');
+
+  if (entry.glyph == null && entry.hint == null)
+  {
+    item.textContent = entry.label;
+
+    return item;
+  }
+
+  item.className = 'with-glyph';
+
+  var glyph = document.createElement('span');
+  glyph.className = 'menu-glyph';
+  glyph.setAttribute('aria-hidden', 'true');
+
+  if (MENU_GLYPHS[entry.glyph] != null)
+  {
+    glyph.innerHTML = '<svg viewBox="0 0 24 24">' + MENU_GLYPHS[entry.glyph] + '</svg>';
+  }
+
+  var label = document.createElement('span');
+  label.className = 'menu-label';
+  label.textContent = entry.label;
+  item.appendChild(glyph);
+  item.appendChild(label);
+
+  if (entry.hint != null)
+  {
+    var hint = document.createElement('span');
+    hint.className = 'menu-hint';
+    hint.id = 'toolbar-menu-hint-' + index;
+    hint.setAttribute('aria-hidden', 'true');
+    hint.textContent = entry.hint;
+    item.appendChild(hint);
+    item.setAttribute('aria-describedby', hint.id);
+  }
+
+  return item;
+}
+
+// The menu opens above its button: the iframe ends below the toolbar. The
 // default entry, what a click on the button does, comes first in bold, set
-// off from the others by a line. options (optional): below, to open under
-// btn, starting at its left edge (the questions under the selection
-// badge); className, for its look; label, its name for screen readers.
+// off from the others by a line. A caption ({caption}) starts a group of
+// the entries after it, under that caption (the Share menu); a disabled
+// entry stays in the menu and keeps the focus, but does nothing. options
+// (optional): below, to open under btn, starting at its left edge (the
+// questions under the selection badge); className, for its look; label, its
+// name for screen readers.
 function openToolbarMenu(btn, entries, actions, options)
 {
   closeToolbarMenu();
@@ -13315,40 +13695,72 @@ function openToolbarMenu(btn, entries, actions, options)
     toolbarMenuEl.setAttribute('aria-label', options.label);
   }
 
+  var parent = toolbarMenuEl;
+
   for (var i = 0; i < entries.length; i++)
   {
-    (function(entry)
+    (function(entry, index)
     {
+      // A group of entries under its caption, named by it for screen readers
+      if (entry.caption != null)
+      {
+        parent = document.createElement('div');
+        parent.className = 'menu-group';
+        parent.setAttribute('role', 'group');
+
+        var caption = document.createElement('div');
+        caption.className = 'menu-caption';
+        caption.id = 'toolbar-menu-caption-' + index;
+        caption.setAttribute('aria-hidden', 'true');
+        caption.textContent = entry.caption;
+        parent.setAttribute('aria-labelledby', caption.id);
+        parent.appendChild(caption);
+        toolbarMenuEl.appendChild(parent);
+
+        return;
+      }
+
       // A line of text, such as the help button's (viewerDiagLines)
       if (entry.info != null)
       {
         var info = document.createElement('div');
         info.className = 'menu-info';
         info.textContent = entry.info;
-        toolbarMenuEl.appendChild(info);
+        parent.appendChild(info);
 
         return;
       }
 
-      var item = document.createElement('button');
-      item.setAttribute('role', 'menuitem');
-      item.textContent = entry.label;
-      item.addEventListener('click', function()
+      var item = toolbarMenuItem(entry, index);
+
+      if (entry.disabled)
       {
+        item.setAttribute('aria-disabled', 'true');
+      }
+
+      item.addEventListener('click', function(e)
+      {
+        if (entry.disabled)
+        {
+          e.stopPropagation();
+
+          return;
+        }
+
         closeToolbarMenu();
         actions[entry.action]();
       });
-      toolbarMenuEl.appendChild(item);
+      parent.appendChild(item);
 
       if (entry.isDefault)
       {
-        item.className = 'default';
+        item.classList.add('default');
         var line = document.createElement('div');
         line.className = 'separator';
         line.setAttribute('role', 'separator');
-        toolbarMenuEl.appendChild(line);
+        parent.appendChild(line);
       }
-    })(entries[i]);
+    })(entries[i], i);
   }
 
   toolbarMenuEl.classList.add('shown');
@@ -13366,12 +13778,35 @@ function openToolbarMenu(btn, entries, actions, options)
   }
   else
   {
+    // Less room above the button than the menu needs (Share with files and
+    // the clipboard in a frame of one row): the hints go first, then a menu
+    // still too high scrolls in that room
+    var room = Math.max(rect.top - 8, Math.min(height, 120));
+
+    if (height > room && toolbarMenuEl.querySelector('.menu-hint') != null)
+    {
+      toolbarMenuEl.classList.add('no-hints');
+      width = toolbarMenuEl.offsetWidth;
+      height = toolbarMenuEl.offsetHeight;
+    }
+
+    if (height > room)
+    {
+      toolbarMenuEl.style.maxHeight = room + 'px';
+      height = toolbarMenuEl.offsetHeight;
+    }
+
     var left = Math.min(rect.right - width, window.innerWidth - width - 4);
     toolbarMenuEl.style.left = Math.max(4, left) + 'px';
     toolbarMenuEl.style.top = Math.max(4, rect.top - height - 4) + 'px';
   }
 
-  toolbarMenuEl.firstChild.focus();
+  var first = toolbarMenuEl.querySelector('button');
+
+  if (first != null)
+  {
+    first.focus();
+  }
 }
 
 // The arrows, Home and End move between the entries of an open menu
@@ -13432,16 +13867,21 @@ function toggleToolbarMenu(btn, entries, actions)
   }
 }
 
-exportMenuBtn.addEventListener('click', function(e)
+// Share → its menu (shareEntries): Copy link, Copy and Export, and Explore.
+// The entries are those of when it opens, as the selection, the formats
+// and the length of the link change.
+shareBtn.addEventListener('click', function(e)
 {
   e.stopPropagation();
-  toggleToolbarMenu(exportMenuBtn, menuEntries().export, MENU_ACTIONS.export);
-});
 
-copyMenuBtn.addEventListener('click', function(e)
-{
-  e.stopPropagation();
-  toggleToolbarMenu(copyMenuBtn, menuEntries().copy, MENU_ACTIONS.copy);
+  if (openMenuBtn === shareBtn)
+  {
+    closeToolbarMenu();
+  }
+  else
+  {
+    openToolbarMenu(shareBtn, shareEntries(), SHARE_ACTIONS, { className: 'share' });
+  }
 });
 
 document.addEventListener('click', function(e)
@@ -13995,7 +14435,7 @@ window.addEventListener('resize', function()
   streamFollowNewCells(streamGraph, false);
 });
 
-// Drops the button labels ("Open in draw.io", "Copy", the layout-issues chip)
+// Drops the button labels ("Open in draw.io", "Share", the layout-issues chip)
 // when the toolbar is too narrow to show them whole: a squeezed label ends in
 // an ellipsis (CSS), and this hides the labels instead; narrower still, the
 // icons wrap to a second row. Measured with the labels shown each time:
@@ -14090,14 +14530,8 @@ app.connect().then(function()
 
   var caps = app.getHostCapabilities();
 
+  // Share lists what the host declares (toolbarMenuFormats) when it opens
   console.log('[export] host capabilities', JSON.stringify(caps));
-
-  if (caps != null && caps.downloadFile != null)
-  {
-    exportSplit.style.display = '';
-  }
-
-  updateToolbarMenus();
 });
     </script>
     ${semanticJs
