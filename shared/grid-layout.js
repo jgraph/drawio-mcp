@@ -82,6 +82,11 @@ const KEEP_MARGIN = 0.3;
 // narrower (140 px instead of 160 px at 16 px text).
 const DENSE_MARGIN = 0.02;
 const ICON_SIZE = 60;
+
+// Above this many pairs of an edge to route and a shape or edge it could
+// meet, routeEdges leaves the edges to draw.io (some 2000 edges among 2000
+// shapes still route, in about two seconds).
+const ROUTE_BUDGET = 1e7;
 const HINT_KEYS = ["row", "col", "lane", "note"];
 
 // ─── Styles and labels ───────────────────────────────────────────
@@ -2805,6 +2810,23 @@ function segmentHitsRect(a, b, r, margin)
   return x2 > r.x - margin && x1 < r.x + r.w + margin && y2 > r.y - margin && y1 < r.y + r.h + margin;
 }
 
+// The corners of the box around a line's points.
+function boxOf(points)
+{
+  const a = { x: Infinity, y: Infinity };
+  const b = { x: -Infinity, y: -Infinity };
+
+  for (const p of points)
+  {
+    a.x = Math.min(a.x, p.x);
+    a.y = Math.min(a.y, p.y);
+    b.x = Math.max(b.x, p.x);
+    b.y = Math.max(b.y, p.y);
+  }
+
+  return { a: a, b: b };
+}
+
 // How much two segments run on each other (same line, overlapping), and
 // whether they cross.
 function overlap(a1, a2, b1, b2)
@@ -3019,6 +3041,13 @@ function routeEdges(graph, tree, ctx)
       d: Math.abs(S.x + S.w / 2 - T.x - T.w / 2) + Math.abs(S.y + S.h / 2 - T.y - T.h / 2) });
   }
 
+  // A very big diagram keeps draw.io's own routing: trying each way against
+  // every shape and line before it grows with the square of its size.
+  if (jobs.length * (obstacles.length + jobs.length) > ROUTE_BUDGET)
+  {
+    return { routed: 0, crossings: 0, through: 0 };
+  }
+
   // Short edges first: they take the straight lines, the long ones go
   // around what is there.
   jobs.sort(function(a, b) { return (a.d - b.d) || (a.e.index - b.e.index); });
@@ -3057,6 +3086,19 @@ function routeEdges(graph, tree, ctx)
       let hits = 0;
       let cross = 0;
 
+      // Only the shapes and lines near the way can be in it: a big diagram
+      // would otherwise test every segment against all of them.
+      const box = boxOf(c.points);
+      const nearObstacles = obstacles.filter(function(o)
+      {
+        return segmentHitsRect(box.a, box.b, o.r, 5);
+      });
+      const nearDrawn = drawn.filter(function(d)
+      {
+        return d.box.b.x >= box.a.x - 6 && d.box.a.x <= box.b.x + 6 &&
+          d.box.b.y >= box.a.y - 6 && d.box.a.y <= box.b.y + 6;
+      });
+
       for (let i = 0; i + 1 < c.points.length; i++)
       {
         const a = c.points[i];
@@ -3064,7 +3106,7 @@ function routeEdges(graph, tree, ctx)
 
         cost += (Math.abs(a.x - b.x) + Math.abs(a.y - b.y)) * 0.06;
 
-        for (const o of obstacles)
+        for (const o of nearObstacles)
         {
           // The ends' own shapes and labels are only in the way of the
           // segments that don't touch them (draw.io ends a line that meets
@@ -3080,7 +3122,7 @@ function routeEdges(graph, tree, ctx)
           }
         }
 
-        for (const d of drawn)
+        for (const d of nearDrawn)
         {
           const shared = d.from === job.e.from || d.to === job.e.to;
 
@@ -3134,7 +3176,7 @@ function routeEdges(graph, tree, ctx)
 
     crossings += best.cross;
     through += best.hits;
-    drawn.push({ points: c.points, from: job.e.from, to: job.e.to });
+    drawn.push({ points: c.points, box: boxOf(c.points), from: job.e.from, to: job.e.to });
     useSide(job.e.from, sideOf(c.exit), { out: true, other: job.e.to });
     useSide(job.e.to, sideOf(c.entry), { out: false, other: job.e.from });
 

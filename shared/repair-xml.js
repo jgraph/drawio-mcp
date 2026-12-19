@@ -312,12 +312,23 @@ function repairAttributes(xml, repairs)
     repairs.push("attribute values escaped");
   }
 
-  for (var e = edits.length - 1; e >= 0; e--)
+  // In one pass from the front: splicing each edit into the whole text would
+  // copy it once per edit, which a diagram with thousands of labels makes slow.
+  // A layer's parent can come before a value of its tag that was escaped.
+  edits.sort(function(x, y) { return x.start - y.start; });
+
+  var parts = [];
+  var at = 0;
+
+  for (var e = 0; e < edits.length; e++)
   {
-    xml = xml.substring(0, edits[e].start) + edits[e].text + xml.substring(edits[e].end);
+    parts.push(xml.substring(at, edits[e].start), edits[e].text);
+    at = edits[e].end;
   }
 
-  return xml;
+  parts.push(xml.substring(at));
+
+  return parts.join("");
 }
 
 /**

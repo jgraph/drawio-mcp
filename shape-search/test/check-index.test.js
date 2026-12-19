@@ -40,3 +40,30 @@ test('fails when main\'s index cannot be read, as there is nothing to compare wi
 {
   assert.match(checkIndex('{', indexOf(1000))[0], /main's index is not valid JSON/);
 });
+
+// The style goes into diagrams as it is: a character XML can't hold would make
+// every diagram with that shape one draw.io doesn't open.
+test('fails an entry with a character XML can\'t hold or a size below 0, and passes emoji and tabs', function()
+{
+  const main = indexOf(1000);
+
+  function withEntry(fields)
+  {
+    const entries = JSON.parse(indexOf(1000));
+
+    Object.assign(entries[7], fields);
+
+    return JSON.stringify(entries);
+  }
+
+  for (const fields of [{ style: 'shape=a;\u0001' }, { style: 'fillColor=#fff;\u000C' }, { title: 'Half \uD83D pair' },
+    { tags: 'low \uDC00 half' }, { title: 'end ￾' }, { w: -10 }, { h: -1 }])
+  {
+    const problems = checkIndex(main, withEntry(fields));
+
+    assert.equal(problems.length, 1, JSON.stringify(fields));
+    assert.match(problems[0], /1 of 1000 entries of the new index lack/);
+  }
+
+  assert.deepEqual(checkIndex(main, withEntry({ title: 'Rocket 🚀', tags: 'rocket\tlaunch', w: 0 })), []);
+});

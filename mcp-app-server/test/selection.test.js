@@ -512,3 +512,25 @@ test("a label's control and direction characters are left out, and its double qu
   // Joiners shape some scripts and emoji, and stay
   assert.equal(selectionSuggestions([node("می‌خواهم")])[0], "Explain “می‌خواهم”");
 });
+
+test("cells whose ids are also properties of every object are selected like any other", function()
+{
+  const root = new MxCell("0");
+  const layer = new MxCell("1");
+  const model = new MxGraphModel(root);
+
+  model.add(root, layer);
+
+  const cells = ["constructor", "toString", "__proto__", "valueOf"].map(function(id)
+  {
+    const cell = new MxCell(id, "Cell " + id, "rounded=1;");
+
+    cell.vertex = true;
+    model.add(layer, cell);
+
+    return cell;
+  });
+
+  assert.deepEqual(describeSelection(model, cells).selection.map(function(entry) { return entry.id; }),
+    ["constructor", "toString", "__proto__", "valueOf"]);
+});
