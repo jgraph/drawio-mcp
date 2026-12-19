@@ -431,3 +431,12 @@ test("a circle or cross next to the diagram's edge is part of the arrow, not of 
     assert.deepEqual(values, ["A", "m"], line);
   }
 });
+
+test("the stereotype after an activity's action is not part of its text", async () =>
+{
+  const r = await convertSource("plantuml",
+    "@startuml\nstart\n:Receive; <<input>>\n:two\nlines; <<save>>\nstop\n@enduml");
+  const values = [...r.xml.matchAll(/value="([^"]*)"/g)].map((m) => m[1]).filter((v) => v !== " ");
+
+  assert.deepEqual(values, ["Receive", "two&lt;br&gt;lines"]);
+});
