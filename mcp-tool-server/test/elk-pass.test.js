@@ -309,3 +309,25 @@ test("getCellStyle resolves named styles, numbers and none", function ()
   assert.equal(styleOf("notAStyle;html=1;").shape, "label");
   assert.equal(styleOf("constructor;html=1;").shape, "label");
 });
+
+test("a label with a raw > is laid out as with &gt;", needsElk, async function ()
+{
+  function chart(label)
+  {
+    return '<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>' +
+      ["a", "b", "c"].map(function (id)
+      {
+        return '<mxCell id="' + id + '" value="' + (id === "b" ? label : id) + '" style="html=1;" vertex="1" parent="1">' +
+          '<mxGeometry x="40" y="40" width="140" height="60" as="geometry"/></mxCell>';
+      }).join("") +
+      '<mxCell id="e1" edge="1" parent="1" source="a" target="b"><mxGeometry relative="1" as="geometry"/></mxCell>' +
+      '<mxCell id="e2" edge="1" parent="1" source="b" target="c"><mxGeometry relative="1" as="geometry"/></mxCell>' +
+      "</root></mxGraphModel>";
+  }
+
+  const raw = await layoutXml(chart("Retries > 3?"));
+  const escaped = await layoutXml(chart("Retries &gt; 3?"));
+
+  assert.notEqual(raw, chart("Retries > 3?"));
+  assert.equal(raw.replace("Retries > 3?", "Retries &gt; 3?"), escaped);
+});
