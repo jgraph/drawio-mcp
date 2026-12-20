@@ -1,5 +1,12 @@
 # Changelog
 
+## MCP App Server 1.15.0 (20 December 2026)
+
+- Explore only where it helps: `create_diagram` and `create_semantic_diagram` take an optional `explore` (for mind maps, flowcharts and trees), and only a diagram made with `explore: true` offers Present > Explore in the viewer's Share menu. A call without it gets the Share menu without Explore; any other value leaves Explore out too, and the diagram is made as before ([#169](https://github.com/jgraph/drawio-mcp/pull/169)).
+- PlantUML: words in a note, an action of several lines or a message (`note … package contents are checked`, `Done. (see log)`) no longer turn a sequence or activity diagram into a component or use case diagram, so it is converted again instead of left to the viewer. A use case actor written `:Name:`, a `<style>` block, a one-line `title`, a colon in a use case's name and an element named `Note` or `Legend` keep the diagram's family ([#167](https://github.com/jgraph/drawio-mcp/pull/167), [#168](https://github.com/jgraph/drawio-mcp/pull/168)).
+- Mermaid: the properties of a link with an id (`A e1@--> B` then `e1@{ animate: true }`) no longer draw an extra box `e1` ([#166](https://github.com/jgraph/drawio-mcp/pull/166)).
+- The MCP Registry entry (`io.draw/mcp`) lists the tool server `@drawio/mcp` 1.15.1, as before.
+
 ## MCP App Server 1.14.0 (19 December 2026)
 
 - One Share menu in the viewer: the Copy and Export buttons become one Share button with a menu like draw.io's own, each entry with a second line that says what it does. New in it: Copy link, a link to draw.io's viewer that holds the diagram after the `#` (opens a copy, edits aren't saved back; greyed out over draw.io's link limit), and Explore, draw.io's explorer that follows the connections from a marked shape or the most connected one. Copy as Image and Export as PNG are transparent where the diagram has no page color; in dark mode, Copy as Light Image and Export as Light PNG give the picture in light colors. With shapes marked, every entry but Explore takes only those. Open in draw.io stays its own button ([#156](https://github.com/jgraph/drawio-mcp/pull/156)).
