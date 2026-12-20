@@ -676,7 +676,8 @@ export function sequenceToXml(model)
 
     if (e.both)
     {
-      style += "startArrow=block;startFill=1;startSize=8;";
+      // the start's own head (PlantUML's `o->o`, `x->`, `<<->>`), a filled one where the source names none
+      style += (heads[e.start] || heads.block).replace(/end/g, "start");
     }
 
     const id = ids.take("msg" + (cells.filter(function(c) { return c.edge; }).length + 1));

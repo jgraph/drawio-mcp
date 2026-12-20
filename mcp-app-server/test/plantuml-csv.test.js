@@ -420,18 +420,6 @@ test("a PlantUML or CSV conversion that settles after the tool result or the str
   assert.equal(r.inFlight(), false);
 });
 
-test("a circle or cross next to the diagram's edge is part of the arrow, not of a participant", async () =>
-{
-  for (const line of ["A ->o] : m", "A ->x] : m", "A <->o] : m", "A ->o? : m",
-    "[o-> A : m", "[o->o A : m", "[x<- A : m", "?o-> A : m"])
-  {
-    const r = await convertSource("plantuml", "@startuml\nparticipant A\n" + line + "\n@enduml");
-    const values = [...r.xml.matchAll(/value="([^"]*)"/g)].map((m) => m[1]);
-
-    assert.deepEqual(values, ["A", "m"], line);
-  }
-});
-
 test("the stereotype after an activity's action is not part of its text", async () =>
 {
   const r = await convertSource("plantuml",

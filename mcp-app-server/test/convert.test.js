@@ -359,6 +359,62 @@ test("a PlantUML syntax error names its line and how to fix it", async function(
   }
 });
 
+// The style of a diagram's one message, by its label "m"
+async function messageStyle(line)
+{
+  const r = await convertSource("plantuml", "@startuml\nparticipant A\nparticipant B\n" + line + "\n@enduml");
+  const edge = /<mxCell [^>]*value="m"[^>]*style="([^"]*)"/.exec(r.xml);
+
+  assert.notEqual(edge, null, line);
+
+  return edge[1];
+}
+
+test("a circle or cross next to the diagram's edge is part of the arrow, not of a participant", async function()
+{
+  for (const line of ["A ->o] : m", "A ->x] : m", "A <->o] : m", "A ->o? : m",
+    "[o-> A : m", "[o->o A : m", "[x<- A : m", "?o-> A : m"])
+  {
+    const r = await convertSource("plantuml", "@startuml\nparticipant A\n" + line + "\n@enduml");
+    const values = [...r.xml.matchAll(/value="([^"]*)"/g)].map(function(m)
+    {
+      return m[1];
+    });
+
+    assert.deepEqual(values, ["A", "m"], line);
+  }
+});
+
+test("a circle, cross or open head at the start of a PlantUML arrow is drawn at its start", async function()
+{
+  const cases = [
+    ["[o-> A : m", /startArrow=oval;startFill=0;/, /endArrow=block;/],
+    ["?o-> A : m", /startArrow=oval;startFill=0;/, /endArrow=block;/],
+    ["[x-> A : m", /startArrow=cross;/, /endArrow=block;/],
+    ["A o->o B : m", /startArrow=oval;startFill=0;/, /endArrow=oval;/],
+    ["A o-> B : m", /startArrow=oval;startFill=0;/, /endArrow=block;/],
+    ["A x->o B : m", /startArrow=cross;/, /endArrow=oval;/],
+    ["A o->o] : m", /startArrow=oval;startFill=0;/, /endArrow=oval;/],
+    ["A <<->> B : m", /startArrow=open;startFill=0;/, /endArrow=open;/],
+    ["A <->o B : m", /startArrow=block;startFill=1;/, /endArrow=oval;/],
+    ["A <-> B : m", /startArrow=block;startFill=1;/, /endArrow=block;/]
+  ];
+
+  for (const [line, start, end] of cases)
+  {
+    const style = await messageStyle(line);
+
+    assert.match(style, start, line);
+    assert.match(style, end, line);
+  }
+
+  // one head alone: no start arrow, as before
+  for (const line of ["A -> B : m", "A ->o B : m", "A <- B : m", "A x<- B : m", "[-> A : m", "A ->] : m"])
+  {
+    assert.doesNotMatch(await messageStyle(line), /startArrow=/, line);
+  }
+});
+
 test("PlantUML lines the converter doesn't draw are named in a warning", async function()
 {
   const r = await convertSource("plantuml", "@startuml\nskinparam monochrome true\n!theme plain\nA -> B: hi\n@enduml");
