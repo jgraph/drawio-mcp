@@ -1244,7 +1244,8 @@ async function runPng(cdp, fullFile, shots)
 {
   var page = await openPage(cdp, pathToFileURL(fullFile).href);
 
-  if (await page.evaluate(render, EXPORT_XML) !== true)
+  // asked for Explore, so the dark menu is checked whole, Present too
+  if (await page.evaluate(render, EXPORT_XML, false, true) !== true)
   {
     return null;
   }
