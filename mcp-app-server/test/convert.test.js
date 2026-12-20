@@ -275,6 +275,16 @@ test("a stray quote in Mermaid text doesn't swallow the lines after it", async f
   assert.match(cell(label.xml, "A"), /value="line one&lt;br&gt;line two"/);
 });
 
+test("the properties of a Mermaid link with an id don't draw a node", async function()
+{
+  const r = await convertSource("mermaid", "flowchart LR\n A e1@-->|go| B\n B e2@~~~ C\n" +
+    " e1@{ animate: true }\n e2@{ curve: linear }");
+
+  assert.equal(r.stats.nodes, 3);
+  assert.doesNotMatch(r.xml, /value="e[12]"/);
+  assert.match(cell(r.xml, "A-B"), /value="go"/);
+});
+
 // ── PlantUML ──
 
 test("a PlantUML sequence diagram keeps its participants, boxes, numbers, groups and notes", async function()
