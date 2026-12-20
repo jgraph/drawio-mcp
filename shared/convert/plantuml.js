@@ -1018,7 +1018,8 @@ function parseSequence(lines, partial)
       }
 
       events.push({ type: "message", from: msg.from, to: msg.to, label: msg.label, dotted: msg.dotted, head: msg.head,
-        both: msg.both, color: msg.color, bold: msg.bold, activate: msg.activate, deactivate: msg.deactivate, line: st.line });
+        both: msg.both, start: msg.start, color: msg.color, bold: msg.bold, activate: msg.activate, deactivate: msg.deactivate,
+        line: st.line });
 
       if (msg.activate)
       {
@@ -1179,6 +1180,7 @@ function readMessage(m, st, nameOf)
   const startPart = (/^[ox]?(<<|<|\\\\|\\|\/\/|\/)?/.exec(plain) || [""])[0];
   let head = endHead ? headOf(endPart) : headOf(startPart);
   let both = false;
+  let start = null;
 
   if (startHead && !endHead)
   {
@@ -1190,12 +1192,15 @@ function readMessage(m, st, nameOf)
   }
   else if (startHead && endHead)
   {
+    // a head at each end, `<->`, or a circle or cross at the start, `[o->`,
+    // `A x->o B`: the start's own, as the end's
     both = true;
     head = headOf(endPart);
+    start = headOf(startPart);
   }
 
   return {
-    from: from, to: to, label: label(text), dotted: dotted, head: head, both: both, color: color, bold: bold,
+    from: from, to: to, label: label(text), dotted: dotted, head: head, both: both, start: start, color: color, bold: bold,
     activate: /\+\+/.test(marks), deactivate: /--/.test(marks), create: /\*\*/.test(marks), destroy: /!!/.test(marks)
   };
 }
