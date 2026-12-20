@@ -10,7 +10,7 @@ import { execSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { readReference } from "./references.js";
-import { buildHtml, processAppBundle, processMermaidBundle, processElkBundle, createServer, clientUiState, resolveSemanticTypes, resolveConvertFormats } from "./shared.js";
+import { buildHtml, processAppBundle, processMermaidBundle, processElkBundle, createServer, clientUiState, discoversWithoutUi, resolveSemanticTypes, resolveConvertFormats } from "./shared.js";
 import { bundleSemanticEngine, VIEWER_GLOBALS } from "./semantic-bundle.js";
 import { resolveIconServiceUrl } from "../../shared/icon-search.js";
 import { libavoidUrls } from "./libavoid-versions.js";
@@ -411,12 +411,38 @@ async function startStreamableHTTPServer()
   });
   const handleModern = toNodeHandler(modernHandler);
 
-  app.all("/mcp", async function(req, res)
+  /**
+   * Whether a request names its protocol in its own envelope, so it is MCP
+   * 2026-07-28. Not a client that connects without saying it renders the app
+   * (discoversWithoutUi), nor a request whose URL can't be read, such as one
+   * with a malformed Host header, which the 2025-era transport answers (400).
+   */
+  async function isModernRequest(req)
+  {
+    if (req.method !== "POST" || discoversWithoutUi(req.body))
+    {
+      return false;
+    }
+
+    let request;
+
+    try
+    {
+      request = await toWebRequest(req, req.body);
+    }
+    catch (e)
+    {
+      return false;
+    }
+
+    return !(await isLegacyRequest(request, req.body));
+  }
+
+  async function answerMcp(req, res)
   {
     const method = req.body && req.body.method;
 
-    // A request that names its protocol in its own envelope is MCP 2026-07-28
-    if (req.method === "POST" && !(await isLegacyRequest(await toWebRequest(req, req.body), req.body)))
+    if (await isModernRequest(req))
     {
       const modernStart = Date.now();
       console.log(`[req] ${req.method} method=${method || "(none)"} session=modern accept=${req.headers["accept"] || ""}`);
@@ -476,12 +502,15 @@ async function startStreamableHTTPServer()
       server.close().catch(function() {});
     });
 
-    try
-    {
-      await server.connect(transport);
-      await transport.handleRequest(req, res, req.body);
-    }
-    catch (error)
+    await server.connect(transport);
+    await transport.handleRequest(req, res, req.body);
+  }
+
+  app.all("/mcp", function(req, res)
+  {
+    // Express 4 doesn't catch a rejected handler, and Node ends the process
+    // on a rejection nobody handles, so every error has to end here
+    answerMcp(req, res).catch(function(error)
     {
       console.error("MCP error:", error);
 
@@ -494,7 +523,7 @@ async function startStreamableHTTPServer()
           id: null,
         });
       }
-    }
+    });
   });
 
   const httpServer = app.listen(port, host, function()

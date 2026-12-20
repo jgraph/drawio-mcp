@@ -23,12 +23,13 @@
  */
 
 import { DurableObject } from "cloudflare:workers";
-import { createServer, clientUiState } from "./shared.js";
+import { createServer, clientUiState, discoversWithoutUi } from "./shared.js";
 import { resolveIconServiceUrl } from "../../shared/icon-search.js";
 import {
   createMcpHandler,
   isInitializeRequest,
   isLegacyRequest,
+  CLIENT_INFO_META_KEY,
   LATEST_PROTOCOL_VERSION,
   WebStandardStreamableHTTPServerTransport,
 } from "@modelcontextprotocol/server";
@@ -267,9 +268,18 @@ async function handleMcp(request, env, debug)
     return (m && m.method) || "response";
   }).join(",");
 
+  // A client that connects without saying it renders the app is kept on the
+  // 2025-era protocol. The log names it, to see which hosts declare nothing.
+  const sentToSession = discoversWithoutUi(body);
+
+  if (sentToSession)
+  {
+    log(`[no-ui] server/discover client=${JSON.stringify(body.params._meta[CLIENT_INFO_META_KEY] || null).slice(0, 200)}`);
+  }
+
   // A request that names its protocol in its own envelope is MCP 2026-07-28;
   // everything else, malformed bodies included, is answered as 2025-era.
-  if (body !== undefined && !(await isLegacyRequest(request, body)))
+  if (body !== undefined && !sentToSession && !(await isLegacyRequest(request, body)))
   {
     log(`[rpc] ${request.method} ${rpcMethod} session=modern`);
 

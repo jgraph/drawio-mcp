@@ -15079,6 +15079,29 @@ export function clientRendersUi(capabilities, clientInfo)
 }
 
 /**
+ * Whether a message is an MCP 2026-07-28 client asking what the server speaks
+ * (`server/discover`) without declaring that it renders the app. The HTTP
+ * entries answer it as 2025-era, with the 400 that every such client got
+ * before they spoke the new protocol, and it goes on with `initialize`. Some
+ * hosts render without declaring it (Claude.ai), and only a session ties their
+ * fetch of the app to a later tool call (uiSession); on the new protocol they
+ * would get the "open in draw.io" link with every diagram they show.
+ *
+ * A malformed envelope is left to the new protocol, which says what is wrong.
+ *
+ * @param {*} message - the parsed body of the request
+ */
+export function discoversWithoutUi(message)
+{
+  const params = message != null && message.method === "server/discover" ? message.params : null;
+  const envelope = params != null ? params._meta : null;
+  const capabilities = envelope != null ? envelope[CLIENT_CAPABILITIES_META_KEY] : null;
+
+  return capabilities != null && typeof capabilities === "object" && !Array.isArray(capabilities) &&
+    clientUiState(capabilities, envelope[CLIENT_INFO_META_KEY]) === "none";
+}
+
+/**
  * clientUiState for the client a request came from. Under MCP 2026-07-28 every
  * request carries the client's capabilities and name (`ctx.mcpReq.envelope`);
  * before it, they are the ones the client sent this server in `initialize`.
@@ -15954,7 +15977,7 @@ function cacheHintsFor(cacheScope)
  * @param {string} [options.buildId] - Build identifier (git SHA + timestamp). Echoed back in every tool response as `_buildId` so you can confirm which deploy you're hitting.
  * @param {string} [options.drawioBaseUrl] - The draw.io editor the link for clients without an MCP Apps UI opens (DRAWIO_BASE_URL, see editorLinkBase), added to the CSP's connect and redirect domains. The same value as buildHtml's, which sets "Open in draw.io".
  * @param {string[]} [options.semanticTypes] - The semantic diagram types create_semantic_diagram offers (default SEMANTIC_TYPES_ON); without any, the tool isn't registered. The engine runs without ELK here, so ER schemas of more than 16 tables go on the grid too, whose search stops at a work limit.
- * @param {object} [options.uiSession] - The two "does this client render the app" signals, for a server that lives for one request rather than a whole session (both HTTP entries, the Cloudflare Worker and the Node server, build one per request, so it never sees the client's initialize): `declared` is whether the client declared the UI capability at initialize (clientUiState "renders"), `hidden` whether it declared it but is known not to render (clientUiState "hidden"), and the async `markResourceRead()` / `resourceRead()` record and look up that it fetched the app resource. Omitted, both signals come from the request itself (MCP 2026-07-28, where each one carries the client's capabilities) or from this server instance, which then has to live as long as the session (the stdio server).
+ * @param {object} [options.uiSession] - The two "does this client render the app" signals, for a server that lives for one request rather than a whole session (both HTTP entries, the Cloudflare Worker and the Node server, build one per request, so it never sees the client's initialize): `declared` is whether the client declared the UI capability at initialize (clientUiState "renders"), `hidden` whether it declared it but is known not to render (clientUiState "hidden"), and the async `markResourceRead()` / `resourceRead()` record and look up that it fetched the app resource. Omitted, both signals come from the request itself (MCP 2026-07-28, where each one carries the client's capabilities) or from this server instance, which then has to live as long as the session (the stdio server). Over HTTP, a 2026-07-28 client that declares nothing when it connects is sent to a session instead (discoversWithoutUi).
  * @param {"legacy"|"modern"} [options.era] - The protocol the server is built for, as the SDK passes it to a server factory: "modern" is MCP 2026-07-28, "legacy" (default) the revisions with `initialize` and sessions.
  * @param {"public"|"private"} [options.cacheScope] - Whether a cache shared between callers may keep the lists and the app (MCP 2026-07-28 `cacheScope`). They are the same for everyone, so "public" by default; "private" for a server behind a token.
  * @returns {McpServer}

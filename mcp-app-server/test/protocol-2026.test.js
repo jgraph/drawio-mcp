@@ -1,5 +1,6 @@
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
+import { connect } from "node:net";
 import { spawn } from "node:child_process";
 import { register } from "node:module";
 import { fileURLToPath } from "node:url";
@@ -46,14 +47,15 @@ const { default: worker } = await import("../src/worker.js");
 function workerEnv()
 {
   const calls = [];
+  const flags = new Set();
   const namespace =
   {
     idFromName: function(name) { return name; },
     get: function(id)
     {
       return {
-        markUiResourceRead: async function() { calls.push("mark " + id); },
-        uiResourceRead: async function() { calls.push("read " + id); return false; },
+        markUiResourceRead: async function() { calls.push("mark " + id); flags.add(id); },
+        uiResourceRead: async function() { calls.push("read " + id); return flags.has(id); },
       };
     },
   };
@@ -98,6 +100,13 @@ async function connectWorker(info, capabilities, mode)
   return { client: client, wire: wire, calls: calls };
 }
 
+/** What a client's create_diagram says besides the diagram. */
+async function answerText(client)
+{
+  return (await client.callTool({ name: "create_diagram", arguments: { xml: XML } })).content
+    .slice(1).map(function(c) { return c.text; }).join("\n");
+}
+
 function envelope(extra)
 {
   return Object.assign({ [VERSION_KEY]: VERSION, [CAPABILITIES_KEY]: {}, [INFO_KEY]: { name: "t", version: "1" } }, extra);
@@ -128,7 +137,7 @@ describe("the Worker", function()
 {
   test("serves a 2026-07-28 client without initialize, a session or the Durable Object", async function()
   {
-    const { client, wire, calls } = await connectWorker({ name: "x", version: "1" }, {}, "auto");
+    const { client, wire, calls } = await connectWorker({ name: "x", version: "1" }, UI, "auto");
 
     assert.equal(client.getProtocolEra(), "modern");
 
@@ -159,25 +168,69 @@ describe("the Worker", function()
     await now.client.close();
   });
 
-  test("reads whether the client shows diagrams from each request", async function()
+  test("reads whether the client shows diagrams", async function()
   {
     const notes = {};
 
-    for (const [name, info, capabilities] of [
-      ["renders", { name: "claude", version: "1" }, UI],
-      ["none", { name: "x", version: "1" }, {}],
-      ["hidden", { name: "codex-mcp-client", version: "0.0.0" }, UI]])
+    for (const [name, info, capabilities, era] of [
+      ["renders", { name: "claude", version: "1" }, UI, "modern"],
+      ["none", { name: "x", version: "1" }, {}, "legacy"],
+      ["hidden", { name: "codex-mcp-client", version: "0.0.0" }, UI, "modern"]])
     {
       const { client } = await connectWorker(info, capabilities, "auto");
 
-      notes[name] = (await client.callTool({ name: "create_diagram", arguments: { xml: XML } })).content
-        .slice(1).map(function(c) { return c.text; }).join("\n");
+      assert.equal(client.getProtocolEra(), era, name);
+      notes[name] = await answerText(client);
       await client.close();
     }
 
     assert.doesNotMatch(notes.renders, /app\.diagrams\.net/);
     assert.match(notes.none, /If this client doesn't show the diagram inline[\s\S]*app\.diagrams\.net/);
     assert.match(notes.hidden, /This client doesn't show draw\.io diagrams[\s\S]*app\.diagrams\.net/);
+  });
+
+  test("keeps a client that declares no UI on a session, where fetching the app counts", async function()
+  {
+    const { client, wire, calls } = await connectWorker({ name: "claude-ai", version: "0.1.0" }, {}, "auto");
+
+    assert.deepEqual(wire.slice(0, 2).map(function(w) { return w.method + " " + w.status; }),
+      ["server/discover 400", "initialize 200"]);
+    assert.match(wire[1].session, /^noui-/);
+    assert.match(await answerText(client), /app\.diagrams\.net/);
+    await client.readResource({ uri: APP_URI });
+    assert.doesNotMatch(await answerText(client), /app\.diagrams\.net/);
+    assert.deepEqual(calls.map(function(call) { return call.split(" ")[0]; }), ["read", "mark", "read"]);
+    await client.close();
+  });
+
+  test("sends only a well-formed server/discover without a UI to a session", async function()
+  {
+    const discover = async function(params, headers)
+    {
+      const answer = await raw("server/discover", params, headers);
+
+      return answer.status + " " + (answer.json.error != null ? answer.json.error.message : "discovered");
+    };
+
+    for (const capabilities of [{}, { extensions: null }, { extensions: [] }, { extensions: { "io.modelcontextprotocol/ui": "yes" } },
+      { extensions: { "io.modelcontextprotocol/ui": { mimeTypes: ["text/html"] } } }, JSON.parse("{\"__proto__\":" + JSON.stringify(UI) + "}")])
+    {
+      const answer = await raw("server/discover", { _meta: envelope({ [CAPABILITIES_KEY]: capabilities }) });
+
+      assert.equal(answer.status, 400, JSON.stringify(capabilities));
+      assert.match(answer.json.error.message, /not initialized/, JSON.stringify(capabilities));
+    }
+
+    assert.equal(await discover({ _meta: envelope({ [CAPABILITIES_KEY]: UI }) }), "200 discovered");
+
+    // The new protocol says what is wrong with these
+    for (const meta of [null, "x", {}, { [VERSION_KEY]: VERSION }, envelope({ [CAPABILITIES_KEY]: "ui" }), envelope({ [CAPABILITIES_KEY]: [] })])
+    {
+      const answer = await discover({ _meta: meta });
+
+      assert.match(answer, /^400 /, JSON.stringify(meta));
+      assert.doesNotMatch(answer, /not initialized/, JSON.stringify(meta));
+    }
   });
 
   test("says how long a client may keep the lists and the app", async function()
@@ -301,6 +354,26 @@ function startHttp(env)
   });
 }
 
+/** One POST written by hand, since fetch sets the Host header itself. */
+function rawPost(url, host, token, message)
+{
+  const body = JSON.stringify(message);
+
+  return new Promise(function(resolve, reject)
+  {
+    let answer = "";
+    const socket = connect(Number(new URL(url).port), "127.0.0.1", function()
+    {
+      socket.write(["POST /mcp HTTP/1.1", "Host: " + host, "Authorization: Bearer " + token, "Content-Type: application/json",
+        "Accept: application/json, text/event-stream", "Content-Length: " + Buffer.byteLength(body), "Connection: close", "", body].join("\r\n"));
+    });
+
+    socket.on("data", function(chunk) { answer += chunk; });
+    socket.on("close", function() { resolve(answer); });
+    socket.on("error", reject);
+  });
+}
+
 describe("the Node server", function()
 {
   const TOKEN = "protocol-2026-test-0123456789abcdef";
@@ -332,6 +405,36 @@ describe("the Node server", function()
       await client.close();
     });
   }
+
+  test("keeps a client that declares no UI on a session, where fetching the app counts", async function()
+  {
+    const client = new Client({ name: "claude-ai", version: "0.1.0" }, { capabilities: {}, versionNegotiation: { mode: "auto" } });
+
+    await client.connect(new StreamableHTTPClientTransport(new URL(server.url),
+      { requestInit: { headers: { Authorization: "Bearer " + TOKEN } } }));
+    assert.equal(client.getProtocolEra(), "legacy");
+    assert.match(await answerText(client), /app\.diagrams\.net/);
+    await client.readResource({ uri: APP_URI });
+    assert.doesNotMatch(await answerText(client), /app\.diagrams\.net/);
+    await client.close();
+  });
+
+  test("answers a request whose Host header can't be read, and keeps running", { timeout: 60000 }, async function()
+  {
+    const initialize = { jsonrpc: "2.0", id: 1, method: "initialize",
+      params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } } };
+    const list = { jsonrpc: "2.0", id: 1, method: "tools/list", params: { _meta: envelope() } };
+
+    for (const host of ["[", "a b", "x:99999", "%", "user@h", "h/../x", ""])
+    {
+      for (const message of [initialize, list])
+      {
+        assert.match(await rawPost(server.url, host, TOKEN, message), /^HTTP\/1\.1 400 /, JSON.stringify(host) + " " + message.method);
+      }
+    }
+
+    assert.equal((await fetch(new URL("/health", server.url))).status, 200);
+  });
 
   test("asks a 2026-07-28 client for the token too", async function()
   {
