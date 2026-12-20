@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { repairDiagramXml, leakedArguments } from "../../shared/repair-xml.js";
+import { wellFormedError } from "../../shared/xml-check.js";
 
 const CELLS = '<mxCell id="a" value="A" style="rounded=1;html=1;" vertex="1" parent="1">' +
   '<mxGeometry x="40" y="40" width="140" height="60" as="geometry"/></mxCell>';
@@ -42,6 +43,93 @@ test("a duplicated closing tag, a code fence and prose around the diagram are dr
   assert.equal(repairDiagramXml(MODEL + "</mxGraphModel>").xml, MODEL);
   assert.equal(repairDiagramXml("```xml\n" + MODEL + "\n```").xml, MODEL);
   assert.equal(repairDiagramXml("Here is the diagram: " + MODEL + " Hope it helps.").xml, MODEL);
+});
+
+test("a sentence that names the root tag before the diagram is dropped", function()
+{
+  const file = "<mxfile><diagram>" + MODEL + "</diagram></mxfile>";
+  const cases =
+  [
+    ["Here is the <mxGraphModel> diagram:\n" + MODEL, MODEL],
+    ["Here is the <mxfile> or <mxGraphModel> output:\n" + MODEL, MODEL],
+    ["Here is the <mxGraphModel>\n" + MODEL + "\nHope it helps.", MODEL],
+    ["<mxfile-notes>draft</mxfile-notes>\n" + file, file],
+    ["<mxGraphModelNotes>draft</mxGraphModelNotes>\n" + MODEL, MODEL],
+    ["An empty one is <mxGraphModel/>, this one is full:\n" + MODEL, MODEL],
+    ["<mxGraphModel>\n" + MODEL, MODEL],
+    ["The <mxfile> holds a <diagram>:\n" + file, file],
+  ];
+
+  for (const [input, expected] of cases)
+  {
+    const result = repairDiagramXml(input);
+
+    assert.equal(result.xml, expected, input);
+    assert.deepEqual(result.repairs, ["text around the diagram removed"], input);
+    assert.equal(wellFormedError(result.xml), null, input);
+  }
+});
+
+test("the diagram is found by its first child, a comment or its end tag", function()
+{
+  const commented = MODEL.replace("<root>", "\n  <!-- the cells -->\n  <root>");
+  const spaced = MODEL.replace("<mxGraphModel adaptiveColors=\"auto\">", "<mxGraphModel\n  dx='800'\tdy = \"600\" >");
+  const empty = "<mxGraphModel></mxGraphModel >";
+  const bare = "<mxfile><mxGraphModel>" + MODEL.slice(MODEL.indexOf("<root>")) + "</mxfile>";
+
+  for (const xml of [commented, spaced, empty, bare])
+  {
+    assert.equal(repairDiagramXml(xml).xml, xml);
+    assert.equal(repairDiagramXml("See the <mxGraphModel> below.\n" + xml).xml, xml);
+  }
+
+  // A cut-off mxfile is left as it was: its first page alone would lose the others.
+  const cut = "<mxfile><diagram name=\"A\">" + MODEL + "</diagram><diagram name=\"B\"><mxGraphModel><root>";
+
+  assert.equal(repairDiagramXml(cut).xml, cut);
+  assert.equal(repairDiagramXml("Here is the <mxfile>:\n" + cut).xml, "Here is the <mxfile>:\n" + cut);
+
+  // A cell written straight into the model, without <root>, is still kept with it.
+  const rootless = "<mxGraphModel><mxCell id=\"0\"/></mxGraphModel>";
+
+  assert.equal(repairDiagramXml(rootless + "</content>").xml, rootless);
+});
+
+test("the name of the root tag inside a label keeps the diagram whole", function()
+{
+  const labelled = MODEL.replace('value="A"', 'value="<mxGraphModel> and <mxfile>"');
+  const result = repairDiagramXml("Here it is:\n" + labelled);
+
+  assert.ok(result.xml.startsWith("<mxGraphModel adaptiveColors=\"auto\"><root>"), result.xml.slice(0, 60));
+  assert.ok(result.xml.endsWith("</root></mxGraphModel>"), result.xml.slice(-30));
+  assert.equal(wellFormedError(result.xml), null);
+});
+
+test("thousands of mentions of the root tag are passed over in linear time", function()
+{
+  const inputs =
+  [
+    "<mxGraphModel> ".repeat(50000) + MODEL,
+    "<mxGraphModel>: ".repeat(50000) + "<mxfile-notes>".repeat(50000) + MODEL,
+    "<mxGraphModel><root>".repeat(50000) + "</mxfile>",
+    "<mxfile><diagram>".repeat(50000) + MODEL,
+    '<mxfile a="'.repeat(50000) + MODEL,
+    "<mxGraphModel" + " ".repeat(200000) + MODEL,
+    "<mxGraphModel" + ' a="b"'.repeat(50000) + "\n" + MODEL,
+  ];
+
+  for (const xml of inputs)
+  {
+    const started = Date.now();
+    const result = repairDiagramXml(xml);
+
+    assert.ok(Date.now() - started < 2000, "took " + (Date.now() - started) + " ms");
+    assert.equal(typeof result.xml, "string");
+  }
+
+  assert.equal(repairDiagramXml(inputs[0]).xml, MODEL);
+  assert.equal(repairDiagramXml(inputs[1]).xml, MODEL);
+  assert.equal(repairDiagramXml(inputs[3]).xml, inputs[3]);
 });
 
 test("an mxfile is kept whole, up to its own closing tag", function()

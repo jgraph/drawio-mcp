@@ -4,8 +4,13 @@
 //
 //   1. Text around the diagram — a leaked tool-call parameter tag after it
 //      (`…</mxGraphModel></content>`), a duplicated closing tag, a code fence
-//      or a sentence. Everything outside the first <mxfile> / <mxGraphModel>
-//      element is dropped (a leading XML declaration is kept). The dropped
+//      or a sentence. Everything outside the diagram's <mxfile> /
+//      <mxGraphModel> element is dropped (a leading XML declaration is kept):
+//      the first one whose content starts with its child element, so a
+//      sentence before it that names the element ("Here is the
+//      <mxGraphModel> diagram:") or a tag such as <mxfile-notes> is not taken
+//      for it; one cut off before its end tag leaves the text as it was. The
+//      dropped
 //      tail is returned, since it can hold arguments the model meant to pass
 //      (see leakedArguments).
 //   2. `<` or a stray `&` inside an attribute value — unescaped HTML labels
@@ -67,44 +72,104 @@ function valueEnd(xml, from, quote)
   return -1;
 }
 
+// The start tag of an element that holds a diagram, <mxfile> or
+// <mxGraphModel>: the name ends at white space or `>` (`<mxfile-notes>` is
+// another element), attribute values are in either quote. A value with a `<`
+// in it doesn't count, so no try reads past the next tag.
+var ROOT_START = /<(mxfile|mxGraphModel)(?:[ \t\r\n]+[^\s=\/>"'<]+[ \t\r\n]*=[ \t\r\n]*(?:"[^"<]*"|'[^'<]*'))*[ \t\r\n]*>/g;
+
+// How the content of a diagram's element starts, after white space: with its
+// child element (<diagram> in an <mxfile>, also a bare <mxGraphModel>, and
+// <root> in an <mxGraphModel>), a comment, or its own end tag. A sentence
+// that names the element ("Here is the <mxGraphModel> diagram:") goes on
+// with text.
+var FIRST_CHILD =
+{
+  mxfile: /[ \t\r\n]*<(?:(?:diagram|mxGraphModel)[ \t\r\n\/>]|!--|\/mxfile[ \t\r\n]*>)/y,
+  mxGraphModel: /[ \t\r\n]*<(?:root[ \t\r\n\/>]|!--|\/mxGraphModel[ \t\r\n]*>)/y
+};
+
+var END_TAG =
+{
+  mxfile: /<\/mxfile[ \t\r\n]*>/g,
+  mxGraphModel: /<\/mxGraphModel[ \t\r\n]*>/g
+};
+
 /**
- * Cuts the text down to the first <mxfile> or <mxGraphModel> element. A prefix
- * of only whitespace and an XML declaration, and a suffix of only whitespace,
- * are kept, so a clean document is returned unchanged. Returns the kept text
- * and the dropped suffix.
+ * The end of the element whose start tag begins at start: the position after
+ * its first end tag, or -1.
+ */
+function endOf(xml, name, start)
+{
+  var re = END_TAG[name];
+
+  re.lastIndex = start;
+
+  var found = re.exec(xml);
+
+  return (found != null) ? found.index + found[0].length : -1;
+}
+
+/**
+ * Finds the diagram in the text: the first <mxfile> or <mxGraphModel> element
+ * whose content starts as a diagram's does. Names of the element in a
+ * sentence before it, and elements whose names only start the same, are
+ * passed over. A diagram cut off before its end tag is not found, so the
+ * pages of a cut-off <mxfile> aren't dropped for its first one. Without such
+ * an element, the first element of either name, as before. Returns
+ * {start, end} or null.
+ */
+function findDiagram(xml)
+{
+  var re = new RegExp(ROOT_START.source, "g");
+  var m;
+
+  while ((m = re.exec(xml)) != null)
+  {
+    var child = FIRST_CHILD[m[1]];
+
+    child.lastIndex = m.index + m[0].length;
+
+    if (child.test(xml))
+    {
+      var end = endOf(xml, m[1], m.index);
+
+      return (end !== -1) ? { start: m.index, end: end } : null;
+    }
+  }
+
+  m = /<(mxfile|mxGraphModel)[ \t\r\n\/>]/.exec(xml);
+
+  if (m != null)
+  {
+    var last = endOf(xml, m[1], m.index);
+
+    if (last !== -1)
+    {
+      return { start: m.index, end: last };
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Cuts the text down to the diagram's <mxfile> or <mxGraphModel> element (see
+ * findDiagram). A prefix of only whitespace and an XML declaration, and a
+ * suffix of only whitespace, are kept, so a clean document is returned
+ * unchanged. Returns the kept text and the dropped suffix.
  */
 function trimToDiagram(xml)
 {
-  var file = xml.indexOf("<mxfile");
-  var model = xml.indexOf("<mxGraphModel");
-  var start = -1;
-  var endTag = null;
-
-  if (file !== -1 && (model === -1 || file < model))
-  {
-    start = file;
-    endTag = /<\/mxfile\s*>/g;
-  }
-  else if (model !== -1)
-  {
-    start = model;
-    endTag = /<\/mxGraphModel\s*>/g;
-  }
-
-  var found = null;
-
-  if (start !== -1)
-  {
-    endTag.lastIndex = start;
-    found = endTag.exec(xml);
-  }
+  var found = findDiagram(xml);
 
   if (found == null)
   {
     return { xml: xml, trailing: "" };
   }
 
-  var end = found.index + found[0].length;
+  var start = found.start;
+  var end = found.end;
 
   var prefix = xml.substring(0, start);
   var suffix = xml.substring(end);
