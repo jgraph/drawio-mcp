@@ -1,7 +1,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { SUPPORTED_PROTOCOL_VERSIONS } from "@modelcontextprotocol/sdk/types.js";
+import { SUPPORTED_PROTOCOL_VERSIONS } from "@modelcontextprotocol/server";
 import snippet from "../snippet/mcp_edge.js";
 
 // The edge snippet (snippet/mcp_edge.js) answers the requests whose reply
@@ -19,7 +19,7 @@ const CORS =
 {
   "access-control-allow-origin": "*",
   "access-control-allow-methods": "GET, POST, DELETE, OPTIONS",
-  "access-control-allow-headers": "Content-Type, mcp-session-id, mcp-protocol-version",
+  "access-control-allow-headers": "Content-Type, mcp-session-id, mcp-protocol-version, mcp-method, mcp-name",
   "access-control-expose-headers": "mcp-session-id, mcp-protocol-version",
 };
 const COMPARED_HEADERS = ["content-type", "allow", "mcp-session-id"].concat(Object.keys(CORS));
@@ -147,8 +147,8 @@ const answered =
     headers: Object.assign({ "content-type": "application/json" }, CORS),
   },
   {
-    name: "a 2026-07-28 client's server/discover probe without a session",
-    spec: withoutSession(post({ jsonrpc: "2.0", id: 1, method: "server/discover" }, { "mcp-protocol-version": "2026-07-28" })),
+    name: "a server/discover that names no protocol, without a session",
+    spec: withoutSession(post({ jsonrpc: "2.0", id: 1, method: "server/discover" })),
     status: 400,
     body: "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32000,\"message\":\"Bad Request: Server not initialized\"},\"id\":null}",
     headers: Object.assign({ "content-type": "application/json" }, CORS),
@@ -201,8 +201,30 @@ const answered =
   };
 }));
 
+// What every MCP 2026-07-28 request carries; such a client has no session.
+const ENVELOPE =
+{
+  "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+  "io.modelcontextprotocol/clientCapabilities": {},
+  "io.modelcontextprotocol/clientInfo": { name: "t", version: "1" },
+};
+
+function modern(method, extra)
+{
+  return Object.assign({ jsonrpc: "2.0", method: method, params: { _meta: ENVELOPE } }, extra);
+}
+
 const forwarded =
 [
+  { name: "a 2026-07-28 server/discover", spec: withoutSession(post(modern("server/discover", { id: 1 }), { "mcp-protocol-version": "2026-07-28", "mcp-method": "server/discover" })) },
+  { name: "a 2026-07-28 tools/list", spec: withoutSession(post(modern("tools/list", { id: 1 }), { "mcp-protocol-version": "2026-07-28", "mcp-method": "tools/list" })) },
+  { name: "a 2026-07-28 notification", spec: withoutSession(post(modern("notifications/cancelled"), { "mcp-protocol-version": "2026-07-28" })) },
+  // The Worker rejects each of these, and says why
+  { name: "a 2026-07-28 request without the envelope", spec: withoutSession(post({ jsonrpc: "2.0", id: 1, method: "server/discover" }, { "mcp-protocol-version": "2026-07-28" })) },
+  { name: "a 2026-07-28 envelope without the protocol header", spec: withoutSession(post(modern("tools/list", { id: 1 }))) },
+  { name: "a 2026-07-28 envelope under an older protocol header", spec: withoutSession(post(modern("tools/list", { id: 1 }), { "mcp-protocol-version": "2025-06-18" })) },
+  { name: "a ping with a session and the 2026-07-28 envelope", spec: post(modern("ping", { id: 1 })) },
+  { name: "an envelope whose protocol version is no string", spec: withoutSession(post({ jsonrpc: "2.0", id: 1, method: "tools/list", params: { _meta: { "io.modelcontextprotocol/protocolVersion": null } } })) },
   { name: "initialize", spec: post({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } } }) },
   { name: "tools/list", spec: post({ jsonrpc: "2.0", id: 2, method: "tools/list" }) },
   { name: "a ping naming an unsupported protocol version", spec: post({ jsonrpc: "2.0", id: 1, method: "ping" }, { "mcp-protocol-version": "1999-01-01" }) },

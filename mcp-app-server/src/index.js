@@ -1,9 +1,8 @@
 #!/usr/bin/env node
 
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import { hostHeaderValidation } from "@modelcontextprotocol/sdk/server/middleware/hostHeaderValidation.js";
-import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
+import { createMcpHandler, isInitializeRequest, isLegacyRequest } from "@modelcontextprotocol/server";
+import { serveStdio } from "@modelcontextprotocol/server/stdio";
+import { hostHeaderValidation, NodeStreamableHTTPServerTransport, toNodeHandler, toWebRequest } from "@modelcontextprotocol/node";
 import express from "express";
 import fs from "node:fs";
 import path from "node:path";
@@ -11,7 +10,7 @@ import { execSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { readReference } from "./references.js";
-import { buildHtml, processAppBundle, processMermaidBundle, processElkBundle, createServer, clientUiState, resolveSemanticTypes, resolveConvertFormats } from "./shared.js";
+import { buildHtml, processAppBundle, processMermaidBundle, processElkBundle, createServer, clientUiState, discoversWithoutUi, resolveSemanticTypes, resolveConvertFormats } from "./shared.js";
 import { bundleSemanticEngine, VIEWER_GLOBALS } from "./semantic-bundle.js";
 import { resolveIconServiceUrl } from "../../shared/icon-search.js";
 import { libavoidUrls } from "./libavoid-versions.js";
@@ -223,11 +222,35 @@ console.error("Converted on the server: " + (convertFormats.length > 0 ? convert
 let html = buildHtml(appWithDepsJs, pakoDeflateJs, mermaidJs,
   { viewerJs, elkJs, buildId, libavoidUrls: libavoidScriptUrls, libavoidJs, drawioBaseUrl, semanticJs, plantumlJs, convertFormats });
 
+/**
+ * An MCP server with this process's settings.
+ *
+ * @param {object} options - createServer's options for one request or
+ * connection: the era, the cacheScope and for a 2025-era client the uiSession
+ */
+function createConfiguredServer(options)
+{
+  return createServer(html,
+  {
+    domain: process.env.DOMAIN,
+    xmlReference,
+    mermaidReference,
+    shapeIndex,
+    iconServiceUrl,
+    buildId,
+    drawioBaseUrl,
+    semanticTypes,
+    convertFormats,
+    ...options,
+  });
+}
+
 // --- Sessions ---
 
-// The HTTP transport is stateless (a server per request), so the server that
-// answers a tools/call never saw the client's initialize. The one thing it
-// needs from it, what the client said about the MCP Apps UI (clientUiState),
+// MCP 2026-07-28 has no sessions: each request says what its client can do.
+// This is for the 2025-era protocol. It is served with a server per request,
+// so the one that answers a tools/call never saw the client's initialize. The
+// one thing it needs from it, what the client said about the MCP Apps UI (clientUiState),
 // is written into the session id minted at initialize: the same scheme as the
 // Worker (see mintSessionId in worker.js). Not a credential: a forged id only
 // changes the "open in draw.io" note that client's create_diagram results
@@ -317,7 +340,16 @@ async function startStreamableHTTPServer()
 
   if (allowedHosts)
   {
-    app.use(hostHeaderValidation(allowedHosts));
+    const hostAllowed = hostHeaderValidation(allowedHosts);
+
+    // It answers a refused request itself
+    app.use(function(req, res, next)
+    {
+      if (hostAllowed(req, res))
+      {
+        next();
+      }
+    });
   }
 
   app.use(originValidation(allowedOrigins));
@@ -367,9 +399,64 @@ async function startStreamableHTTPServer()
     res.set("Cache-Control", "no-store").type("text/plain").send("ok");
   });
 
-  app.all("/mcp", async function(req, res)
+  // MCP 2026-07-28: the SDK's handler gives every request a server of its own.
+  // Behind a token, its answers are not for a cache shared between callers.
+  const modernHandler = createMcpHandler(function()
+  {
+    return createConfiguredServer({ era: "modern", cacheScope: auth != null ? "private" : "public" });
+  },
+  {
+    legacy: "reject",
+    onerror: function(err) { console.error("MCP error:", err.message); },
+  });
+  const handleModern = toNodeHandler(modernHandler);
+
+  /**
+   * Whether a request names its protocol in its own envelope, so it is MCP
+   * 2026-07-28. Not a client that connects without saying it renders the app
+   * (discoversWithoutUi), nor a request whose URL can't be read, such as one
+   * with a malformed Host header, which the 2025-era transport answers (400).
+   */
+  async function isModernRequest(req)
+  {
+    if (req.method !== "POST" || discoversWithoutUi(req.body))
+    {
+      return false;
+    }
+
+    let request;
+
+    try
+    {
+      request = await toWebRequest(req, req.body);
+    }
+    catch (e)
+    {
+      return false;
+    }
+
+    return !(await isLegacyRequest(request, req.body));
+  }
+
+  async function answerMcp(req, res)
   {
     const method = req.body && req.body.method;
+
+    if (await isModernRequest(req))
+    {
+      const modernStart = Date.now();
+      console.log(`[req] ${req.method} method=${method || "(none)"} session=modern accept=${req.headers["accept"] || ""}`);
+
+      res.on("finish", function()
+      {
+        console.log(`[res] method=${method || "(none)"} session=modern status=${res.statusCode} ${Date.now() - modernStart}ms`);
+      });
+
+      await handleModern(req, res, req.body);
+
+      return;
+    }
+
     const messages = Array.isArray(req.body) ? req.body : [req.body];
     const init = req.method === "POST" ? messages.find(isInitializeRequest) : undefined;
 
@@ -398,21 +485,13 @@ async function startStreamableHTTPServer()
       console.log(`[res] method=${method || "(none)"} session=${sessionLabel} status=${res.statusCode} ${elapsed}ms`);
     });
 
-    const server = createServer(html,
+    const server = createConfiguredServer(
     {
-      domain: process.env.DOMAIN,
-      xmlReference,
-      mermaidReference,
-      shapeIndex,
-      iconServiceUrl,
-      buildId,
-      drawioBaseUrl,
-      semanticTypes,
-      convertFormats,
+      era: "legacy",
       uiSession: session != null ? uiSessionFor(session) : null,
     });
 
-    const transport = new StreamableHTTPServerTransport(
+    const transport = new NodeStreamableHTTPServerTransport(
     {
       sessionIdGenerator: undefined,
     });
@@ -423,12 +502,15 @@ async function startStreamableHTTPServer()
       server.close().catch(function() {});
     });
 
-    try
-    {
-      await server.connect(transport);
-      await transport.handleRequest(req, res, req.body);
-    }
-    catch (error)
+    await server.connect(transport);
+    await transport.handleRequest(req, res, req.body);
+  }
+
+  app.all("/mcp", function(req, res)
+  {
+    // Express 4 doesn't catch a rejected handler, and Node ends the process
+    // on a rejection nobody handles, so every error has to end here
+    answerMcp(req, res).catch(function(error)
     {
       console.error("MCP error:", error);
 
@@ -441,7 +523,7 @@ async function startStreamableHTTPServer()
           id: null,
         });
       }
-    }
+    });
   });
 
   const httpServer = app.listen(port, host, function()
@@ -464,16 +546,21 @@ async function startStreamableHTTPServer()
   process.on("SIGTERM", shutdown);
 }
 
-async function startStdioServer()
+function startStdioServer()
 {
-  await createServer(html, { domain: process.env.DOMAIN, xmlReference, mermaidReference, shapeIndex, iconServiceUrl, buildId, drawioBaseUrl, semanticTypes, convertFormats }).connect(new StdioServerTransport());
+  // Both protocols: the client's first message decides which one the
+  // connection speaks, and one server then serves all of it.
+  serveStdio(function(ctx)
+  {
+    return createConfiguredServer({ era: ctx.era, cacheScope: "private" });
+  });
 }
 
 async function main()
 {
   if (process.argv.includes("--stdio"))
   {
-    await startStdioServer();
+    startStdioServer();
   }
   else
   {

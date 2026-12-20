@@ -17,7 +17,7 @@ const SHORT_TOKEN = 16;
 
 /** What a browser client of the Streamable HTTP transport sends and reads (CORS). */
 const CORS_ALLOW_METHODS = "GET, POST, DELETE, OPTIONS";
-const CORS_ALLOW_HEADERS = "Authorization, Content-Type, Accept, Mcp-Session-Id, Mcp-Protocol-Version, Last-Event-ID";
+const CORS_ALLOW_HEADERS = "Authorization, Content-Type, Accept, Mcp-Session-Id, Mcp-Protocol-Version, Mcp-Method, Mcp-Name, Last-Event-ID";
 const CORS_EXPOSE_HEADERS = "Mcp-Session-Id, Mcp-Protocol-Version, WWW-Authenticate";
 
 /**

@@ -6,8 +6,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { readAuthToken, tokenMatches, parseAllowedOrigins, originAllowed, normalizeOrigin, isLoopbackAddress, securityBanner, parseList, parseAllowedHosts } from "../src/http-security.js";
 
 // The access control of the Node HTTP entry: the optional bearer token
@@ -565,7 +564,7 @@ describe("src/index.js with a token, for a browser client ALLOWED_ORIGINS lists"
     assert.equal(res.headers["access-control-allow-origin"], ORIGIN);
     assert.ok(headerList(res.headers["access-control-allow-methods"]).includes("post"));
 
-    for (const name of ["authorization", "content-type", "mcp-protocol-version", "mcp-session-id"])
+    for (const name of ["authorization", "content-type", "mcp-protocol-version", "mcp-session-id", "mcp-method", "mcp-name"])
     {
       assert.ok(headerList(res.headers["access-control-allow-headers"]).includes(name), name);
     }
