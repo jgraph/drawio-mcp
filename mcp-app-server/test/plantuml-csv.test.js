@@ -440,3 +440,20 @@ test("the stereotype after an activity's action is not part of its text", async 
 
   assert.deepEqual(values, ["Receive", "two&lt;br&gt;lines"]);
 });
+
+test("words in a note, an action or a message don't change the family of a PlantUML diagram", async () =>
+{
+  const family = async (body) => (await convertSource("plantuml", "@startuml\n" + body + "\n@enduml")).type;
+
+  assert.equal(await family("Alice -> Bob : request\nnote left\n  package contents are checked\nend note"), "sequence");
+  assert.equal(await family("Alice -> Bob : load\nnote right of Bob\n  class loading happens here\nend note"), "sequence");
+  assert.equal(await family("Alice -> Bob : find\nref over Alice, Bob\n  component lookup\nend ref"), "sequence");
+  assert.equal(await family("Alice -> Bob : Done. (see log)"), "sequence");
+  assert.equal(await family("Alice -> Bob : cable o-- plug"), "sequence");
+  assert.equal(await family("start\n:Download\nfile from server;\nstop"), "activity");
+  assert.equal(await family("start\n:Order;\nnote right\n  state is saved\nend note\nstop"), "activity");
+  // the lines that name a family still do
+  assert.equal(await family("Car *-- Wheel : has"), "class");
+  assert.equal(await family("User -> (Login)"), "usecase");
+  assert.equal(await family("note top of Car\n  a car\nend note\nclass Car"), "class");
+});

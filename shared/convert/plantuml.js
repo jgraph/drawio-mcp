@@ -151,21 +151,21 @@ function familyOf(block)
   let activity = 0;
   let sequence = 0;
 
-  for (const l of block.lines)
+  for (const text of familyLines(block.lines))
   {
     for (const f of OTHER_FAMILY)
     {
-      if (f[0].test(l.text))
+      if (f[0].test(text))
       {
         return f[1];
       }
     }
 
-    if (ACTIVITY_LINE.test(l.text))
+    if (ACTIVITY_LINE.test(text))
     {
       activity++;
     }
-    else if (SEQUENCE_LINE.test(l.text) || /^[^:]*?(-+|\.+)(>|\\|\/)/.test(l.text) || /^[^:]*?(<|\\|\/)-/.test(l.text))
+    else if (SEQUENCE_LINE.test(text) || /^[^:]*?(-+|\.+)(>|\\|\/)/.test(text) || /^[^:]*?(<|\\|\/)-/.test(text))
     {
       sequence++;
     }
@@ -177,6 +177,72 @@ function familyOf(block)
   }
 
   return sequence > 0 ? "sequence" : "uml";
+}
+
+/**
+ * The lines familyOf reads, without the free text in them, where a word
+ * such as `package`, `class` or `state` names no family: what a note, ref,
+ * legend, title, header or footer says over several lines, the lines after
+ * the first of an action (`:Download` / `file from server;`), and the text
+ * of a message after its `:`.
+ *
+ * @param {Array<{text: string}>} lines
+ * @returns {string[]}
+ */
+function familyLines(lines)
+{
+  const result = [];
+
+  for (let i = 0; i < lines.length; i++)
+  {
+    const s = lines[i].text;
+    let close = null;
+    let m;
+
+    if (/^(?:\/\s*)?(?:floating\s+)?[hr]?note\b(?!\s*")[^:]*$/i.test(s))
+    {
+      close = /^end\s*[hr]?note\b/i;
+    }
+    else if (/^ref\s+over\b[^:]*$/i.test(s))
+    {
+      close = /^end\s*ref\b/i;
+    }
+    else if ((m = /^(?:(?:left|right|center)\s+)?(legend|header|footer|title)\b(.*)$/i.exec(s)) != null &&
+      (/^legend$/i.test(m[1]) || /^\s*((left|right|center|top|bottom)(\s+(left|right|center))?)?\s*$/i.test(m[2])))
+    {
+      close = new RegExp("^end\\s*" + m[1] + "\\b", "i");
+    }
+
+    if (close != null)
+    {
+      result.push(s);
+
+      while (i + 1 < lines.length && !close.test(lines[i + 1].text))
+      {
+        i++;
+      }
+
+      continue;
+    }
+
+    if (/^(#[^:]+)?:/.test(s))
+    {
+      result.push(s);
+
+      while (!/[;|<>/\]}]\s*$/.test(lines[i].text) && i + 1 < lines.length)
+      {
+        i++;
+      }
+
+      continue;
+    }
+
+    const colon = s.indexOf(":");
+
+    result.push(colon > 0 && /(-+|\.+)(>|\\|\/)|(<|\\|\/)-/.test(s.substring(0, colon)) ? s.substring(0, colon) : s);
+  }
+
+  return result;
 }
 
 /**
