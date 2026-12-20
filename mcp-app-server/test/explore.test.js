@@ -260,3 +260,83 @@ test("the viewer's HTML has exploreRequested, so its handlers can call it", func
     assert.equal(inlined(value), false, label(value));
   }
 });
+
+// The viewer's ontoolinputpartial from the built HTML, with what it calls on
+// the Mermaid path stubbed: the texts it previews and the ones it finalizes
+// early, before ontoolinput, as the complete diagram
+function mermaidPartialHandler()
+{
+  const html = buildHtml("", "", null, {});
+  const start = html.indexOf("\napp.ontoolinputpartial = function(");
+
+  assert.ok(start >= 0, "ontoolinputpartial not found in the HTML");
+
+  const handler = html.slice(start, html.indexOf("\n};\n", start)) + "\n};\n";
+  const seen = { previewed: [], finalized: [] };
+  const run = new Function("seen",
+    "var app = {};" +
+    "var streamingInitialized = true; var mermaidEarlyFinalizeFired = false; var shownFromDescription = false;" +
+    "function isSemanticArgs() { return false; }" +
+    "function sourceArgument() { return null; }" +
+    "function isXmlInMermaid() { return false; }" +
+    "function isPlantUmlText() { return false; }" +
+    "function convertsOnServer() { return false; }" +
+    "function handleMermaidPartial(text) { seen.previewed.push(text); }" +
+    "function resolvePostLayout() { return null; }" +
+    "function normalizeOptionValue() { return null; }" +
+    "function isMermaidFlowchart() { return false; }" +
+    "function isMermaidHorizontalFlowchart() { return false; }" +
+    "function waitForGraphViewer() { return Promise.resolve(); }" +
+    "function whenDocumentLaidOut() {}" +
+    "function convertMermaidToXml(text) { return text; }" +
+    "function finalizeStreamingView(xml) { seen.finalized.push(xml); }" +
+    handler + "return app.ontoolinputpartial;")(seen);
+
+  return { seen: seen, partial: function(args) { run({ arguments: args }); } };
+}
+
+// The partial arguments of one call as a host parses its streamed JSON: the
+// keys in the order the model wrote them, the Mermaid text growing line by line
+function streamMermaid(partial, before, text, after)
+{
+  const lines = text.split("\n");
+
+  for (let i = 1; i <= lines.length; i++)
+  {
+    partial(Object.assign({}, before, { mermaid: lines.slice(0, i).join("\n") }));
+  }
+
+  for (let i = 1; i <= Object.keys(after).length; i++)
+  {
+    partial(Object.assign({}, before, { mermaid: text }, Object.fromEntries(Object.entries(after).slice(0, i))));
+  }
+}
+
+const MIND_MAP = "mindmap\n  root((Plan))\n    Goals\n      Growth\n    Risks\n      Cost\n      Time";
+
+test("explore written before the Mermaid text doesn't finalize the diagram before it is complete", async function()
+{
+  for (const before of [{ explore: true }, { explore: "true" }, { explore: false }, { explore: "yes" }, { postLayout: "elk", explore: true }])
+  {
+    const { seen, partial } = mermaidPartialHandler();
+
+    streamMermaid(partial, before, MIND_MAP, {});
+    await new Promise(setImmediate);
+
+    assert.equal(seen.previewed.length, MIND_MAP.split("\n").length, label(before));
+    assert.deepEqual(seen.finalized, [], label(before));
+  }
+});
+
+test("a key written after the Mermaid text still finalizes it early, with the whole text", async function()
+{
+  for (const [before, after] of [[{}, { explore: true }], [{ explore: true }, { postLayout: "elk" }], [{}, { postLayout: "elk", explore: true }]])
+  {
+    const { seen, partial } = mermaidPartialHandler();
+
+    streamMermaid(partial, before, MIND_MAP, after);
+    await new Promise(setImmediate);
+
+    assert.deepEqual(seen.finalized, [MIND_MAP], label([before, after]));
+  }
+});

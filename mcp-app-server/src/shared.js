@@ -12112,10 +12112,12 @@ app.ontoolinputpartial = function(params)
 
     handleMermaidPartial(partialMermaid);
 
-    // Once any sibling key (e.g. postLayout) appears
-    // in params.arguments, the JSON parser must have closed the mermaid
-    // string — those keys come *after* mermaid in the schema, so they
-    // can't surface until its closing quote was processed. That means
+    // Once a key after mermaid (e.g. postLayout) appears in
+    // params.arguments, the JSON parser must have closed the mermaid
+    // string: the host parses the streamed JSON in the order it was
+    // written, so a key after it can't surface before its closing quote.
+    // A key written before it (explore or postLayout first) says nothing,
+    // the text is still coming. That means
     // partialMermaid is now the final mermaid value, even though we're
     // still streaming trailing JSON. Kick off finalize + fit early
     // instead of waiting for ontoolinput / ontoolresult, which only
@@ -12124,15 +12126,8 @@ app.ontoolinputpartial = function(params)
     if (!mermaidEarlyFinalizeFired && streamingInitialized)
     {
       var args = params.arguments;
-      var hasSibling = false;
-      for (var k in args)
-      {
-        if (k !== 'mermaid' && Object.prototype.hasOwnProperty.call(args, k))
-        {
-          hasSibling = true;
-          break;
-        }
-      }
+      var argKeys = Object.keys(args);
+      var hasSibling = argKeys.indexOf('mermaid') < argKeys.length - 1;
 
       if (hasSibling)
       {
