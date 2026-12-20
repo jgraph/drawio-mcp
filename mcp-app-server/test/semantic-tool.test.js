@@ -1,8 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { createServer, buildHtml, resolveSemanticTypes, SEMANTIC_TYPES_ON, SEMANTIC_TYPES_READY, SEMANTIC_TOO_LARGE_NEXT } from "../src/shared.js";
 import { bundleSemanticEngine, VIEWER_GLOBALS } from "../src/semantic-bundle.js";
 import { semanticToXml, MAX_NODES, MAX_NODES_WITHOUT_LANES } from "../../shared/semantic/index.js";
@@ -448,7 +447,7 @@ test("lanes, groups as JSON text, source and target, and a row as text are read 
   const half = await call(Object.assign({}, LANES, { nodes: [{ id: "a", row: 1.5, col: 1 }] }));
 
   assert.equal(half.isError, true);
-  assert.match(half.content[0].text, /integer[\s\S]*row/);
+  assert.match(half.content[0].text, /row[\s\S]*integer/);
 
   const arrow = await call(Object.assign({}, LANES, { edges: ["ask->check"] }));
 

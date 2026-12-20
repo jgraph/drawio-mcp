@@ -4,7 +4,7 @@ import {
   registerAppTool,
   RESOURCE_MIME_TYPE,
 } from "@modelcontextprotocol/ext-apps/server";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpServer, CLIENT_CAPABILITIES_META_KEY, CLIENT_INFO_META_KEY } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import pako from "pako";
 import { normalizeDiagramXml, normalizeOptionValue, exploreRequested, absolutizeImageUrls, INVALID_DIAGRAM_XML_MESSAGE } from "./normalize-diagram-xml.js";
@@ -15078,9 +15078,20 @@ export function clientRendersUi(capabilities, clientInfo)
   return clientUiState(capabilities, clientInfo) === "renders";
 }
 
-/** clientUiState for the client this server was initialized by. */
-function clientUiStateOf(server)
+/**
+ * clientUiState for the client a request came from. Under MCP 2026-07-28 every
+ * request carries the client's capabilities and name (`ctx.mcpReq.envelope`);
+ * before it, they are the ones the client sent this server in `initialize`.
+ */
+function clientUiStateOf(server, ctx)
 {
+  const envelope = ctx != null && ctx.mcpReq != null ? ctx.mcpReq.envelope : null;
+
+  if (envelope != null && envelope[CLIENT_CAPABILITIES_META_KEY] != null)
+  {
+    return clientUiState(envelope[CLIENT_CAPABILITIES_META_KEY], envelope[CLIENT_INFO_META_KEY]);
+  }
+
   return clientUiState(server.server.getClientCapabilities(),
     server.server.getClientVersion());
 }
@@ -15909,6 +15920,28 @@ function semanticInputSchema(offered)
 }
 
 /**
+ * How long a 2026-07-28 client may keep what it fetched (`ttlMs`, required by
+ * the spec on these results; earlier clients never see it). The lists only
+ * change with a release, so an hour. The app's HTML also has to follow a fix
+ * to the viewer and the CDN versions baked into it, so five minutes.
+ */
+var LIST_TTL_MS = 60 * 60 * 1000;
+var APP_TTL_MS = 5 * 60 * 1000;
+
+function cacheHintsFor(cacheScope)
+{
+  var list = { ttlMs: LIST_TTL_MS, cacheScope: cacheScope };
+
+  return {
+    "server/discover": list,
+    "tools/list": list,
+    "resources/list": list,
+    "resources/templates/list": list,
+    "resources/read": { ttlMs: APP_TTL_MS, cacheScope: cacheScope },
+  };
+}
+
+/**
  * Create a new MCP server instance with the create_diagram tool + UI resource.
  *
  * @param {string} html - The pre-built, self-contained HTML string.
@@ -15921,18 +15954,28 @@ function semanticInputSchema(offered)
  * @param {string} [options.buildId] - Build identifier (git SHA + timestamp). Echoed back in every tool response as `_buildId` so you can confirm which deploy you're hitting.
  * @param {string} [options.drawioBaseUrl] - The draw.io editor the link for clients without an MCP Apps UI opens (DRAWIO_BASE_URL, see editorLinkBase), added to the CSP's connect and redirect domains. The same value as buildHtml's, which sets "Open in draw.io".
  * @param {string[]} [options.semanticTypes] - The semantic diagram types create_semantic_diagram offers (default SEMANTIC_TYPES_ON); without any, the tool isn't registered. The engine runs without ELK here, so ER schemas of more than 16 tables go on the grid too, whose search stops at a work limit.
- * @param {object} [options.uiSession] - The two "does this client render the app" signals, for a server that lives for one request rather than a whole session (both HTTP entries, the Cloudflare Worker and the Node server, build one per request, so it never sees the client's initialize): `declared` is whether the client declared the UI capability at initialize (clientUiState "renders"), `hidden` whether it declared it but is known not to render (clientUiState "hidden"), and the async `markResourceRead()` / `resourceRead()` record and look up that it fetched the app resource. Omitted, both signals come from this server instance, which then has to live as long as the session (the stdio server).
+ * @param {object} [options.uiSession] - The two "does this client render the app" signals, for a server that lives for one request rather than a whole session (both HTTP entries, the Cloudflare Worker and the Node server, build one per request, so it never sees the client's initialize): `declared` is whether the client declared the UI capability at initialize (clientUiState "renders"), `hidden` whether it declared it but is known not to render (clientUiState "hidden"), and the async `markResourceRead()` / `resourceRead()` record and look up that it fetched the app resource. Omitted, both signals come from the request itself (MCP 2026-07-28, where each one carries the client's capabilities) or from this server instance, which then has to live as long as the session (the stdio server).
+ * @param {"legacy"|"modern"} [options.era] - The protocol the server is built for, as the SDK passes it to a server factory: "modern" is MCP 2026-07-28, "legacy" (default) the revisions with `initialize` and sessions.
+ * @param {"public"|"private"} [options.cacheScope] - Whether a cache shared between callers may keep the lists and the app (MCP 2026-07-28 `cacheScope`). They are the same for everyone, so "public" by default; "private" for a server behind a token.
  * @returns {McpServer}
  */
 export function createServer(html, options = {})
 {
   const { domain, xmlReference = "", mermaidReference = "", shapeIndex = null,
     iconServiceUrl = DEFAULT_ICON_SERVICE_URL, buildId = "unknown", drawioBaseUrl, uiSession = null,
-    semanticTypes = SEMANTIC_TYPES_ON, convertFormats = CONVERT_FORMATS } = options;
+    semanticTypes = SEMANTIC_TYPES_ON, convertFormats = CONVERT_FORMATS, era = "legacy", cacheScope = "public" } = options;
   const linkBase = editorLinkBase(drawioBaseUrl);
   // The version clients see in serverInfo is the package version, so it moves
   // with each release instead of drifting from package.json/server.json.
-  const server = new McpServer({ name: "drawio-mcp-app", version: pkg.version });
+  const server = new McpServer({ name: "drawio-mcp-app", version: pkg.version },
+  {
+    cacheHints: cacheHintsFor(cacheScope),
+    // The server never announces a changed list. The SDK advertises that it
+    // does, and a 2026-07-28 client would then hold a subscriptions/listen
+    // stream open for nothing. Earlier clients can't (GET is a 405), so what
+    // they are told stays as it was.
+    ...(era === "modern" ? { capabilities: { tools: { listChanged: false }, resources: { listChanged: false } } } : {}),
+  });
 
   const resourceUri = "ui://drawio/mcp-app.html";
 
@@ -15943,21 +15986,23 @@ export function createServer(html, options = {})
   /**
    * Whether this session's client renders the app (see appendOpenUrl): it
    * declared the UI capability, or it has fetched the app resource.
+   *
+   * @param {object} ctx - the SDK's context of the tool call
    */
-  async function rendersInline()
+  async function rendersInline(ctx)
   {
     if (uiSession == null)
     {
-      return clientUiStateOf(server) === "renders" || uiResourceRead;
+      return clientUiStateOf(server, ctx) === "renders" || uiResourceRead;
     }
 
     return uiSession.declared || uiResourceRead || await uiSession.resourceRead();
   }
 
   /** Whether this session's client is known not to show the app. */
-  function hiddenUi()
+  function hiddenUi(ctx)
   {
-    return uiSession == null ? clientUiStateOf(server) === "hidden" :
+    return uiSession == null ? clientUiStateOf(server, ctx) === "hidden" :
       uiSession.hidden === true;
   }
 
@@ -15966,7 +16011,7 @@ export function createServer(html, options = {})
    * the passes every XML diagram gets, what was converted, what was left
    * out, the link for clients without the app and the note on the answer.
    */
-  async function convertedResult(conversion, format, postLayout, swapNote, explore)
+  async function convertedResult(conversion, format, postLayout, swapNote, explore, ctx)
   {
     var xml = absolutizeImageUrls(finishDiagramXml(conversion.xml));
     var payload = { xml: xml, converted: format, _buildId: buildId };
@@ -16002,8 +16047,8 @@ export function createServer(html, options = {})
         conversion.warnings.join("\n- ") });
     }
 
-    var inline = await rendersInline();
-    var hidden = hiddenUi();
+    var inline = await rendersInline(ctx);
+    var hidden = hiddenUi(ctx);
 
     appendOpenUrl(content, inline, hidden, xml, "xml", elk ? "elk" : null, linkBase);
     appendAnswerNote(content, inline, hidden);
@@ -16111,7 +16156,7 @@ export function createServer(html, options = {})
         "openai/toolInvocation/invoked": "Diagram ready.",
       },
     },
-    async function({ xml, mermaid, plantuml, csv, postLayout, direction, routing, explore })
+    async function({ xml, mermaid, plantuml, csv, postLayout, direction, routing, explore }, ctx)
     {
       var hasXml = (xml != null && typeof xml === "string" && xml.trim().length > 0);
       var hasMermaid = (mermaid != null && typeof mermaid === "string" && mermaid.trim().length > 0);
@@ -16190,7 +16235,7 @@ export function createServer(html, options = {})
 
           if (conversion.xml != null)
           {
-            return convertedResult(conversion, sourceFormat, postLayout, swapNote, explore);
+            return convertedResult(conversion, sourceFormat, postLayout, swapNote, explore, ctx);
           }
 
           fallbackNote = convertedNote(sourceFormat, conversion);
@@ -16219,8 +16264,8 @@ export function createServer(html, options = {})
           sourceContent.push({ type: "text", text: fallbackNote });
         }
 
-        var sourceInline = await rendersInline();
-        var sourceHidden = hiddenUi();
+        var sourceInline = await rendersInline(ctx);
+        var sourceHidden = hiddenUi(ctx);
 
         appendOpenUrl(sourceContent, sourceInline, sourceHidden, source,
           hasPlantUml ? "plantuml" : "csv", null, linkBase);
@@ -16249,8 +16294,8 @@ export function createServer(html, options = {})
           mermaidContent.push({ type: "text", text: fallbackNote });
         }
 
-        var mermaidInline = await rendersInline();
-        var mermaidHidden = hiddenUi();
+        var mermaidInline = await rendersInline(ctx);
+        var mermaidHidden = hiddenUi(ctx);
 
         appendOpenUrl(mermaidContent, mermaidInline, mermaidHidden, mermaid,
           "mermaid", postLayout, linkBase);
@@ -16341,8 +16386,8 @@ export function createServer(html, options = {})
       }
 
       // The absolutized XML, so image URLs resolve in the editor too.
-      var inline = await rendersInline();
-      var hidden = hiddenUi();
+      var inline = await rendersInline(ctx);
+      var hidden = hiddenUi(ctx);
 
       appendOpenUrl(content, inline, hidden, xmlPayload.xml,
         "xml", postLayout, linkBase);
@@ -16385,7 +16430,7 @@ export function createServer(html, options = {})
           "openai/toolInvocation/invoked": "Diagram ready.",
         },
       },
-      async function(args)
+      async function(args, ctx)
       {
         // Laid out headless and deterministic (shared/semantic), then the
         // same passes as create_diagram's XML. The result is the XML, as
@@ -16428,8 +16473,8 @@ export function createServer(html, options = {})
         }
 
         var content = [{ type: "text", text: JSON.stringify(payload) }];
-        var inline = await rendersInline();
-        var hidden = hiddenUi();
+        var inline = await rendersInline(ctx);
+        var hidden = hiddenUi(ctx);
 
         if (r.layout != null)
         {
@@ -16488,7 +16533,7 @@ export function createServer(html, options = {})
         // Declaring this obliges the handler to return structuredContent that
         // validates against it — the SDK checks every result. The text block
         // carrying the same JSON stays for clients that ignore it.
-        outputSchema:
+        outputSchema: z.object(
         {
           shapes: z
             .array(
@@ -16505,7 +16550,7 @@ export function createServer(html, options = {})
             .describe(
               "Matching shapes, best match first — empty when nothing matched the query."
             ),
-        },
+        }),
         annotations:
         {
           readOnlyHint: true,

@@ -1,8 +1,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { createServer, buildHtml, getIconResolver } from "../src/shared.js";
 import { expandDiagramShorthand } from "../../shared/diagram-shorthand.js";
 

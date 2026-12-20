@@ -39,10 +39,9 @@ jobs:
             node: "18"
           - package: mcp-tool-server
             node: "22"
-          # engines says >=18, but the HTTP entry uses the global crypto,
-          # which Node 18 lacks, and @modelcontextprotocol/ext-apps requires
-          # Node 20. The browser tests run once, on 22: they test the viewer
-          # in Chrome, which doesn't change with Node.
+          # engines says >=20, as the MCP SDK does. The browser tests run
+          # once, on 22: they test the viewer in Chrome, which doesn't change
+          # with Node.
           - package: mcp-app-server
             node: "20"
             browser: "off"

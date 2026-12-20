@@ -387,7 +387,7 @@ The server can be deployed to Cloudflare Workers for a public endpoint without t
 ### Prerequisites
 
 - A [Cloudflare account](https://dash.cloudflare.com/sign-up)
-- Node.js 18+
+- Node.js 20+
 
 ### Deploy
 
@@ -419,7 +419,7 @@ This starts a local Workers dev server at `http://localhost:8787/mcp`.
 
 | | Node.js (`src/index.js`) | Worker (`src/worker.js`) |
 |---|---|---|
-| **Transport** | `StreamableHTTPServerTransport` (Express) | `WebStandardStreamableHTTPServerTransport` (Web Standard `Request`/`Response`) |
+| **Transport** | The MCP SDK's `createMcpHandler` and, for clients of the 2025 protocol versions, `NodeStreamableHTTPServerTransport` (Express) | `createMcpHandler` and `WebStandardStreamableHTTPServerTransport` (Web Standard `Request`/`Response`) |
 | **HTML build** | Reads bundles from `node_modules` at startup | Pre-built at deploy time via `src/build-html.js` → `src/generated-html.js` |
 | **Schema validation** | Default (Zod-based) | Default (Zod-based) |
 
@@ -481,7 +481,7 @@ The references `get_drawio_reference` returns are loaded from `shared/xml-refere
 
 The server inlines two bundles into a self-contained HTML string:
 
-- **`app-with-deps.js`** (~319 KB) — MCP Apps SDK browser bundle from `@modelcontextprotocol/ext-apps`. The bundle is ESM (ends with `export { ... as App }`), so the server strips the export statement and creates a local `var App = <minifiedName>` alias. This makes it safe to inline in a plain `<script>` tag inside the sandboxed iframe.
+- **`app-with-deps.js`** (~258 KB) — MCP Apps SDK browser bundle from `@modelcontextprotocol/ext-apps`. The bundle is ESM (ends with `export { ... as App }`), so the server strips the export statement and creates a local `var App = <minifiedName>` alias. This makes it safe to inline in a plain `<script>` tag inside the sandboxed iframe.
 - **`pako_deflate.min.js`** (~28 KB) — for compressing XML into the "Open in draw.io" `#create=` link.
 
 Both are inlined into the HTML served via `registerAppResource`. The draw.io viewer (`viewer-static.min.js`) is loaded from CDN at runtime.

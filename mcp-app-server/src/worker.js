@@ -5,8 +5,10 @@
  * built in the Worker and dropped with the response, so nothing is held
  * between requests and the server scales out with the Workers runtime.
  *
- * The 2025-era protocol still has sessions, so an initialize is answered with
- * a minted Mcp-Session-Id, and the one piece of per-session state the server
+ * Two protocols share /mcp. MCP 2026-07-28 has no sessions: each request says
+ * what its client can do, and the SDK's handler answers it (handleModern).
+ * The 2025-era protocol still has them, so an initialize is answered with a
+ * minted Mcp-Session-Id, and the one piece of per-session state the server
  * needs, whether the client declared the MCP Apps UI capability, is written
  * into that id (see mintSessionId). The other "renders the app" signal,
  * whether the client fetched the app resource, is kept by a per-session
@@ -23,15 +25,20 @@
 import { DurableObject } from "cloudflare:workers";
 import { createServer, clientUiState } from "./shared.js";
 import { resolveIconServiceUrl } from "../../shared/icon-search.js";
-import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
-import { isInitializeRequest, LATEST_PROTOCOL_VERSION } from "@modelcontextprotocol/sdk/types.js";
+import {
+  createMcpHandler,
+  isInitializeRequest,
+  isLegacyRequest,
+  LATEST_PROTOCOL_VERSION,
+  WebStandardStreamableHTTPServerTransport,
+} from "@modelcontextprotocol/server";
 import { html, xmlReference, mermaidReference, shapeIndex, faviconBase64, buildId, drawioBaseUrl, semanticTypes, convertFormats } from "./generated-html.js";
 
 const CORS_HEADERS =
 {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, mcp-session-id, mcp-protocol-version",
+  "Access-Control-Allow-Headers": "Content-Type, mcp-session-id, mcp-protocol-version, mcp-method, mcp-name",
   "Access-Control-Expose-Headers": "mcp-session-id, mcp-protocol-version",
 };
 
@@ -165,6 +172,53 @@ function uiSessionFor(env, sessionId, log)
 // ── MCP ──────────────────────────────────────────────────────────────────────
 
 /**
+ * The MCP server for one request.
+ *
+ * @param {object} options - createServer's options for this request: the era,
+ * and for a 2025-era client the uiSession
+ */
+function createRequestServer(env, options)
+{
+  return createServer(html,
+  {
+    domain: env.DOMAIN,
+    xmlReference,
+    mermaidReference,
+    shapeIndex,
+    iconServiceUrl: resolveIconServiceUrl(env.DRAWIO_ICON_SERVICE_URL),
+    buildId,
+    drawioBaseUrl,
+    // the types the build was made with (DRAWIO_SEMANTIC_TYPES, see build-html.js)
+    semanticTypes,
+    // the formats the build converts on the server (DRAWIO_CONVERT, see build-html.js)
+    convertFormats,
+    ...options,
+  });
+}
+
+/**
+ * Answer an MCP 2026-07-28 request: the SDK's handler checks its headers and
+ * envelope and gives it a server of its own. There is no session, and the
+ * client's capabilities come with the request, so no uiSession either.
+ *
+ * @param {*} body - the parsed body, so the handler doesn't read it again
+ * (which would also put its 4 MiB limit on a diagram)
+ */
+async function handleModern(request, env, body, log)
+{
+  const handler = createMcpHandler(function()
+  {
+    return createRequestServer(env, { era: "modern" });
+  },
+  {
+    legacy: "reject",
+    onerror: function(err) { log(`[transport-error] session=modern error=${err.message}`); },
+  });
+
+  return handler.fetch(request, { parsedBody: body });
+}
+
+/**
  * Handle one /mcp request with a server and transport of its own.
  *
  * @param {boolean} debug - log the request and response (env.DEBUG)
@@ -208,12 +262,35 @@ async function handleMcp(request, env, debug)
   }
 
   const messages = Array.isArray(body) ? body : [body];
+  const rpcMethod = body === undefined ? "" : messages.map(function(m)
+  {
+    return (m && m.method) || "response";
+  }).join(",");
+
+  // A request that names its protocol in its own envelope is MCP 2026-07-28;
+  // everything else, malformed bodies included, is answered as 2025-era.
+  if (body !== undefined && !(await isLegacyRequest(request, body)))
+  {
+    log(`[rpc] ${request.method} ${rpcMethod} session=modern`);
+
+    const start = Date.now();
+    const modernResponse = await handleModern(request, env, body, log);
+
+    log(`[response] ${request.method} ${rpcMethod} session=modern status=${modernResponse.status} elapsed=${Date.now() - start}ms`);
+
+    if (debug && (modernResponse.headers.get("content-type") || "").includes("application/json"))
+    {
+      await logResponseBody(rpcMethod, "modern", modernResponse);
+    }
+
+    return modernResponse;
+  }
+
   const init = body !== undefined ? messages.find(isInitializeRequest) : undefined;
 
   // The session this request belongs to: minted for an initialize, taken from
   // the header otherwise. A request with neither is left to the transport,
-  // which rejects it as not initialized — that's the answer a 2026-07-28
-  // client's server/discover probe gets before it falls back to initialize.
+  // which rejects it as not initialized.
   let session = null;
 
   if (init != null)
@@ -224,11 +301,6 @@ async function handleMcp(request, env, debug)
   {
     session = sessionId;
   }
-
-  const rpcMethod = body === undefined ? "" : messages.map(function(m)
-  {
-    return (m && m.method) || "response";
-  }).join(",");
 
   log(`[rpc] ${request.method} ${rpcMethod} session=${(session || "none").slice(0, 13)}${init != null ? " NEW" : ""}`);
 
@@ -248,19 +320,9 @@ async function handleMcp(request, env, debug)
     mcpRequest = new Request(request, { headers });
   }
 
-  const server = createServer(html,
+  const server = createRequestServer(env,
   {
-    domain: env.DOMAIN,
-    xmlReference,
-    mermaidReference,
-    shapeIndex,
-    iconServiceUrl: resolveIconServiceUrl(env.DRAWIO_ICON_SERVICE_URL),
-    buildId,
-    drawioBaseUrl,
-    // the types the build was made with (DRAWIO_SEMANTIC_TYPES, see build-html.js)
-    semanticTypes,
-    // the formats the build converts on the server (DRAWIO_CONVERT, see build-html.js)
-    convertFormats,
+    era: "legacy",
     uiSession: session != null ? uiSessionFor(env, session, log) : null,
   });
   const transport = new WebStandardStreamableHTTPServerTransport(

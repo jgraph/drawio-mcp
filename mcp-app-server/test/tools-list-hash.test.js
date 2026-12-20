@@ -4,10 +4,8 @@ import { spawn } from "node:child_process";
 import { createServer as createHttpServer } from "node:http";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { Client, InMemoryTransport, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { NodeStreamableHTTPServerTransport } from "@modelcontextprotocol/node";
 import { createServer } from "../src/shared.js";
 import { canonicalJson, fetchToolsList, toolsListHash } from "../src/tools-list-hash.js";
 
@@ -206,7 +204,7 @@ test("fetchToolsList reads tools/list from a JSON answer, as the Worker gives it
     req.on("end", async function()
     {
       const server = createServer("", serverOptions());
-      const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+      const transport = new NodeStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
 
       res.on("close", function()
       {

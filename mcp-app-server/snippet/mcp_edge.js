@@ -1,8 +1,9 @@
 // Cloudflare Snippet in front of the drawio-mcp-app Worker on mcp.draw.io.
 //
 // Answers the MCP requests whose reply never depends on the server — a ping,
-// a notification, a request without a session, GET/HEAD/DELETE/OPTIONS on
-// /mcp, OAuth discovery probes — so they don't cost a Worker invocation.
+// a notification, a 2025-era request without a session, GET/HEAD/DELETE/OPTIONS
+// on /mcp, OAuth discovery probes — so they don't cost a Worker invocation.
+// Requests of MCP 2026-07-28, which has no sessions, all go to the Worker.
 // Copilot CLI pings every open session every 21 s, which made up ~70% of all
 // Worker requests in October 2026. Everything else goes on to the Worker
 // untouched, as does anything this code is unsure about: it only answers a
@@ -21,6 +22,12 @@
  */
 const SUPPORTED_PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05", "2024-10-07"];
 
+/**
+ * In the _meta of every MCP 2026-07-28 request, whatever its value: such a
+ * request needs no session, and only the Worker can answer it.
+ */
+const MODERN_ENVELOPE_KEY = "io.modelcontextprotocol/protocolVersion";
+
 /** Larger bodies go to the Worker unread; a ping is under 100 bytes. */
 const MAX_BODY_BYTES = 1024;
 
@@ -29,7 +36,7 @@ const CORS_HEADERS =
 {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, mcp-session-id, mcp-protocol-version",
+  "Access-Control-Allow-Headers": "Content-Type, mcp-session-id, mcp-protocol-version, mcp-method, mcp-name",
   "Access-Control-Expose-Headers": "mcp-session-id, mcp-protocol-version",
 };
 
@@ -84,7 +91,7 @@ function isJsonContentType(value)
  * string or safe integer id, and an object for params whose _meta, if any,
  * holds a string or safe integer progressToken. Stricter than the SDK where
  * that is simpler (the related-task _meta key) — anything unusual goes to the
- * Worker.
+ * Worker, and so does a message with the MCP 2026-07-28 envelope.
  */
 function isValidMessage(message, hasId)
 {
@@ -115,6 +122,7 @@ function isValidMessage(message, hasId)
 
   return meta === undefined || (isPlainObject(meta) &&
     (meta.progressToken === undefined || isIdOrToken(meta.progressToken)) &&
+    !(MODERN_ENVELOPE_KEY in meta) &&
     !("io.modelcontextprotocol/related-task" in meta));
 }
 
@@ -159,17 +167,19 @@ async function answerPost(request, session)
     return null;
   }
 
-  // Without a session the transport rejects everything but an initialize.
-  if (!session)
-  {
-    return jsonRpcError(400, "Bad Request: Server not initialized");
-  }
-
+  // Before the session check: a 2026-07-28 request that forgot its envelope
+  // has no session either, and the Worker tells it what is missing.
   const version = request.headers.get("mcp-protocol-version");
 
   if (version !== null && !SUPPORTED_PROTOCOL_VERSIONS.includes(version))
   {
     return null;
+  }
+
+  // Without a session the transport rejects everything but an initialize.
+  if (!session)
+  {
+    return jsonRpcError(400, "Bad Request: Server not initialized");
   }
 
   if (hasId && message.method === "ping")

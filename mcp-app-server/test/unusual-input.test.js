@@ -3,8 +3,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { createServer } from "../src/shared.js";
 import { convertSource } from "../../shared/convert/index.js";
 import { buildTagMap, searchShapes } from "../../shared/shape-search.js";
@@ -21,11 +20,12 @@ const APP_DIR = fileURLToPath(new URL("..", import.meta.url));
 // Runs create_diagram on each XML in a child process, which a pass that never
 // ends can't stop the test runner with: the child is ended after timeout ms.
 const CHILD = [
-  "import { readFileSync } from \"node:fs\";",
-  "import { Client } from \"@modelcontextprotocol/sdk/client/index.js\";",
-  "import { InMemoryTransport } from \"@modelcontextprotocol/sdk/inMemory.js\";",
+  "import { Client, InMemoryTransport } from \"@modelcontextprotocol/client\";",
   "import { createServer } from " + JSON.stringify(new URL("../src/shared.js", import.meta.url).href) + ";",
-  "const inputs = JSON.parse(readFileSync(0, \"utf8\"));",
+  // not readFileSync(0): it throws EAGAIN when the input isn't there yet
+  "let input = \"\";",
+  "for await (const chunk of process.stdin.setEncoding(\"utf8\")) input += chunk;",
+  "const inputs = JSON.parse(input);",
   "const server = createServer(\"\", { iconServiceUrl: null, xmlReference: \"X\", mermaidReference: \"M\" });",
   "const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();",
   "await server.connect(serverTransport);",
