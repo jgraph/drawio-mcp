@@ -151,21 +151,21 @@ function familyOf(block)
   let activity = 0;
   let sequence = 0;
 
-  for (const l of block.lines)
+  for (const text of familyLines(block.lines))
   {
     for (const f of OTHER_FAMILY)
     {
-      if (f[0].test(l.text))
+      if (f[0].test(text))
       {
         return f[1];
       }
     }
 
-    if (ACTIVITY_LINE.test(l.text))
+    if (ACTIVITY_LINE.test(text))
     {
       activity++;
     }
-    else if (SEQUENCE_LINE.test(l.text) || /^[^:]*?(-+|\.+)(>|\\|\/)/.test(l.text) || /^[^:]*?(<|\\|\/)-/.test(l.text))
+    else if (SEQUENCE_LINE.test(text) || /^[^:]*?[-.][>\\/]/.test(text) || /^[^:]*?[<\\/]-/.test(text))
     {
       sequence++;
     }
@@ -177,6 +177,180 @@ function familyOf(block)
   }
 
   return sequence > 0 ? "sequence" : "uml";
+}
+
+/**
+ * The lines familyOf reads, without the free text in them, where a word
+ * such as `package`, `class` or `state` names no family: what a note, ref,
+ * legend, title, header or footer says over several lines, the lines after
+ * the first of an action (`:Download` / `file from server;`), the text of a
+ * message after its `:`, and a `<style>` block, whose selectors (`note {`,
+ * `component {`) are no elements. A use case actor (`:Main Admin: as Admin`)
+ * starts no action, a line with a link (`Note --> [Server]`) opens no note,
+ * only position words may follow `legend`, and only a `title` alone starts
+ * one over several lines (`title Top` is its text). A colon inside `( )`,
+ * `[ ]` or `" "` starts no message text (`Customer --> (UC1: Browse)`).
+ * The arrows are tested by the pair of characters that makes one (`->`,
+ * `.>`, `<-`), so a long run of dashes is read once.
+ *
+ * @param {Array<{text: string}>} lines
+ * @returns {string[]}
+ */
+function familyLines(lines)
+{
+  const result = [];
+
+  for (let i = 0; i < lines.length; i++)
+  {
+    const s = lines[i].text;
+    let close = null;
+    let m;
+
+    if (/^<style>/i.test(s))
+    {
+      while (!/<\/style>/i.test(lines[i].text) && i + 1 < lines.length)
+      {
+        i++;
+      }
+
+      continue;
+    }
+
+    // a line with a link opens no note: `Note --> [Server]` names an element
+    const link = /--|\.\.|[-.][>\\/]|[<\\/]-/.test(s);
+
+    if (!link && /^(?:\/\s*)?(?:floating\s+)?[hr]?note\b(?!\s*")[^:]*$/i.test(s))
+    {
+      close = /^end\s*[hr]?note\b/i;
+    }
+    else if (!link && /^ref\s+over\b[^:]*$/i.test(s))
+    {
+      close = /^end\s*ref\b/i;
+    }
+    else if ((m = /^(?:(?:left|right|center)\s+)?(legend|header|footer|title)\b(.*)$/i.exec(s)) != null &&
+      (/^\s*$/.test(m[2]) ||
+      (!/^title$/i.test(m[1]) && /^\s*(left|right|center|top|bottom)(\s+(left|right|center))?\s*$/i.test(m[2]))))
+    {
+      close = new RegExp("^end\\s*" + m[1] + "\\b", "i");
+    }
+
+    if (close != null)
+    {
+      result.push(s);
+
+      while (i + 1 < lines.length && !close.test(lines[i + 1].text))
+      {
+        i++;
+      }
+
+      continue;
+    }
+
+    if (/^(#[^:]+)?:/.test(s) && !isActor(s))
+    {
+      result.push(s);
+
+      while (!/[;|<>/\]}]\s*$/.test(lines[i].text) && i + 1 < lines.length)
+      {
+        i++;
+      }
+
+      continue;
+    }
+
+    const colon = messageColon(s);
+
+    result.push(colon > 0 && /[-.][>\\/]|[<\\/]-/.test(s.substring(0, colon)) ? s.substring(0, colon) : s);
+  }
+
+  return result;
+}
+
+/**
+ * Where the text of a message starts: the first `:` outside a pair of
+ * `( )`, `[ ]` or `" "`, so that a use case `(UC1: Browse catalog)`, a
+ * component `[Store: main]` or a name `"Bob: 2"` stays whole, or -1. A `[`
+ * that ends an arrow (`[->`, `[o->`, `[<-`) opens no pair. Each closing
+ * character is looked up once for every pair it may close, so a long line
+ * is read once.
+ *
+ * @param {string} s
+ * @returns {number}
+ */
+function messageColon(s)
+{
+  const next = {};
+
+  for (let i = 0; i < s.length; i++)
+  {
+    const c = s.charAt(i);
+
+    if (c === ":")
+    {
+      return i;
+    }
+
+    const close = c === "(" ? ")" : (c === "[" ? "]" : (c === "\"" ? "\"" : null));
+
+    if (close != null && !(c === "[" && /^[ox]?[-<]/.test(s.substring(i + 1, i + 3))))
+    {
+      if (next[close] == null || (next[close] >= 0 && next[close] <= i))
+      {
+        next[close] = s.indexOf(close, i + 1);
+      }
+
+      if (next[close] > i)
+      {
+        i = next[close];
+      }
+    }
+  }
+
+  return -1;
+}
+
+/**
+ * Whether a line that starts `:Name:` is a use case actor, not the first
+ * line of an action: after the name (and a business actor's `/`) comes
+ * nothing, an alias, a stereotype or a color (`:Main Admin: as Admin`,
+ * `:User: <<Human>>`), or a link (`:User: --> (Login)`, `:User:-->(Login)`,
+ * `:User: - (Login)`). `:Status: fetching` and `:Todo: - pack` start actions.
+ *
+ * @param {string} s
+ * @returns {boolean}
+ */
+function isActor(s)
+{
+  const m = /^:[^:;]*:\/?\s*/.exec(s);
+
+  if (m == null)
+  {
+    return false;
+  }
+
+  const rest = s.substring(m[0].length);
+
+  if (/^(?:as\s+(?:"[^"]*"|[^\s"<#]+)\s*)?(?:<<[^<>]*>>\s*)*(?:#[^\s<]+\s*)?$/i.test(rest))
+  {
+    return true;
+  }
+
+  // the link: `--`, `->`, `..>`, `<|--`, `-up->`, `-[#red]->`, then its other end
+  const link = /^(<\|?)?([-.]+(?:(?:[a-z]+|\[[^\]]*\])[-.]+)?)(\|?>)?(\s*)(.?)/i.exec(rest);
+
+  if (link == null)
+  {
+    return false;
+  }
+
+  // an end written as one (`(Login)`, `:Admin:`, `[Server]`, `"A"`), or any after a head
+  if (/^[("[:]$/.test(link[5]) || ((link[1] != null || link[3] != null) && link[5] !== ""))
+  {
+    return true;
+  }
+
+  // `--` or `..` with a space after it: `:Todo: -- check` is a link, `:Wait: ...done` text
+  return link[2].length > 1 && (link[4] !== "" || link[5] === "");
 }
 
 /**

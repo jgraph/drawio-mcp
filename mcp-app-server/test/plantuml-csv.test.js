@@ -6,7 +6,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { RESOURCE_MIME_TYPE } from "@modelcontextprotocol/ext-apps/server";
 import { buildHtml, createServer, PLANTUML_URL } from "../src/shared.js";
-import { convertSource } from "../../shared/convert/index.js";
+import { convertSource, serverConverts } from "../../shared/convert/index.js";
 
 // create_diagram's plantuml and csv inputs. The server converts what
 // shared/convert reads (PlantUML sequence and activity diagrams, CSV without
@@ -439,4 +439,116 @@ test("the stereotype after an activity's action is not part of its text", async 
   const values = [...r.xml.matchAll(/value="([^"]*)"/g)].map((m) => m[1]).filter((v) => v !== " ");
 
   assert.deepEqual(values, ["Receive", "two&lt;br&gt;lines"]);
+});
+
+test("words in a note, an action or a message don't change the family of a PlantUML diagram", async () =>
+{
+  const family = async (body) => (await convertSource("plantuml", "@startuml\n" + body + "\n@enduml")).type;
+
+  assert.equal(await family("Alice -> Bob : request\nnote left\n  package contents are checked\nend note"), "sequence");
+  assert.equal(await family("Alice -> Bob : load\nnote right of Bob\n  class loading happens here\nend note"), "sequence");
+  assert.equal(await family("Alice -> Bob : find\nref over Alice, Bob\n  component lookup\nend ref"), "sequence");
+  assert.equal(await family("Alice -> Bob : Done. (see log)"), "sequence");
+  assert.equal(await family("Alice -> Bob : cable o-- plug"), "sequence");
+  assert.equal(await family("start\n:Download\nfile from server;\nstop"), "activity");
+  assert.equal(await family("start\n:Order;\nnote right\n  state is saved\nend note\nstop"), "activity");
+  // the lines that name a family still do
+  assert.equal(await family("Car *-- Wheel : has"), "class");
+  assert.equal(await family("User -> (Login)"), "usecase");
+  assert.equal(await family("note top of Car\n  a car\nend note\nclass Car"), "class");
+});
+
+test("an actor of a use case diagram written :Name: is not the start of an action", async function()
+{
+  const family = async function(body)
+  {
+    return (await convertSource("plantuml", "@startuml\n" + body + "\n@enduml")).type;
+  };
+
+  // PlantUML's own example of actors with aliases
+  assert.equal(await family(":Main Admin: as Admin\n(Use the application) as (Use)\nUser -> (Start)\nUser --> (Use)\nAdmin ---> (Use)"),
+    "usecase");
+  assert.equal(await family(":User:\n:Admin: <<Human>>\nUser --> (Login)\nAdmin --> (Manage)"), "usecase");
+  // an action over several lines still hides its text
+  assert.equal(await family("start\n:Step 1\npackage the files;\nstop"), "activity");
+});
+
+test("the family of a PlantUML diagram with a very long line is found at once", function()
+{
+  for (const line of ["-".repeat(100000) + ": x", ".".repeat(100000) + ": x", "-".repeat(100000), ":a:" + "-".repeat(100000) + "x",
+    ":a: as " + "#".repeat(100000) + " x", "Alice -> " + "(".repeat(100000) + ": x", "Alice -> " + "[".repeat(100000) + ": x",
+    "Alice -> " + "\"".repeat(100001) + ": x", "Alice -> " + "()[]\"\"".repeat(20000) + ": x"])
+  {
+    const start = Date.now();
+
+    serverConverts("plantuml", "@startuml\nAlice -> Bob\n" + line + "\n@enduml");
+    assert.ok(Date.now() - start < 1000, "took " + (Date.now() - start) + " ms for a line of " + line.length);
+  }
+});
+
+test("a use case actor linked without a space is no action, and an action whose text starts :Name: still hides its lines", async function()
+{
+  const family = async function(body)
+  {
+    return (await convertSource("plantuml", "@startuml\n" + body + "\n@enduml")).type;
+  };
+
+  assert.equal(await family(":User:-->(Login) : authenticate\n:User:-->(Logout)"), "usecase");
+  assert.equal(await family(":User:.>(Login)\n:User:-->(Logout)"), "usecase");
+  // a business actor
+  assert.equal(await family(":Main Admin:/ as Admin\n(Use the application)/ as (Use)\nUser -> (Start)\nUser --> (Use)"), "usecase");
+  assert.equal(await family("start\n:Status: fetching\nfile from storage;\nstop"), "activity");
+  assert.equal(await family("start\n:Step 1: - check\npackage the files;\nstop"), "activity");
+});
+
+test("a selector in a <style> block opens no note or legend, and a word after a title is its text", async function()
+{
+  const family = async function(body)
+  {
+    return (await convertSource("plantuml", "@startuml\n" + body + "\n@enduml")).type;
+  };
+
+  assert.equal(await family("<style>\nnote {\n  BackGroundColor LightBlue\n}\n</style>\nAlice -> Bob : hi"), "sequence");
+  assert.equal(await family("<style>\nlegend {\n  FontSize 10\n}\ncomponent {\n  LineColor red\n}\n</style>\nAlice -> Bob : hi"),
+    "sequence");
+  assert.equal(await family("title Top\nAlice -> Bob : hi"), "sequence");
+  assert.equal(await family("title Bottom left\nAlice -> Bob : hi"), "sequence");
+  // a title alone still opens one over several lines
+  assert.equal(await family("title\nThe class view\nend title\nAlice -> Bob : hi"), "sequence");
+});
+
+test("a colon in a use case's name, a bracket or quotes doesn't cut the line the PlantUML family is read from", async function()
+{
+  const family = async function(body)
+  {
+    return (await convertSource("plantuml", "@startuml\n" + body + "\n@enduml")).type;
+  };
+
+  assert.equal(await family("actor Customer\nCustomer --> (UC1: Browse catalog)\nCustomer --> (UC2: Place order)"), "usecase");
+  assert.equal(await family("actor Customer\nCustomer --> (UC1: Browse catalog) : buys"), "usecase");
+  // the text of a message after its colon still names no family
+  assert.equal(await family("Alice -> Bob : Done. (UC1: see log)"), "sequence");
+  assert.equal(await family("Alice -> \"Bob: 2\" : cable o-- plug"), "sequence");
+  assert.equal(await family("Alice -[#red]-> Bob : cable o-- plug"), "sequence");
+  assert.equal(await family("[-> Bob : cable o-- plug [x]"), "sequence");
+  assert.equal(await family("Bob ->] : cable o-- plug (x)"), "sequence");
+});
+
+test("an element named Note or Legend in a link opens no note or legend", async function()
+{
+  const family = async function(body)
+  {
+    return (await convertSource("plantuml", "@startuml\n" + body + "\n@enduml")).type;
+  };
+
+  assert.equal(await family("Note --> [Server]\ncomponent Server\n[Server] --> [DB]"), "component");
+  assert.equal(await family("Legend -> Bob : hi\nclass Foo"), "class");
+  assert.equal(await family("Legend --> Bob\nclass Foo"), "class");
+  // a class named Legend
+  assert.equal(await family("Legend : +show()\nclass Foo"), "class");
+  // a note, ref or legend that is one still hides its text
+  assert.equal(await family("Alice -> Bob : hi\nnote right of Bob #red-blue\n  class loading\nend note"), "sequence");
+  assert.equal(await family("Alice -> Bob : hi\nlegend top left\n  component lookup\nendlegend"), "sequence");
+  assert.equal(await family("Alice -> Bob : hi\nlegend\n  component lookup\nend legend"), "sequence");
+  assert.equal(await family("Alice -> Bob : hi\nref over Alice, Bob\n  component lookup\nend ref"), "sequence");
 });
