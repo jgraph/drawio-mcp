@@ -861,8 +861,10 @@ export function parseFlowchart(head)
   // ids written before links (`A e1@--> B`): `e1@{ … }` sets a link's
   // properties, not a node's
   const linkIds = new Set();
-  // what has a Font Awesome icon in its label (`fa:fa-car Car`)
+  // what has a Font Awesome icon in its label (`fa:fa-car Car`), and what
+  // has only icons in it (`fa:fa-car`), which keeps them as text
   const iconLabels = [];
+  const iconOnlyLabels = [];
   const clicks = [];
   const stack = [];
   let invisible = 0;
@@ -994,21 +996,29 @@ export function parseFlowchart(head)
   }
 
   // A label without its Font Awesome icons: Mermaid draws `fa:fa-car` as
-  // an icon, and draw.io has no such shapes. A label that is only icons
-  // keeps them as text.
+  // an icon (the prefixes `fa`, `fab`, `fak`, `fal`, `far` and `fas`, as its
+  // own pattern reads them), and draw.io has no such shapes. A label that is
+  // only icons keeps them as text.
   function withoutIcons(label, owner)
   {
-    const s = label.replace(/\bfa[bdklrs]?:fa-[\w-]+/g, "")
+    const s = label.replace(/\bfa[bklrs]?:fa-[\w-]+/g, "")
       .split("\n").map(function(l) { return l.replace(/[ \t]+/g, " ").trim(); }).join("\n").trim();
 
-    if (s === label || s === "")
+    if (s === label)
     {
       return label;
     }
 
-    if (iconLabels.indexOf(owner) < 0)
+    const list = s === "" ? iconOnlyLabels : iconLabels;
+
+    if (list.indexOf(owner) < 0)
     {
-      iconLabels.push(owner);
+      list.push(owner);
+    }
+
+    if (s === "")
+    {
+      return label;
     }
 
     return s;
@@ -1388,10 +1398,22 @@ export function parseFlowchart(head)
     warnings.push("The direction " + direction + " is drawn " + (direction === "BT" ? "top-down (TB)" : "left to right (LR)") + ".");
   }
 
-  if (iconLabels.length > 0)
+  if (iconLabels.length > 0 || iconOnlyLabels.length > 0)
   {
-    notes.add("Font Awesome icons in labels (`fa:fa-…`) are not converted: they are left out of the labels of " +
-      listText(iconLabels) + ".");
+    const parts = [];
+
+    if (iconLabels.length > 0)
+    {
+      parts.push("they are left out of the labels of " + listText(iconLabels));
+    }
+
+    if (iconOnlyLabels.length > 0)
+    {
+      parts.push(iconOnlyLabels.length === 1 ? "the label of " + iconOnlyLabels[0] + " is only an icon and keeps it as text" :
+        "the labels of " + listText(iconOnlyLabels) + " are only icons and keep them as text");
+    }
+
+    notes.add("Font Awesome icons in labels (`fa:fa-…`) are not converted: " + parts.join("; ") + ".");
   }
 
   notes.forEach(function(n) { warnings.push(n); });
