@@ -165,7 +165,7 @@ function familyOf(block)
     {
       activity++;
     }
-    else if (SEQUENCE_LINE.test(text) || /^[^:]*?(-+|\.+)(>|\\|\/)/.test(text) || /^[^:]*?(<|\\|\/)-/.test(text))
+    else if (SEQUENCE_LINE.test(text) || /^[^:]*?[-.][>\\/]/.test(text) || /^[^:]*?[<\\/]-/.test(text))
     {
       sequence++;
     }
@@ -184,7 +184,9 @@ function familyOf(block)
  * such as `package`, `class` or `state` names no family: what a note, ref,
  * legend, title, header or footer says over several lines, the lines after
  * the first of an action (`:Download` / `file from server;`), and the text
- * of a message after its `:`.
+ * of a message after its `:`. A use case actor (`:Main Admin: as Admin`)
+ * starts no action. The arrows are tested by the pair of characters that
+ * makes one (`->`, `.>`, `<-`), so a long run of dashes is read once.
  *
  * @param {Array<{text: string}>} lines
  * @returns {string[]}
@@ -225,7 +227,7 @@ function familyLines(lines)
       continue;
     }
 
-    if (/^(#[^:]+)?:/.test(s))
+    if (/^(#[^:]+)?:/.test(s) && !/^:[^:;]*:(\s|$)/.test(s))
     {
       result.push(s);
 
@@ -239,7 +241,7 @@ function familyLines(lines)
 
     const colon = s.indexOf(":");
 
-    result.push(colon > 0 && /(-+|\.+)(>|\\|\/)|(<|\\|\/)-/.test(s.substring(0, colon)) ? s.substring(0, colon) : s);
+    result.push(colon > 0 && /[-.][>\\/]|[<\\/]-/.test(s.substring(0, colon)) ? s.substring(0, colon) : s);
   }
 
   return result;

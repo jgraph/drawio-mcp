@@ -6,7 +6,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { RESOURCE_MIME_TYPE } from "@modelcontextprotocol/ext-apps/server";
 import { buildHtml, createServer, PLANTUML_URL } from "../src/shared.js";
-import { convertSource } from "../../shared/convert/index.js";
+import { convertSource, serverConverts } from "../../shared/convert/index.js";
 
 // create_diagram's plantuml and csv inputs. The server converts what
 // shared/convert reads (PlantUML sequence and activity diagrams, CSV without
@@ -456,4 +456,30 @@ test("words in a note, an action or a message don't change the family of a Plant
   assert.equal(await family("Car *-- Wheel : has"), "class");
   assert.equal(await family("User -> (Login)"), "usecase");
   assert.equal(await family("note top of Car\n  a car\nend note\nclass Car"), "class");
+});
+
+test("an actor of a use case diagram written :Name: is not the start of an action", async function()
+{
+  const family = async function(body)
+  {
+    return (await convertSource("plantuml", "@startuml\n" + body + "\n@enduml")).type;
+  };
+
+  // PlantUML's own example of actors with aliases
+  assert.equal(await family(":Main Admin: as Admin\n(Use the application) as (Use)\nUser -> (Start)\nUser --> (Use)\nAdmin ---> (Use)"),
+    "usecase");
+  assert.equal(await family(":User:\n:Admin: <<Human>>\nUser --> (Login)\nAdmin --> (Manage)"), "usecase");
+  // an action over several lines still hides its text
+  assert.equal(await family("start\n:Step 1\npackage the files;\nstop"), "activity");
+});
+
+test("the family of a PlantUML diagram with a very long line is found at once", function()
+{
+  for (const line of ["-".repeat(100000) + ": x", ".".repeat(100000) + ": x", "-".repeat(100000)])
+  {
+    const start = Date.now();
+
+    serverConverts("plantuml", "@startuml\nAlice -> Bob\n" + line + "\n@enduml");
+    assert.ok(Date.now() - start < 1000, "took " + (Date.now() - start) + " ms for a line of " + line.length);
+  }
 });
