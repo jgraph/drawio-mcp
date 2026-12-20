@@ -294,7 +294,36 @@ test("Font Awesome icons in Mermaid labels are left out and named in a warning",
   assert.match(cell(r.xml, "A-B"), /value="go"/);
   assert.match(cell(r.xml, "S"), /value="Parts"/);
   assert.match(cell(r.xml, "C"), /value="Wheel"/);
-  assert.deepEqual(r.warnings.filter(function(w) { return /Font Awesome/.test(w); }).length, 1);
+  assert.equal(r.warnings.filter(function(w) { return /Font Awesome/.test(w); }).length, 1);
+});
+
+test("a Mermaid label that is only a Font Awesome icon keeps it as text, named in the warning", async function()
+{
+  const r = await convertSource("mermaid", "flowchart LR\n A[fa:fa-car] --> B[fab:fa-github Repo]");
+  const w = r.warnings.filter(function(x) { return /Font Awesome/.test(x); });
+
+  assert.match(cell(r.xml, "A"), /value="fa:fa-car"/);
+  assert.match(cell(r.xml, "B"), /value="Repo"/);
+  assert.equal(w.length, 1);
+  assert.match(w[0], /left out of the labels of B/);
+  assert.match(w[0], /the label of A is only an icon and keeps it as text/);
+
+  const only = await convertSource("mermaid", "flowchart LR\n A[fa:fa-car] --> C[fas:fa-box]");
+  const w2 = only.warnings.filter(function(x) { return /Font Awesome/.test(x); });
+
+  assert.equal(w2.length, 1);
+  assert.doesNotMatch(w2[0], /left out/);
+  assert.match(w2[0], /the labels of A and C are only icons and keep them as text/);
+});
+
+test("only the Font Awesome prefixes Mermaid draws are left out of a Mermaid label", async function()
+{
+  const r = await convertSource("mermaid", "flowchart LR\n A[fad:fa-car Car] --> B[fak:fa-logo Repo] --> C[fal:fa-x far:fa-y Z]");
+
+  assert.match(cell(r.xml, "A"), /value="fad:fa-car Car"/);
+  assert.match(cell(r.xml, "B"), /value="Repo"/);
+  assert.match(cell(r.xml, "C"), /value="Z"/);
+  assert.match(r.warnings.join("\n"), /left out of the labels of B and C\./);
 });
 
 // ── PlantUML ──
@@ -355,6 +384,62 @@ test("a PlantUML syntax error names its line and how to fix it", async function(
     const r = await convertSource("plantuml", text);
 
     assert.match(r.error || "", expected, text);
+  }
+});
+
+// The style of a diagram's one message, by its label "m"
+async function messageStyle(line)
+{
+  const r = await convertSource("plantuml", "@startuml\nparticipant A\nparticipant B\n" + line + "\n@enduml");
+  const edge = /<mxCell [^>]*value="m"[^>]*style="([^"]*)"/.exec(r.xml);
+
+  assert.notEqual(edge, null, line);
+
+  return edge[1];
+}
+
+test("a circle or cross next to the diagram's edge is part of the arrow, not of a participant", async function()
+{
+  for (const line of ["A ->o] : m", "A ->x] : m", "A <->o] : m", "A ->o? : m",
+    "[o-> A : m", "[o->o A : m", "[x<- A : m", "?o-> A : m"])
+  {
+    const r = await convertSource("plantuml", "@startuml\nparticipant A\n" + line + "\n@enduml");
+    const values = [...r.xml.matchAll(/value="([^"]*)"/g)].map(function(m)
+    {
+      return m[1];
+    });
+
+    assert.deepEqual(values, ["A", "m"], line);
+  }
+});
+
+test("a circle, cross or open head at the start of a PlantUML arrow is drawn at its start", async function()
+{
+  const cases = [
+    ["[o-> A : m", /startArrow=oval;startFill=0;/, /endArrow=block;/],
+    ["?o-> A : m", /startArrow=oval;startFill=0;/, /endArrow=block;/],
+    ["[x-> A : m", /startArrow=cross;/, /endArrow=block;/],
+    ["A o->o B : m", /startArrow=oval;startFill=0;/, /endArrow=oval;/],
+    ["A o-> B : m", /startArrow=oval;startFill=0;/, /endArrow=block;/],
+    ["A x->o B : m", /startArrow=cross;/, /endArrow=oval;/],
+    ["A o->o] : m", /startArrow=oval;startFill=0;/, /endArrow=oval;/],
+    ["A <<->> B : m", /startArrow=open;startFill=0;/, /endArrow=open;/],
+    ["A <->o B : m", /startArrow=block;startFill=1;/, /endArrow=oval;/],
+    ["A <-> B : m", /startArrow=block;startFill=1;/, /endArrow=block;/]
+  ];
+
+  for (const [line, start, end] of cases)
+  {
+    const style = await messageStyle(line);
+
+    assert.match(style, start, line);
+    assert.match(style, end, line);
+  }
+
+  // one head alone: no start arrow, as before
+  for (const line of ["A -> B : m", "A ->o B : m", "A <- B : m", "A x<- B : m", "[-> A : m", "A ->] : m"])
+  {
+    assert.doesNotMatch(await messageStyle(line), /startArrow=/, line);
   }
 });
 
