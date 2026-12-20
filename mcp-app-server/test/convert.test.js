@@ -295,7 +295,36 @@ test("Font Awesome icons in Mermaid labels are left out and named in a warning",
   assert.match(cell(r.xml, "A-B"), /value="go"/);
   assert.match(cell(r.xml, "S"), /value="Parts"/);
   assert.match(cell(r.xml, "C"), /value="Wheel"/);
-  assert.deepEqual(r.warnings.filter(function(w) { return /Font Awesome/.test(w); }).length, 1);
+  assert.equal(r.warnings.filter(function(w) { return /Font Awesome/.test(w); }).length, 1);
+});
+
+test("a Mermaid label that is only a Font Awesome icon keeps it as text, named in the warning", async function()
+{
+  const r = await convertSource("mermaid", "flowchart LR\n A[fa:fa-car] --> B[fab:fa-github Repo]");
+  const w = r.warnings.filter(function(x) { return /Font Awesome/.test(x); });
+
+  assert.match(cell(r.xml, "A"), /value="fa:fa-car"/);
+  assert.match(cell(r.xml, "B"), /value="Repo"/);
+  assert.equal(w.length, 1);
+  assert.match(w[0], /left out of the labels of B/);
+  assert.match(w[0], /the label of A is only an icon and keeps it as text/);
+
+  const only = await convertSource("mermaid", "flowchart LR\n A[fa:fa-car] --> C[fas:fa-box]");
+  const w2 = only.warnings.filter(function(x) { return /Font Awesome/.test(x); });
+
+  assert.equal(w2.length, 1);
+  assert.doesNotMatch(w2[0], /left out/);
+  assert.match(w2[0], /the labels of A and C are only icons and keep them as text/);
+});
+
+test("only the Font Awesome prefixes Mermaid draws are left out of a Mermaid label", async function()
+{
+  const r = await convertSource("mermaid", "flowchart LR\n A[fad:fa-car Car] --> B[fak:fa-logo Repo] --> C[fal:fa-x far:fa-y Z]");
+
+  assert.match(cell(r.xml, "A"), /value="fad:fa-car Car"/);
+  assert.match(cell(r.xml, "B"), /value="Repo"/);
+  assert.match(cell(r.xml, "C"), /value="Z"/);
+  assert.match(r.warnings.join("\n"), /left out of the labels of B and C\./);
 });
 
 // ── PlantUML ──
