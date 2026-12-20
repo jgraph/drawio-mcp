@@ -312,10 +312,13 @@ test("the switch offers flowcharts and swimlanes, with the schema the benchmark 
   assert.doesNotMatch(JSON.stringify(tool), /\b24\b|at most \d+ nodes/);
   delete listed.properties.type.description;
   delete listed.properties.title.description;
+  // explore is the viewer's (Share > Explore), not the description's
+  assert.deepEqual(listed.properties.explore, { description: "Mind maps, flowcharts, trees only. Usually omit.", type: "boolean" });
+  delete listed.properties.explore;
   assert.deepEqual(listed, measured);
   // the layout of the last result for a change, before the nodes, so the
   // preview of a change draws them where they were
-  assert.deepEqual(Object.keys(tool.inputSchema.properties), ["type", "title", "layout", "nodes", "edges", "groups"]);
+  assert.deepEqual(Object.keys(tool.inputSchema.properties), ["type", "title", "layout", "nodes", "edges", "groups", "explore"]);
   assert.match(tool.inputSchema.properties.layout.description, /On every change of a diagram: the layout of its last result, copied exactly/);
   assert.match(tool.description, /keeping the ids, the cells of what stays and the layout\./);
   assert.deepEqual(tool.inputSchema.properties.nodes.items.required, ["id"]);

@@ -349,7 +349,7 @@ async function openPage(cdp, url)
 // Runs in the page: draws the diagram as a tool call does and waits until it
 // can be clicked and has stopped moving; inputOnly: from the tool's input
 // alone, before its result
-function render(xml, inputOnly)
+function render(xml, inputOnly, explore)
 {
   return new Promise(function(resolve)
   {
@@ -370,11 +370,14 @@ function render(xml, inputOnly)
           typeof app.ontoolresult === "function")
       {
         sent = true;
-        app.ontoolinput({ arguments: { xml: xml } });
+        // explore as the model sends it and the server passes it on: Share
+        // has Explore only with true
+        app.ontoolinput({ arguments: { xml: xml, explore: explore } });
 
         if (!inputOnly)
         {
-          app.ontoolresult({ content: [{ type: "text", text: JSON.stringify({ xml: xml }) }] });
+          app.ontoolresult({ content: [{ type: "text", text: JSON.stringify({ xml: xml,
+            explore: (explore === true) ? true : undefined }) }] });
         }
       }
 
@@ -859,7 +862,7 @@ async function runExports(cdp, htmlFile, shots)
 {
   var page = await openPage(cdp, pathToFileURL(htmlFile).href);
 
-  if (await page.evaluate(render, EXPORT_XML) !== true)
+  if (await page.evaluate(render, EXPORT_XML, false, true) !== true)
   {
     return null;
   }
@@ -1007,7 +1010,7 @@ async function runShareMenu(cdp, htmlFile, fullFile, shots)
 {
   var page = await openPage(cdp, pathToFileURL(htmlFile).href);
 
-  if (await page.evaluate(render, EXPORT_XML) !== true)
+  if (await page.evaluate(render, EXPORT_XML, false, true) !== true)
   {
     return null;
   }
@@ -1063,7 +1066,7 @@ async function runShareMenu(cdp, htmlFile, fullFile, shots)
   // lowest frame the viewer has: the menu is higher than the room above Share
   var full = await openPage(cdp, pathToFileURL(fullFile).href);
 
-  if (await full.evaluate(render, LONE_XML) === true)
+  if (await full.evaluate(render, LONE_XML, false, true) === true)
   {
     page = full;
     await openShare();
@@ -1079,7 +1082,7 @@ async function runShareMenu(cdp, htmlFile, fullFile, shots)
 
   var lone = await openPage(cdp, pathToFileURL(htmlFile).href);
 
-  if (await lone.evaluate(render, LONE_XML) !== true)
+  if (await lone.evaluate(render, LONE_XML, false, true) !== true)
   {
     return out;
   }
@@ -1089,6 +1092,22 @@ async function runShareMenu(cdp, htmlFile, fullFile, shots)
   out.lone = await page.evaluate(shareMenuState);
   await chooseEntry(page, "Explore");
   out.loneClicked = await page.evaluate(shareMenuState);
+  await page.key("Escape");
+
+  // The same diagram with lines, where the tool call didn't ask for Explore
+  // (explore missing) or asked with a value that isn't true
+  for (var value of [undefined, "yes"])
+  {
+    var plain = await openPage(cdp, pathToFileURL(htmlFile).href);
+
+    if (await plain.evaluate(render, EXPORT_XML, false, value) === true)
+    {
+      page = plain;
+      await openShare();
+      out[(value === undefined) ? "noExplore" : "invalidExplore"] = await page.evaluate(shareMenuState);
+      await page.key("Escape");
+    }
+  }
 
   return out;
 }
@@ -2877,6 +2896,18 @@ test("a diagram without lines has Explore disabled, and a click on it opens noth
   assert.equal(results.share.lone.hints[2], "No shape has a connection");
   assert.equal(results.share.loneClicked.shown, true);
   assert.equal(results.share.loneClicked.explorer, false);
+});
+
+test("Share has no Explore where the tool call didn't ask for it, or asked with a value that isn't true", { skip: shareSkip }, function()
+{
+  for (const name of ["noExplore", "invalidExplore"])
+  {
+    const menu = results.share[name];
+
+    assert.ok(menu != null, name + ": the diagram did not load");
+    assert.deepEqual(menu.entries, ["Copy link", "Copy as XML"], name);
+    assert.deepEqual(menu.groups, [["Share", 2]], name);
+  }
 });
 
 // The findings of the review (runFindings, runReset)

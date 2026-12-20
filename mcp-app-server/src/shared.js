@@ -7,7 +7,7 @@ import {
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import pako from "pako";
-import { normalizeDiagramXml, normalizeOptionValue, absolutizeImageUrls, INVALID_DIAGRAM_XML_MESSAGE } from "./normalize-diagram-xml.js";
+import { normalizeDiagramXml, normalizeOptionValue, exploreRequested, absolutizeImageUrls, INVALID_DIAGRAM_XML_MESSAGE } from "./normalize-diagram-xml.js";
 import { buildTagMap } from "../../shared/shape-search.js";
 import { searchShapesAndIcons, DEFAULT_ICON_SERVICE_URL } from "../../shared/icon-search.js";
 import { withElkLayout, isFlowchartSource, mermaidDiagramType } from "../../shared/mermaid-elk.js";
@@ -1057,6 +1057,7 @@ export function buildHtml(appWithDepsJs, pakoDeflateJs, mermaidJs, options)
 ${appWithDepsJs}
 ${normalizeDiagramXml.toString()}
 ${normalizeOptionValue.toString()}
+${exploreRequested.toString()}
 ${absolutizeImageUrls.toString()}
 ${trimCsv.toString()}
 ${sourceArgument.toString()}
@@ -2632,7 +2633,8 @@ function shareLink(xml, base)
 // options: linkLength, the length of the link (longer than
 // SHARE_LINK_MAX_LENGTH, Copy link is disabled and its hint points to Export
 // or Copy as XML); explore, true where a shape has a connection, false where
-// none has (disabled), null where the viewer has no explorer (no Present);
+// none has (disabled), null where the tool call didn't ask for it (its
+// explore, exploreOffered) or the viewer has no explorer (no Present);
 // lightImages, true where the PNG comes in dark colors (offersLightImages):
 // a PNG can't follow light and dark mode as an SVG does, so Copy as Light
 // Image and Export as Light PNG follow the PNG entries, and the hints say
@@ -12291,6 +12293,8 @@ app.ontoolinput = function(params)
   var args = (params && params.arguments) || {};
   var mermaidText = args.mermaid;
 
+  exploreOffered = exploreRequested(args.explore);
+
   // A whole description: the preview shows all of it until the result,
   // which went through the server's passes, renders the diagram.
   shownFromDescription = isSemanticArgs(args);
@@ -12472,6 +12476,13 @@ app.ontoolresult = function(result)
     try
     {
       var parsed = JSON.parse(textBlock.text);
+
+      // The result says it as the server read it, for a host that hands
+      // over the result without the input before it
+      if (parsed != null && typeof parsed === 'object')
+      {
+        exploreOffered = exploreRequested(parsed.explore);
+      }
 
       if (parsed && typeof parsed.plantuml === 'string')
       {
@@ -13526,6 +13537,11 @@ var EXPLORE_RESOURCES = {
   zoomOut: 'Zoom Out'
 };
 
+// Share has Explore only where the tool call asked for it (explore: true,
+// read with exploreRequested from its input and its result): most diagrams
+// have no connections worth following one by one.
+var exploreOffered = false;
+
 // Share > Explore: draw.io's explorer (ForceExplorer, in the viewer's
 // bundle) over the diagram, from exploreCell. It takes the keyboard while it
 // is open, closes with Escape or its close button and then gives the focus
@@ -13592,12 +13608,13 @@ var SHARE_ACTIONS = (function()
 })();
 
 // The entries of Share as of now: what the host and the browser allow, the
-// length of the link, whether a shape can be explored and whether the PNG
-// is dark, with a light one beside it
+// length of the link, whether the tool call asked for Explore and a shape
+// can be explored, and whether the PNG is dark, with a light one beside it
 function shareEntries()
 {
   var link = currentShareLink();
-  var explore = (typeof ForceExplorer === 'function') ? exploreCell(streamGraph, selectedCellIds) != null : null;
+  var explore = (exploreOffered && typeof ForceExplorer === 'function') ?
+    exploreCell(streamGraph, selectedCellIds) != null : null;
 
   return shareMenuEntries(toolbarMenuFormats(app.getHostCapabilities(), browserExportFeatures()),
     selectedCellIds.length > 0, { linkLength: (link != null) ? link.length : 0, explore: explore,
@@ -15244,6 +15261,10 @@ function withEditorOrigin(domains, linkBase)
   return domains.indexOf(origin) === -1 ? domains.concat([origin]) : domains;
 }
 
+// The description of explore (exploreArgument): every model reads it with
+// each call, so it stays at a few words.
+var EXPLORE_DESCRIPTION = "Mind maps, flowcharts, trees only. Usually omit.";
+
 // The values create_diagram accepts for its pass options (its inputSchema uses
 // them) — also the only arguments recovered when a model writes them into the
 // XML string (leakedArguments).
@@ -15302,6 +15323,18 @@ function optionEnum(values)
 function listedObject(object, otherKeys)
 {
   return object.meta({ additionalProperties: otherKeys });
+}
+
+// explore of create_diagram and create_semantic_diagram: Explore in the
+// viewer's Share menu. Listed as an optional boolean with a few words, as
+// every model sees it with each call; read with exploreRequested, so a value
+// other than true or "true" leaves Explore out instead of failing the call.
+function exploreArgument()
+{
+  return z.preprocess(function(value)
+  {
+    return (value === undefined) ? undefined : exploreRequested(value);
+  }, z.boolean().optional()).describe(EXPLORE_DESCRIPTION);
 }
 
 // The first words of the Mermaid diagram types draw.io converts, as
@@ -15875,6 +15908,8 @@ function semanticInputSchema(offered)
     shape.groups = describe(z.preprocess(jsonList, semanticItems(props.groups, namedItem).optional()), props.groups);
   }
 
+  shape.explore = exploreArgument();
+
   return listedObject(z.object(shape).passthrough(), true);
 }
 
@@ -15936,10 +15971,15 @@ export function createServer(html, options = {})
    * the passes every XML diagram gets, what was converted, what was left
    * out, the link for clients without the app and the note on the answer.
    */
-  async function convertedResult(conversion, format, postLayout, swapNote)
+  async function convertedResult(conversion, format, postLayout, swapNote, explore)
   {
     var xml = absolutizeImageUrls(finishDiagramXml(conversion.xml));
     var payload = { xml: xml, converted: format, _buildId: buildId };
+
+    if (explore === true)
+    {
+      payload.explore = true;
+    }
     // A Mermaid flowchart keeps its ELK layout (postLayout, a flowchart-elk
     // header, or `layout: elk` or `defaultRenderer: "elk"` in its config):
     // the viewer lays the converted cells out again
@@ -16060,6 +16100,7 @@ export function createServer(html, options = {})
             "**XML only** — optional obstacle-avoiding orthogonal **edge-routing** pass (libavoid). The only value is `\"libavoid\"`. Unlike `postLayout`, this does **not** move any vertices — it keeps your hand-placed coordinates and only recomputes the path of each right-angle edge (`edgeStyle=orthogonalEdgeStyle` or `entityRelationEdgeStyle`) so wires run in clean right-angle segments that route *around* the boxes instead of cutting through them; straight and curved lines stay as drawn. Set it for XML diagrams where you have placed nodes deliberately (architecture, deployment, swimlanes, UML class, floor plans) and want tidy connectors without overlaps — exactly the diagrams where you'd OMIT `postLayout`.\n" +
             "draw.io's default router is basic (straight or simple right-angle lines with **no obstacle avoidance** — wires cut straight through any box between the endpoints), so reach for `\"libavoid\"` whenever edges would otherwise cross shapes or you want uniformly clean orthogonal wiring on a layout you placed yourself. Think of `routing` and `postLayout` as **alternatives**: use `routing: \"libavoid\"` to keep your positions and only fix the wires, or `postLayout: \"elk\"` to re-lay-out the vertices — and note ELK already routes its edges decently, so when you use `postLayout` you normally should **not** also set `routing` (the combination is redundant in almost all cases). Do not add `<Array as=\"points\">` waypoints yourself when routing is set; libavoid computes them. **Ignored for Mermaid** (its native/ELK layout already routes)."
           ),
+        explore: exploreArgument(),
       }), false),
       annotations:
       {
@@ -16075,7 +16116,7 @@ export function createServer(html, options = {})
         "openai/toolInvocation/invoked": "Diagram ready.",
       },
     },
-    async function({ xml, mermaid, plantuml, csv, postLayout, direction, routing })
+    async function({ xml, mermaid, plantuml, csv, postLayout, direction, routing, explore })
     {
       var hasXml = (xml != null && typeof xml === "string" && xml.trim().length > 0);
       var hasMermaid = (mermaid != null && typeof mermaid === "string" && mermaid.trim().length > 0);
@@ -16154,7 +16195,7 @@ export function createServer(html, options = {})
 
           if (conversion.xml != null)
           {
-            return convertedResult(conversion, sourceFormat, postLayout, swapNote);
+            return convertedResult(conversion, sourceFormat, postLayout, swapNote, explore);
           }
 
           fallbackNote = convertedNote(sourceFormat, conversion);
@@ -16168,6 +16209,7 @@ export function createServer(html, options = {})
         var source = hasPlantUml ? plantuml : trimCsv(csv);
 
         var sourcePayload = hasPlantUml ? { plantuml: source } : { csv: source };
+        if (explore === true) sourcePayload.explore = true;
         sourcePayload._buildId = buildId;
 
         var sourceContent = [{ type: "text", text: JSON.stringify(sourcePayload) }];
@@ -16197,6 +16239,7 @@ export function createServer(html, options = {})
       {
         var mermaidPayload = { mermaid: mermaid };
         if (postLayout) mermaidPayload.postLayout = postLayout;
+        if (explore === true) mermaidPayload.explore = true;
         mermaidPayload._buildId = buildId;
 
         var mermaidContent = [{ type: "text", text: JSON.stringify(mermaidPayload) }];
@@ -16268,6 +16311,7 @@ export function createServer(html, options = {})
       // flowchart code and its layout already routes, so routing is omitted there.
       if (direction) xmlPayload.direction = direction;
       if (routing) xmlPayload.routing = routing;
+      if (explore === true) xmlPayload.explore = true;
       xmlPayload._buildId = buildId;
 
       var content = [
@@ -16353,7 +16397,12 @@ export function createServer(html, options = {})
         // create_diagram's, so the viewer draws it and checks its layout as
         // it does any XML diagram. The size rule applies here because the
         // model has create_diagram for what is too large.
-        var r = await semanticToXml(args, { hints: SEMANTIC_HINTS, sizeRule: true });
+        // explore is the viewer's, not the engine's, which would warn of it
+        var described = Object.assign({}, args);
+
+        delete described.explore;
+
+        var r = await semanticToXml(described, { hints: SEMANTIC_HINTS, sizeRule: true });
 
         if (r.error != null)
         {
@@ -16372,6 +16421,11 @@ export function createServer(html, options = {})
         // layout: what a change passes back to keep the shapes where they
         // are (shared/semantic/keep.js); the server stores nothing.
         var payload = { xml: absolutizeImageUrls(finishDiagramXml(r.xml)), described: true, _buildId: buildId };
+
+        if (args.explore === true)
+        {
+          payload.explore = true;
+        }
 
         if (r.layout != null)
         {
