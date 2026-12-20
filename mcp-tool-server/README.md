@@ -300,7 +300,7 @@ Page-level access to a local multi-page `.drawio` file, so one page can be inspe
 |------|------------|--------|
 | `list_pages` | `path` | `[{index, id, name, approxSizeBytes}]` for every page |
 | `get_page` | `path`, `page` | The page's `mxGraphModel` XML |
-| `set_page` | `path`, `page`, `content` | Replaces that page's content (a single `<mxGraphModel>` element); all other pages stay untouched |
+| `set_page` | `path`, `page`, `content` | Replaces that page's content (a single `<mxGraphModel>` element); all other pages stay untouched. Content that isn't well-formed XML is refused with the problem and its line, and the file stays as it was |
 
 #### Diagrams in PNG and SVG images
 
