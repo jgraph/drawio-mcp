@@ -26,7 +26,7 @@ The rendered diagram includes:
 - Interactive zoom, pan, and navigation
 - Layer toggling and lightbox mode
 - "Open in draw.io" button to edit the diagram in the full editor
-- A Share menu, as in draw.io: copy a link to the diagram (in draw.io's viewer, the diagram only in the link; it opens a copy, and edits made from there aren't saved back), copy it as XML, PNG or SVG, export it as a `.drawio` file, PNG or SVG where the host allows it (with shapes marked, only those; the PNG is transparent unless the diagram has a page color, and in dark mode a light PNG is offered beside the dark one), and explore it, following its connections from shape to shape
+- A Share menu, as in draw.io: copy a link to the diagram (in draw.io's viewer, the diagram only in the link; it opens a copy, and edits made from there aren't saved back), copy it as XML, PNG or SVG, export it as a `.drawio` file, PNG or SVG where the host allows it (with shapes marked, only those; the PNG is transparent unless the diagram has a page color, and in dark mode a light PNG is offered beside the dark one), and, for a mind map, flowchart or tree, explore it, following its connections from shape to shape
 - Fullscreen mode
 - Marking shapes to ask about them in the chat, or to copy and export only them (prototype, below)
 

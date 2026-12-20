@@ -231,3 +231,28 @@ export function normalizeOptionValue(name, value)
 
   return (synonyms[name] && synonyms[name][key]) || key;
 }
+
+/**
+ * Whether a diagram tool's `explore` argument asks for Explore in the
+ * viewer's Share menu: true, or the text "true" in any case. Anything else
+ * leaves it out, missing or not, so a value the model got wrong costs no
+ * diagram.
+ *
+ * The server reads the argument with it, and the viewer the raw tool input
+ * and the result.
+ *
+ * NOTE: inlined into the viewer HTML via toString(), so it must stay
+ * self-contained (no imports, no outer-scope references).
+ *
+ * @param {unknown} value
+ * @returns {boolean}
+ */
+export function exploreRequested(value)
+{
+  if (value === true)
+  {
+    return true;
+  }
+
+  return typeof value === "string" && value.trim().toLowerCase() === "true";
+}
