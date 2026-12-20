@@ -475,11 +475,43 @@ test("an actor of a use case diagram written :Name: is not the start of an actio
 
 test("the family of a PlantUML diagram with a very long line is found at once", function()
 {
-  for (const line of ["-".repeat(100000) + ": x", ".".repeat(100000) + ": x", "-".repeat(100000)])
+  for (const line of ["-".repeat(100000) + ": x", ".".repeat(100000) + ": x", "-".repeat(100000), ":a:" + "-".repeat(100000) + "x",
+    ":a: as " + "#".repeat(100000) + " x"])
   {
     const start = Date.now();
 
     serverConverts("plantuml", "@startuml\nAlice -> Bob\n" + line + "\n@enduml");
     assert.ok(Date.now() - start < 1000, "took " + (Date.now() - start) + " ms for a line of " + line.length);
   }
+});
+
+test("a use case actor linked without a space is no action, and an action whose text starts :Name: still hides its lines", async function()
+{
+  const family = async function(body)
+  {
+    return (await convertSource("plantuml", "@startuml\n" + body + "\n@enduml")).type;
+  };
+
+  assert.equal(await family(":User:-->(Login) : authenticate\n:User:-->(Logout)"), "usecase");
+  assert.equal(await family(":User:.>(Login)\n:User:-->(Logout)"), "usecase");
+  // a business actor
+  assert.equal(await family(":Main Admin:/ as Admin\n(Use the application)/ as (Use)\nUser -> (Start)\nUser --> (Use)"), "usecase");
+  assert.equal(await family("start\n:Status: fetching\nfile from storage;\nstop"), "activity");
+  assert.equal(await family("start\n:Step 1: - check\npackage the files;\nstop"), "activity");
+});
+
+test("a selector in a <style> block opens no note or legend, and a word after a title is its text", async function()
+{
+  const family = async function(body)
+  {
+    return (await convertSource("plantuml", "@startuml\n" + body + "\n@enduml")).type;
+  };
+
+  assert.equal(await family("<style>\nnote {\n  BackGroundColor LightBlue\n}\n</style>\nAlice -> Bob : hi"), "sequence");
+  assert.equal(await family("<style>\nlegend {\n  FontSize 10\n}\ncomponent {\n  LineColor red\n}\n</style>\nAlice -> Bob : hi"),
+    "sequence");
+  assert.equal(await family("title Top\nAlice -> Bob : hi"), "sequence");
+  assert.equal(await family("title Bottom left\nAlice -> Bob : hi"), "sequence");
+  // a title alone still opens one over several lines
+  assert.equal(await family("title\nThe class view\nend title\nAlice -> Bob : hi"), "sequence");
 });

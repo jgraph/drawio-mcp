@@ -183,10 +183,12 @@ function familyOf(block)
  * The lines familyOf reads, without the free text in them, where a word
  * such as `package`, `class` or `state` names no family: what a note, ref,
  * legend, title, header or footer says over several lines, the lines after
- * the first of an action (`:Download` / `file from server;`), and the text
- * of a message after its `:`. A use case actor (`:Main Admin: as Admin`)
- * starts no action. The arrows are tested by the pair of characters that
- * makes one (`->`, `.>`, `<-`), so a long run of dashes is read once.
+ * the first of an action (`:Download` / `file from server;`), the text of a
+ * message after its `:`, and a `<style>` block, whose selectors (`note {`,
+ * `component {`) are no elements. A use case actor (`:Main Admin: as Admin`)
+ * starts no action, and only a `title` alone starts one over several lines
+ * (`title Top` is its text). The arrows are tested by the pair of characters
+ * that makes one (`->`, `.>`, `<-`), so a long run of dashes is read once.
  *
  * @param {Array<{text: string}>} lines
  * @returns {string[]}
@@ -201,6 +203,16 @@ function familyLines(lines)
     let close = null;
     let m;
 
+    if (/^<style>/i.test(s))
+    {
+      while (!/<\/style>/i.test(lines[i].text) && i + 1 < lines.length)
+      {
+        i++;
+      }
+
+      continue;
+    }
+
     if (/^(?:\/\s*)?(?:floating\s+)?[hr]?note\b(?!\s*")[^:]*$/i.test(s))
     {
       close = /^end\s*[hr]?note\b/i;
@@ -210,7 +222,8 @@ function familyLines(lines)
       close = /^end\s*ref\b/i;
     }
     else if ((m = /^(?:(?:left|right|center)\s+)?(legend|header|footer|title)\b(.*)$/i.exec(s)) != null &&
-      (/^legend$/i.test(m[1]) || /^\s*((left|right|center|top|bottom)(\s+(left|right|center))?)?\s*$/i.test(m[2])))
+      (/^legend$/i.test(m[1]) || /^\s*$/.test(m[2]) ||
+      (!/^title$/i.test(m[1]) && /^\s*(left|right|center|top|bottom)(\s+(left|right|center))?\s*$/i.test(m[2]))))
     {
       close = new RegExp("^end\\s*" + m[1] + "\\b", "i");
     }
@@ -227,7 +240,7 @@ function familyLines(lines)
       continue;
     }
 
-    if (/^(#[^:]+)?:/.test(s) && !/^:[^:;]*:(\s|$)/.test(s))
+    if (/^(#[^:]+)?:/.test(s) && !isActor(s))
     {
       result.push(s);
 
@@ -245,6 +258,50 @@ function familyLines(lines)
   }
 
   return result;
+}
+
+/**
+ * Whether a line that starts `:Name:` is a use case actor, not the first
+ * line of an action: after the name (and a business actor's `/`) comes
+ * nothing, an alias, a stereotype or a color (`:Main Admin: as Admin`,
+ * `:User: <<Human>>`), or a link (`:User: --> (Login)`, `:User:-->(Login)`,
+ * `:User: - (Login)`). `:Status: fetching` and `:Todo: - pack` start actions.
+ *
+ * @param {string} s
+ * @returns {boolean}
+ */
+function isActor(s)
+{
+  const m = /^:[^:;]*:\/?\s*/.exec(s);
+
+  if (m == null)
+  {
+    return false;
+  }
+
+  const rest = s.substring(m[0].length);
+
+  if (/^(?:as\s+(?:"[^"]*"|[^\s"<#]+)\s*)?(?:<<[^<>]*>>\s*)*(?:#[^\s<]+\s*)?$/i.test(rest))
+  {
+    return true;
+  }
+
+  // the link: `--`, `->`, `..>`, `<|--`, `-up->`, `-[#red]->`, then its other end
+  const link = /^(<\|?)?([-.]+(?:(?:[a-z]+|\[[^\]]*\])[-.]+)?)(\|?>)?(\s*)(.?)/i.exec(rest);
+
+  if (link == null)
+  {
+    return false;
+  }
+
+  // an end written as one (`(Login)`, `:Admin:`, `[Server]`, `"A"`), or any after a head
+  if (/^[("[:]$/.test(link[5]) || ((link[1] != null || link[3] != null) && link[5] !== ""))
+  {
+    return true;
+  }
+
+  // `--` or `..` with a space after it: `:Todo: -- check` is a link, `:Wait: ...done` text
+  return link[2].length > 1 && (link[4] !== "" || link[5] === "");
 }
 
 /**
