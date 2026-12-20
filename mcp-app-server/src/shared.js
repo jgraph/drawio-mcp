@@ -15082,10 +15082,11 @@ export function clientRendersUi(capabilities, clientInfo)
  * Whether a message is an MCP 2026-07-28 client asking what the server speaks
  * (`server/discover`) without declaring that it renders the app. The HTTP
  * entries answer it as 2025-era, with the 400 that every such client got
- * before they spoke the new protocol, and it goes on with `initialize`. Some
- * hosts render without declaring it (Claude.ai), and only a session ties their
- * fetch of the app to a later tool call (uiSession); on the new protocol they
- * would get the "open in draw.io" link with every diagram they show.
+ * before they spoke the new protocol, and it goes on with `initialize`. A host
+ * can render without declaring it (Claude.ai often did before 2026-07-28,
+ * where it does declare it), and only a session ties its fetch of the app to
+ * a later tool call (uiSession); on the new protocol it would get the "open
+ * in draw.io" link with every diagram it shows.
  *
  * A malformed envelope is left to the new protocol, which says what is wrong.
  *
