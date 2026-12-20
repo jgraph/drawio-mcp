@@ -1,5 +1,20 @@
 # Changelog
 
+## MCP App Server 1.16.0 (20 December 2026)
+
+- MCP 2026-07-28: the server moves to MCP SDK v2 and answers the new protocol itself, on `mcp.draw.io`, the Node server (also in Docker) and stdio, with no `initialize` and no session. Over HTTP it serves the clients that declare the MCP Apps UI when they connect (Claude.ai does); a client that declares none goes on with `initialize` and a session, as with every 2026-07-28 client before. Clients of the new protocol may keep the tool and resource lists for an hour and the app's HTML for five minutes, so a later release reaches them that much later ([#173](https://github.com/jgraph/drawio-mcp/pull/173)).
+- Clients of the 2025 protocol versions keep their sessions and get the same answers, except for the SDK's own errors: a call to an unknown tool is a JSON-RPC error instead of an `isError` result, messages lose the `MCP error <code>:` prefix, and a body that isn't JSON-RPC gets `-32600` instead of `-32700`. `tools/list` names JSON Schema 2020-12 and has no `execution` field, so its hash changes and the ChatGPT app needs a rescan ([#173](https://github.com/jgraph/drawio-mcp/pull/173)).
+- The Node server needs Node 20 or later, as SDK v2 does; the Docker image already runs a newer one ([#173](https://github.com/jgraph/drawio-mcp/pull/173)).
+- Mermaid: Font Awesome icons in node, link and subgraph labels (`fa:fa-car Car`), which Mermaid draws as icons, are left out of the label and named in a warning, as icons of the `@{ icon }` syntax already are. Only Mermaid's own prefixes count (`fa`, `fab`, `fak`, `fal`, `far`, `fas`); a label that is only icons keeps them as text, and the warning names it ([#170](https://github.com/jgraph/drawio-mcp/pull/170), [#175](https://github.com/jgraph/drawio-mcp/pull/175)).
+- PlantUML: a circle or cross at the start of a sequence arrow (`[o-> A`, `A o->o B`, `A x->o B`) is drawn at that end instead of a filled arrowhead ([#174](https://github.com/jgraph/drawio-mcp/pull/174)).
+- Text before the diagram that names `<mxGraphModel>` or `<mxfile>` ("Here is the `<mxGraphModel>` diagram:") is dropped with the rest of the text around the diagram, and so is a tag whose name only starts the same (`<mxfile-notes>`) ([#172](https://github.com/jgraph/drawio-mcp/pull/172)).
+- The MCP Registry entry (`io.draw/mcp`) lists the tool server `@drawio/mcp` 1.15.2.
+
+## @drawio/mcp 1.15.2 (20 December 2026)
+
+- `open_drawio_xml` and `create_drawio_file` drop text before the diagram that names `<mxGraphModel>` or `<mxfile>`, as in the MCP App Server 1.16.0 ([#172](https://github.com/jgraph/drawio-mcp/pull/172)).
+- The README and the tool reference say that `set_page` refuses content that isn't well-formed XML, with the problem and its line, and leaves the file as it was ([#176](https://github.com/jgraph/drawio-mcp/pull/176)).
+
 ## MCP App Server 1.15.0 (20 December 2026)
 
 - Explore only where it helps: `create_diagram` and `create_semantic_diagram` take an optional `explore` (for mind maps, flowcharts and trees), and only a diagram made with `explore: true` offers Present > Explore in the viewer's Share menu. A call without it gets the Share menu without Explore; any other value leaves Explore out too, and the diagram is made as before ([#169](https://github.com/jgraph/drawio-mcp/pull/169)).
