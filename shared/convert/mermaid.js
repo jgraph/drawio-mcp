@@ -722,7 +722,8 @@ function readProps(s, i)
 /**
  * A link (edge) at i: its line, ends, label and length.
  *
- * @returns {{end: number, line: string, start: string, head: string, label: string|null, invisible: boolean}|null}
+ * @returns {{end: number, id: string|null, line: string, start: string, head: string, label: string|null,
+ *   invisible: boolean}|null} - id: the id written before it (`e1@-->`)
  */
 function readLink(s, i)
 {
@@ -804,8 +805,8 @@ function readLink(s, i)
     j += pipe[0].length;
   }
 
-  return { end: j, line: r.line, start: start, head: r.head, label: r.label != null ? plainLabel(unquote(r.label)) : null,
-    invisible: r.line === "invisible" };
+  return { end: j, id: idm != null ? idm[0].slice(0, -1) : null, line: r.line, start: start, head: r.head,
+    label: r.label != null ? plainLabel(unquote(r.label)) : null, invisible: r.line === "invisible" };
 }
 
 /**
@@ -857,6 +858,9 @@ export function parseFlowchart(head)
   const nodeClasses = new Map();
   const nodeStyles = new Map();
   const linkStyles = new Map();
+  // ids written before links (`A e1@--> B`): `e1@{ … }` sets a link's
+  // properties, not a node's
+  const linkIds = new Set();
   const clicks = [];
   const stack = [];
   let invisible = 0;
@@ -1158,7 +1162,7 @@ export function parseFlowchart(head)
       continue;
     }
 
-    if (/^[\w-]+@\{.*\}$/.test(s) && nodes.size > 0 && edges.some(function(e) { return e.edgeId === s.substring(0, s.indexOf("@")); }))
+    if (/^[\w-]+@\{.*\}$/.test(s) && linkIds.has(s.substring(0, s.indexOf("@"))))
     {
       // an edge's properties (animation): nothing to draw
       continue;
@@ -1204,6 +1208,11 @@ export function parseFlowchart(head)
       }
 
       j = link.end;
+
+      if (link.id != null)
+      {
+        linkIds.add(link.id);
+      }
 
       while (s[j] === " " || s[j] === "\t")
       {
