@@ -476,7 +476,8 @@ test("an actor of a use case diagram written :Name: is not the start of an actio
 test("the family of a PlantUML diagram with a very long line is found at once", function()
 {
   for (const line of ["-".repeat(100000) + ": x", ".".repeat(100000) + ": x", "-".repeat(100000), ":a:" + "-".repeat(100000) + "x",
-    ":a: as " + "#".repeat(100000) + " x"])
+    ":a: as " + "#".repeat(100000) + " x", "Alice -> " + "(".repeat(100000) + ": x", "Alice -> " + "[".repeat(100000) + ": x",
+    "Alice -> " + "\"".repeat(100001) + ": x", "Alice -> " + "()[]\"\"".repeat(20000) + ": x"])
   {
     const start = Date.now();
 
@@ -514,4 +515,40 @@ test("a selector in a <style> block opens no note or legend, and a word after a 
   assert.equal(await family("title Bottom left\nAlice -> Bob : hi"), "sequence");
   // a title alone still opens one over several lines
   assert.equal(await family("title\nThe class view\nend title\nAlice -> Bob : hi"), "sequence");
+});
+
+test("a colon in a use case's name, a bracket or quotes doesn't cut the line the PlantUML family is read from", async function()
+{
+  const family = async function(body)
+  {
+    return (await convertSource("plantuml", "@startuml\n" + body + "\n@enduml")).type;
+  };
+
+  assert.equal(await family("actor Customer\nCustomer --> (UC1: Browse catalog)\nCustomer --> (UC2: Place order)"), "usecase");
+  assert.equal(await family("actor Customer\nCustomer --> (UC1: Browse catalog) : buys"), "usecase");
+  // the text of a message after its colon still names no family
+  assert.equal(await family("Alice -> Bob : Done. (UC1: see log)"), "sequence");
+  assert.equal(await family("Alice -> \"Bob: 2\" : cable o-- plug"), "sequence");
+  assert.equal(await family("Alice -[#red]-> Bob : cable o-- plug"), "sequence");
+  assert.equal(await family("[-> Bob : cable o-- plug [x]"), "sequence");
+  assert.equal(await family("Bob ->] : cable o-- plug (x)"), "sequence");
+});
+
+test("an element named Note or Legend in a link opens no note or legend", async function()
+{
+  const family = async function(body)
+  {
+    return (await convertSource("plantuml", "@startuml\n" + body + "\n@enduml")).type;
+  };
+
+  assert.equal(await family("Note --> [Server]\ncomponent Server\n[Server] --> [DB]"), "component");
+  assert.equal(await family("Legend -> Bob : hi\nclass Foo"), "class");
+  assert.equal(await family("Legend --> Bob\nclass Foo"), "class");
+  // a class named Legend
+  assert.equal(await family("Legend : +show()\nclass Foo"), "class");
+  // a note, ref or legend that is one still hides its text
+  assert.equal(await family("Alice -> Bob : hi\nnote right of Bob #red-blue\n  class loading\nend note"), "sequence");
+  assert.equal(await family("Alice -> Bob : hi\nlegend top left\n  component lookup\nendlegend"), "sequence");
+  assert.equal(await family("Alice -> Bob : hi\nlegend\n  component lookup\nend legend"), "sequence");
+  assert.equal(await family("Alice -> Bob : hi\nref over Alice, Bob\n  component lookup\nend ref"), "sequence");
 });

@@ -186,9 +186,12 @@ function familyOf(block)
  * the first of an action (`:Download` / `file from server;`), the text of a
  * message after its `:`, and a `<style>` block, whose selectors (`note {`,
  * `component {`) are no elements. A use case actor (`:Main Admin: as Admin`)
- * starts no action, and only a `title` alone starts one over several lines
- * (`title Top` is its text). The arrows are tested by the pair of characters
- * that makes one (`->`, `.>`, `<-`), so a long run of dashes is read once.
+ * starts no action, a line with a link (`Note --> [Server]`) opens no note,
+ * only position words may follow `legend`, and only a `title` alone starts
+ * one over several lines (`title Top` is its text). A colon inside `( )`,
+ * `[ ]` or `" "` starts no message text (`Customer --> (UC1: Browse)`).
+ * The arrows are tested by the pair of characters that makes one (`->`,
+ * `.>`, `<-`), so a long run of dashes is read once.
  *
  * @param {Array<{text: string}>} lines
  * @returns {string[]}
@@ -213,16 +216,19 @@ function familyLines(lines)
       continue;
     }
 
-    if (/^(?:\/\s*)?(?:floating\s+)?[hr]?note\b(?!\s*")[^:]*$/i.test(s))
+    // a line with a link opens no note: `Note --> [Server]` names an element
+    const link = /--|\.\.|[-.][>\\/]|[<\\/]-/.test(s);
+
+    if (!link && /^(?:\/\s*)?(?:floating\s+)?[hr]?note\b(?!\s*")[^:]*$/i.test(s))
     {
       close = /^end\s*[hr]?note\b/i;
     }
-    else if (/^ref\s+over\b[^:]*$/i.test(s))
+    else if (!link && /^ref\s+over\b[^:]*$/i.test(s))
     {
       close = /^end\s*ref\b/i;
     }
     else if ((m = /^(?:(?:left|right|center)\s+)?(legend|header|footer|title)\b(.*)$/i.exec(s)) != null &&
-      (/^legend$/i.test(m[1]) || /^\s*$/.test(m[2]) ||
+      (/^\s*$/.test(m[2]) ||
       (!/^title$/i.test(m[1]) && /^\s*(left|right|center|top|bottom)(\s+(left|right|center))?\s*$/i.test(m[2]))))
     {
       close = new RegExp("^end\\s*" + m[1] + "\\b", "i");
@@ -252,12 +258,55 @@ function familyLines(lines)
       continue;
     }
 
-    const colon = s.indexOf(":");
+    const colon = messageColon(s);
 
     result.push(colon > 0 && /[-.][>\\/]|[<\\/]-/.test(s.substring(0, colon)) ? s.substring(0, colon) : s);
   }
 
   return result;
+}
+
+/**
+ * Where the text of a message starts: the first `:` outside a pair of
+ * `( )`, `[ ]` or `" "`, so that a use case `(UC1: Browse catalog)`, a
+ * component `[Store: main]` or a name `"Bob: 2"` stays whole, or -1. A `[`
+ * that ends an arrow (`[->`, `[o->`, `[<-`) opens no pair. Each closing
+ * character is looked up once for every pair it may close, so a long line
+ * is read once.
+ *
+ * @param {string} s
+ * @returns {number}
+ */
+function messageColon(s)
+{
+  const next = {};
+
+  for (let i = 0; i < s.length; i++)
+  {
+    const c = s.charAt(i);
+
+    if (c === ":")
+    {
+      return i;
+    }
+
+    const close = c === "(" ? ")" : (c === "[" ? "]" : (c === "\"" ? "\"" : null));
+
+    if (close != null && !(c === "[" && /^[ox]?[-<]/.test(s.substring(i + 1, i + 3))))
+    {
+      if (next[close] == null || (next[close] >= 0 && next[close] <= i))
+      {
+        next[close] = s.indexOf(close, i + 1);
+      }
+
+      if (next[close] > i)
+      {
+        i = next[close];
+      }
+    }
+  }
+
+  return -1;
 }
 
 /**
