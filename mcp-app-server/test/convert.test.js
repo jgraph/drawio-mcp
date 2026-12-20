@@ -285,6 +285,19 @@ test("the properties of a Mermaid link with an id don't draw a node", async func
   assert.match(cell(r.xml, "A-B"), /value="go"/);
 });
 
+test("Font Awesome icons in Mermaid labels are left out and named in a warning", async function()
+{
+  const r = await convertSource("mermaid", "flowchart LR\n A[fa:fa-car Car] -->|fa:fa-arrow-right go| B[fab:fa-github Repo]\n" +
+    " subgraph S [fas:fa-box Parts]\n C[\"Wheel fa:fa-circle-dot\"]\n end");
+
+  assert.match(cell(r.xml, "A"), /value="Car"/);
+  assert.match(cell(r.xml, "B"), /value="Repo"/);
+  assert.match(cell(r.xml, "A-B"), /value="go"/);
+  assert.match(cell(r.xml, "S"), /value="Parts"/);
+  assert.match(cell(r.xml, "C"), /value="Wheel"/);
+  assert.deepEqual(r.warnings.filter(function(w) { return /Font Awesome/.test(w); }).length, 1);
+});
+
 // ── PlantUML ──
 
 test("a PlantUML sequence diagram keeps its participants, boxes, numbers, groups and notes", async function()

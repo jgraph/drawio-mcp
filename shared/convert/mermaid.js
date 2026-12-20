@@ -861,6 +861,8 @@ export function parseFlowchart(head)
   // ids written before links (`A e1@--> B`): `e1@{ … }` sets a link's
   // properties, not a node's
   const linkIds = new Set();
+  // what has a Font Awesome icon in its label (`fa:fa-car Car`)
+  const iconLabels = [];
   const clicks = [];
   const stack = [];
   let invisible = 0;
@@ -991,6 +993,27 @@ export function parseFlowchart(head)
     return { id: r.id, end: j };
   }
 
+  // A label without its Font Awesome icons: Mermaid draws `fa:fa-car` as
+  // an icon, and draw.io has no such shapes. A label that is only icons
+  // keeps them as text.
+  function withoutIcons(label, owner)
+  {
+    const s = label.replace(/\bfa[bdklrs]?:fa-[\w-]+/g, "")
+      .split("\n").map(function(l) { return l.replace(/[ \t]+/g, " ").trim(); }).join("\n").trim();
+
+    if (s === label || s === "")
+    {
+      return label;
+    }
+
+    if (iconLabels.indexOf(owner) < 0)
+    {
+      iconLabels.push(owner);
+    }
+
+    return s;
+  }
+
   function addClass(id, name)
   {
     const list = nodeClasses.get(id) || [];
@@ -1074,8 +1097,8 @@ export function parseFlowchart(head)
         label = rest;
       }
 
-      const g = { id: id, label: plainLabel(unquote(label)) || id, parent: stack.length > 0 ? stack[stack.length - 1].id : "",
-        line: st.line };
+      const g = { id: id, label: withoutIcons(plainLabel(unquote(label)), id) || id,
+        parent: stack.length > 0 ? stack[stack.length - 1].id : "", line: st.line };
 
       if (groupById.has(id))
       {
@@ -1244,7 +1267,8 @@ export function parseFlowchart(head)
             continue;
           }
 
-          edges.push({ from: a, to: b, label: link.label || "", link: link, index: index, line: st.line });
+          edges.push({ from: a, to: b, label: withoutIcons(link.label || "", a + " → " + b), link: link, index: index,
+            line: st.line });
         }
       }
 
@@ -1323,8 +1347,8 @@ export function parseFlowchart(head)
 
     style += nodeStyles.get(n.id) || "";
 
-    specNodes.push({ id: n.id, label: plainLabel(unquote(n.label != null ? n.label : n.id)) || " ", kind: kind,
-      group: n.group || "", style: style });
+    specNodes.push({ id: n.id, label: withoutIcons(plainLabel(unquote(n.label != null ? n.label : n.id)), n.id) || " ",
+      kind: kind, group: n.group || "", style: style });
   });
 
   nodeStyles.forEach(function(v, id)
@@ -1362,6 +1386,12 @@ export function parseFlowchart(head)
   if (direction === "BT" || direction === "RL")
   {
     warnings.push("The direction " + direction + " is drawn " + (direction === "BT" ? "top-down (TB)" : "left to right (LR)") + ".");
+  }
+
+  if (iconLabels.length > 0)
+  {
+    notes.add("Font Awesome icons in labels (`fa:fa-…`) are not converted: they are left out of the labels of " +
+      listText(iconLabels) + ".");
   }
 
   notes.forEach(function(n) { warnings.push(n); });
