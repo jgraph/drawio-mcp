@@ -81,3 +81,37 @@ jobs:
         run: npm test
         env:
           DRAWIO_TEST_BROWSER: ${{ matrix.browser }}
+
+  windows-package:
+    name: Installed @drawio/mcp (Windows, Node 22)
+    runs-on: windows-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          package-manager-cache: false
+      - uses: astral-sh/setup-uv@11f9893b081a58869d3b5fccaea48c9e9e46f990 # v8.3.2
+        with:
+          enable-cache: false
+
+      - name: Install the packed tool server and check the Windows npm shim
+        working-directory: mcp-tool-server
+        shell: pwsh
+        run: |
+          $install = New-Item -ItemType Directory "$env:RUNNER_TEMP/drawio"
+          # prepack copies shared files with cp. The consumer install uses the normal Windows shell.
+          npm pack --script-shell="$env:ProgramFiles\Git\bin\bash.exe" --pack-destination $install.FullName
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Set-Location $install.FullName
+          npm install --no-audit --no-fund (Get-Item *.tgz).FullName
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          uvx --python 3.12 mcp-statecheck@0.2.0 check --timeout 20 --output "$env:RUNNER_TEMP/drawio.json" --stdio -- cmd.exe /d /c node_modules\.bin\drawio-mcp.cmd
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $tools = (Get-Content "$env:RUNNER_TEMP/drawio.json" -Raw | ConvertFrom-Json).normalized_events.payload.tools
+          if ($tools.name -notcontains 'open_drawio_xml') { throw 'Missing open_drawio_xml in the installed package' }
