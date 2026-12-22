@@ -1,7 +1,8 @@
 name: Test
 
 # Runs each package's test suite on every pull request, from forks too, and
-# on every push to main, so a change arrives with its tests run.
+# on every push to main, including a Windows install of the packed
+# @drawio/mcp. Node 22 runs the npm shim and checks for open_drawio_xml.
 #
 # pull_request (never pull_request_target): a pull request from a fork runs
 # with a read-only token and no secrets, so the code it brings can't publish
@@ -96,9 +97,6 @@ jobs:
         with:
           node-version: "22"
           package-manager-cache: false
-      - uses: astral-sh/setup-uv@11f9893b081a58869d3b5fccaea48c9e9e46f990 # v8.3.2
-        with:
-          enable-cache: false
 
       - name: Install the packed tool server and check the Windows npm shim
         working-directory: mcp-tool-server
@@ -108,10 +106,9 @@ jobs:
           # prepack copies shared files with cp. The consumer install uses the normal Windows shell.
           npm pack --script-shell="$env:ProgramFiles\Git\bin\bash.exe" --pack-destination $install.FullName
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          # Run beside the consumer install so the check imports the SDK shipped with the server.
+          Copy-Item ../.github/scripts/check-windows-package.mjs $install.FullName
           Set-Location $install.FullName
           npm install --no-audit --no-fund (Get-Item *.tgz).FullName
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          uvx --python 3.12 mcp-statecheck@0.2.0 check --timeout 20 --output "$env:RUNNER_TEMP/drawio.json" --stdio -- cmd.exe /d /c node_modules\.bin\drawio-mcp.cmd
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $tools = (Get-Content "$env:RUNNER_TEMP/drawio.json" -Raw | ConvertFrom-Json).normalized_events.payload.tools
-          if ($tools.name -notcontains 'open_drawio_xml') { throw 'Missing open_drawio_xml in the installed package' }
+          node check-windows-package.mjs
