@@ -443,6 +443,38 @@ test("a circle, cross or open head at the start of a PlantUML arrow is drawn at 
   }
 });
 
+test("with autoactivate on, a PlantUML call activates its receiver and a reply ends the sender's activation", async function()
+{
+  const auto = await convertSource("plantuml", ["@startuml", "autoactivate on",
+    "A -> B : x", "B -> C : y", "C --> B : z", "return w", "@enduml"].join("\n"));
+  const marked = await convertSource("plantuml", ["@startuml",
+    "A -> B ++ : x", "B -> C ++ : y", "C --> B -- : z", "return w", "@enduml"].join("\n"));
+
+  assert.equal(auto.error, undefined);
+  assert.deepEqual(auto.warnings, []);
+  assert.equal(auto.xml, marked.xml);
+
+  // `autoactivate off` ends it, a cross head never activates, and `++` or
+  // `--` written on a message are used as written
+  const rest = await convertSource("plantuml", ["@startuml", "autoactivate on",
+    "A ->x B : lost", "A -> B -- : m", "autoactivate off", "A -> C : n", "@enduml"].join("\n"));
+
+  assert.deepEqual(rest.warnings, []);
+  assert.doesNotMatch(rest.xml, /_activation/);
+
+  // PlantUML's own example: a self call, the activation's color alone after
+  // the receiver, create and destroy, each `return` to its caller
+  const docs = await convertSource("plantuml", ["@startuml", "autoactivate on",
+    "alice -> bob : hello", "bob -> bob : self call", "bill -> bob #005500 : hello from thread 2",
+    "bob -> george ** : create", "return done in thread 2", "return rc", "bob -> george !! : delete",
+    "return success", "@enduml"].join("\n"));
+
+  assert.deepEqual(docs.warnings, []);
+  assert.match(docs.xml, /value="done in thread 2"[^>]*source="bob_activation3" target="bill"/);
+  assert.match(docs.xml, /value="rc"[^>]*source="bob_activation2" target="bob_activation"/);
+  assert.match(docs.xml, /value="success"[^>]*source="bob_activation" target="alice"/);
+});
+
 test("PlantUML lines the converter doesn't draw are named in a warning", async function()
 {
   const r = await convertSource("plantuml", "@startuml\nskinparam monochrome true\n!theme plain\nA -> B: hi\n@enduml");

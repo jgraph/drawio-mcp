@@ -34,7 +34,7 @@ const OTHER_FAMILY =
 const ACTIVITY_LINE = /^\s*(#\S+)?:|^\s*(start|stop|detach|kill)\s*$|^\s*(if|while|elseif)\s*\(|^\s*repeat\b|^\s*fork\b|^\s*split\b|^\s*switch\s*\(|^\s*\|[^|]*\|[^|]*$|^\s*partition\s|^\s*(endif|endwhile|end fork|end split|end merge|endswitch)\b/i;
 
 // Lines only a sequence diagram has
-const SEQUENCE_LINE = new RegExp("^\\s*(" + PARTICIPANT_KINDS.join("|") + ")\\s+\\S|^\\s*(activate|deactivate|destroy|create|autonumber|" +
+const SEQUENCE_LINE = new RegExp("^\\s*(" + PARTICIPANT_KINDS.join("|") + ")\\s+\\S|^\\s*(activate|deactivate|destroy|create|autonumber|autoactivate|" +
   "return)\\b|^\\s*(alt|opt|loop|par|break|critical|group)\\b|^\\s*note\\s+over\\b|^\\s*ref\\s+over\\b|^\\s*==.*==\\s*$|^\\s*\\.\\.\\.|" +
   "^\\s*\\|\\|", "i");
 
@@ -580,6 +580,7 @@ function parseSequence(lines, partial)
   let autonumber = false;
   let autonumberStart = null;
   let autonumberStep = null;
+  let autoactivate = false;
   let pendingCreate = null;
   let lastMessage = null;
 
@@ -747,6 +748,14 @@ function parseSequence(lines, partial)
         ignored.add("the autonumber format");
       }
 
+      continue;
+    }
+
+    // autoactivate on: a call activates its receiver, a reply (dashed) ends
+    // the sender's activation, as PlantUML's own `++` and `--`
+    if ((m = /^autoactivate\s+(on|off)\s*$/i.exec(s)) != null)
+    {
+      autoactivate = /^on$/i.test(m[1]);
       continue;
     }
 
@@ -1004,6 +1013,20 @@ function parseSequence(lines, partial)
         }
       });
 
+      // as PlantUML: only a message with no `++ -- ** !!` of its own, and not
+      // one with a cross head or one from or to the diagram's edge
+      if (autoactivate && !msg.marked && msg.head !== "cross" && !/^[\[\]]$/.test(msg.from) && !/^[\[\]]$/.test(msg.to))
+      {
+        if (!msg.dotted)
+        {
+          msg.activate = true;
+        }
+        else if (calls.some(function(c) { return c.id === msg.from; }))
+        {
+          msg.deactivate = true;
+        }
+      }
+
       if (pendingCreate != null && msg.to === pendingCreate)
       {
         byId.get(pendingCreate).created = true;
@@ -1098,8 +1121,9 @@ function readMessage(m, st, nameOf)
   }
 
   // the receiver, then ++ (activate it), -- (deactivate the sender),
-  // ** (create it), !! (destroy it), each with an optional color
-  const tail = /^(".*?"|[^\s+\-*!]*)\s*((?:(?:\+\+|--|\*\*|!!)\s*(?:#\S+)?\s*)*)$/.exec(rest.trim());
+  // ** (create it), !! (destroy it), each with an optional color, or the
+  // color alone (the color of the activation `autoactivate on` makes)
+  const tail = /^(".*?"|[^\s+\-*!]*)\s*((?:(?:\+\+|--|\*\*|!!)\s*(?:#\S+)?\s*)*|#\S+\s*)$/.exec(rest.trim());
 
   if (tail == null || (tail[1] === "" && !/[\])]$/.test(arrow) && !/^[\[?]/.test(rest.trim())))
   {
@@ -1201,7 +1225,8 @@ function readMessage(m, st, nameOf)
 
   return {
     from: from, to: to, label: label(text), dotted: dotted, head: head, both: both, start: start, color: color, bold: bold,
-    activate: /\+\+/.test(marks), deactivate: /--/.test(marks), create: /\*\*/.test(marks), destroy: /!!/.test(marks)
+    activate: /\+\+/.test(marks), deactivate: /--/.test(marks), create: /\*\*/.test(marks), destroy: /!!/.test(marks),
+    marked: /\+\+|--|\*\*|!!/.test(marks)
   };
 }
 
