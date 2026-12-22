@@ -1,0 +1,2 @@
+# CRLF pushes the open_drawio_xml description over its 2048-character limit.
+shared/xml-essentials.md text eol=lf
