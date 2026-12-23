@@ -106,11 +106,14 @@ const ACC_BLOCK = /^[ \t]*accDescr[ \t]*\{/;
  * @param {string} text
  * @param {number} quoteFrom
  * @param {Set<number>} stray
- * @returns {{lines: Array<{text: string, line: number}>, open: number}}
+ * @returns {{lines: Array<{text: string, line: number, joins: Array<{at: number, added: number}>}>, open: number}}
+ *   joins: where a line break was written as text, and how many characters
+ *   more than the break that takes
  */
 function scanLines(text, quoteFrom, stray)
 {
   const out = [];
+  let joins = [];
   let cur = "";
   let start = 1;
   let line = 1;
@@ -152,6 +155,7 @@ function scanLines(text, quoteFrom, stray)
 
       if (quote && ended >= quoteFrom)
       {
+        joins.push({ at: cur.length, added: 3 });
         cur += "<br>";
         continue;
       }
@@ -160,11 +164,13 @@ function scanLines(text, quoteFrom, stray)
 
       if (braces > 0)
       {
+        joins.push({ at: cur.length, added: 1 });
         cur += ", ";
         continue;
       }
 
-      out.push({ text: cur, line: start });
+      out.push({ text: cur, line: start, joins: joins });
+      joins = [];
       cur = "";
       start = line;
       continue;
@@ -199,7 +205,7 @@ function scanLines(text, quoteFrom, stray)
     cur += c;
   }
 
-  out.push({ text: cur, line: start });
+  out.push({ text: cur, line: start, joins: joins });
 
   return { lines: out, open: quote ? opened : -1 };
 }
@@ -417,8 +423,9 @@ function editDistance(a, b)
  * The statements of the body, one per `;`-separated part of a line, without
  * comments and accessibility lines.
  *
- * @param {Array<{text: string, line: number}>} body
- * @returns {Array<{text: string, line: number, raw: string}>}
+ * @param {Array<{text: string, line: number, joins?: Array<{at: number, added: number}>}>} body
+ * @returns {Array<{text: string, line: number, raw: string, added: number}>} added: the
+ *   characters scanLines wrote into the statement for its line breaks
  */
 function statements(body)
 {
@@ -451,13 +458,30 @@ function statements(body)
       continue;
     }
 
+    const joins = l.joins || [];
+    let join = 0;
+    // where the part ends in the line
+    let end = l.text.length - l.text.trimStart().length;
+
     for (const part of splitStatements(t))
     {
       const s = part.trim();
+      let added = 0;
+
+      end += part.length;
+
+      while (join < joins.length && joins[join].at < end)
+      {
+        added += joins[join].added;
+        join++;
+      }
+
+      // the `;` after it
+      end++;
 
       if (s !== "")
       {
-        out.push({ text: s, line: l.line, raw: l.text });
+        out.push({ text: s, line: l.line, raw: l.text, added: added });
       }
     }
   }
@@ -1704,10 +1728,10 @@ export function parseSequence(head)
   const list = statements(head.body.map(function(l)
   {
     // a message's text may hold `;`, which statements() would split
-    return { text: l.text.replace(/;/g, "\u0000"), line: l.line };
+    return { text: l.text.replace(/;/g, "\u0000"), line: l.line, joins: l.joins };
   })).map(function(st)
   {
-    return { text: st.text.replace(/\u0000/g, ";"), line: st.line, raw: st.raw.replace(/\u0000/g, ";") };
+    return { text: st.text.replace(/\u0000/g, ";"), line: st.line, raw: st.raw.replace(/\u0000/g, ";"), added: st.added };
   });
 
   const long = longStatement(ERR, list);

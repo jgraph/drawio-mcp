@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { createServer } from "../src/shared.js";
-import { convertSource } from "../../shared/convert/index.js";
+import { convertSource, serverConverts } from "../../shared/convert/index.js";
 import { buildTagMap, searchShapes } from "../../shared/shape-search.js";
 import { wellFormedError } from "../../shared/xml-check.js";
 
@@ -284,6 +284,113 @@ test("a Mermaid statement of more than 5000 characters is an error that names it
 
   assert.equal(comment.stats.nodes, 2);
   assert.equal(several.stats.nodes, 601);
+});
+
+test("names that differ only in the width of a gap stay apart", async function()
+{
+  // wider than the gaps a source keeps, by spaces, tabs or both
+  const names = [8, 9, 10, 30].map(function(n) { return "A" + " ".repeat(n) + "B"; })
+    .concat(["A" + "\t".repeat(9) + "B", "A" + "\t".repeat(8) + " B"]);
+
+  for (let i = 0; i < names.length; i++)
+  {
+    for (let j = 0; j < i; j++)
+    {
+      const er = await convertSource("mermaid", "erDiagram\n\"" + names[i] + "\" ||--o{ \"" + names[j] + "\" : has\n\"" +
+        names[i] + "\" ||--o{ C : has");
+      const seq = await convertSource("mermaid", "sequenceDiagram\n" + names[i] + "->>" + names[j] + ": Hi\n" + names[i] + "->>C: Hi");
+      const uml = await convertSource("plantuml", "@startuml\n\"" + names[i] + "\" -> \"" + names[j] + "\" : Hi\n\"" +
+        names[i] + "\" -> C : Hi\n@enduml");
+
+      [er, seq, uml].forEach(function(result)
+      {
+        assert.equal(result.error, undefined);
+        // both names and C, and the first name twice is one
+        assert.equal(result.stats.nodes, 3, JSON.stringify([names[i], names[j]]) + " " + result.type);
+      });
+
+      // and no relation leads back to where it starts
+      assert.equal((er.xml.match(/ source="/g) || []).length, 2);
+      assert.doesNotMatch(er.xml, / source="([^"]*)" target="\1"/);
+    }
+  }
+});
+
+test("a PlantUML use case link of any length goes to the viewer", async function()
+{
+  const long = "word ".repeat(1200).trim();
+  const lines = ["User --> (" + long + ")", "(" + long + ") --> User", "User --> (UC1: " + long + ")  ",
+    "User -" + "-".repeat(6000) + "> (Login)"];
+
+  for (const line of lines)
+  {
+    const text = "@startuml\n" + line + "\n@enduml";
+    const result = await convertSource("plantuml", text);
+
+    assert.equal(result.error, undefined);
+    assert.equal(result.fallback, true);
+    assert.equal(result.type, "usecase");
+    assert.equal(serverConverts("plantuml", text), false);
+  }
+
+  // a message keeps its family, whatever its text ends with
+  const message = await convertSource("plantuml", "@startuml\nA -> B : see (" + long + ")\n@enduml");
+
+  assert.equal(message.stats.nodes, 2);
+});
+
+test("PlantUML lines of many links, brackets or arrows find their family in seconds", function()
+{
+  const results = createDiagramsAlone(["-(", "-()", "-()x", ")-", "(-", "- (", "(a)-", "{ ", "=", "|"].map(function(part)
+  {
+    return { plantuml: "@startuml\nA -> B : Hello\nA" + part.repeat(Math.floor(90000 / part.length)) + " x\n@enduml" };
+  }), 20000);
+
+  assert.equal(results.length, 10);
+});
+
+test("the length of a Mermaid statement is counted in the characters of its source", async function()
+{
+  const lines = Array.from({ length: 97 }, function() { return "x".repeat(49); }).join("\n");
+  const sources =
+  [
+    ["flowchart TD\n", "A[\"" + lines + "\"]", 1],
+    ["flowchart TD\n", "A[\"b\"]; B[\"" + lines + "\"]", 2],
+    ["flowchart TD\n", "A@{ shape: rect,\n" + "\n".repeat(3000) + "label: \"b\" }", 1],
+    ["erDiagram\n", "A {\nint id \"" + lines + "\"\n}", 1]
+  ];
+
+  for (const source of sources)
+  {
+    const result = await convertSource("mermaid", source[0] + source[1]);
+
+    assert.equal(result.error, undefined);
+    assert.equal(result.stats.nodes, source[2]);
+  }
+
+  // up to 5000 with the line breaks, and the error names the source's count
+  const label = "\n".repeat(100) + "x".repeat(4895);
+  const fits = await convertSource("mermaid", "flowchart TD\nA[\"" + label + "\"]");
+  const over = await convertSource("mermaid", "flowchart TD\nB --> C; A[\"" + label + "x\"]; D");
+
+  assert.equal(fits.error, undefined);
+  assert.match(over.error, /syntax error on line 2 .*it has 5001 characters, more than the 5000/);
+});
+
+test("Mermaid labels of thousands of line breaks convert in seconds", function()
+{
+  const breaks = "\n".repeat(4900);
+  const results = createDiagramsAlone(
+  [
+    "flowchart TD\n" + ("A[\"" + breaks + "\"]\n").repeat(18),
+    "flowchart TD\n" + ("A -- \"" + breaks + "\" B\n").repeat(18),
+    "flowchart TD\n" + ("A -- \"" + breaks + "\" --> B\n").repeat(18),
+    "erDiagram\n" + ("A ||--o{ B : \"" + breaks + "\"\n").repeat(18),
+    "erDiagram\n" + ("A \"" + breaks + "\" B\n").repeat(18),
+    "erDiagram\nA {\n" + ("int id \"" + breaks + "\"\n").repeat(18) + "}"
+  ].map(function(text) { return { mermaid: text }; }), 20000);
+
+  assert.equal(results.length, 6);
 });
 
 test("a CSV link that runs script is left out, also with a tab, a control character or a space in it", async function()
