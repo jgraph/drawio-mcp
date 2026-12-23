@@ -206,7 +206,7 @@ test("a CSV tree of three thousand rows converts in seconds", async function()
   assert.equal(wellFormedError(result.xml), null);
 });
 
-test("Mermaid and PlantUML lines with wide gaps or many arrows convert in seconds", function()
+test("Mermaid and PlantUML lines with wide gaps or many marks convert in seconds", function()
 {
   const gap = " ".repeat(20000);
   const inputs =
@@ -219,16 +219,22 @@ test("Mermaid and PlantUML lines with wide gaps or many arrows convert in second
     { mermaid: "erDiagram\nCUSTOMER" + gap + "ORDER" },
     { mermaid: "sequenceDiagram\nAlice->>" + gap + "Bob" + gap + ": Hello" },
     { mermaid: "sequenceDiagram\nAlice->>" + gap + "Bob Hello" },
+    { mermaid: "erDiagram\n" + ("A" + ("||--o{" + " ".repeat(40)).repeat(107) + " B\n").repeat(18) },
     { mermaid: "sequenceDiagram\n" + "Alice->>Bob ".repeat(7000) },
     { plantuml: "@startuml\nAlice ->" + gap + "Bob" + gap + ": Hello\n@enduml" },
     { plantuml: "@startuml\nAlice -> Bob\nnote left" + gap + "Hello\n@enduml" },
     { plantuml: "@startuml\nstart\nnote" + gap + "Hello\nstop\n@enduml" },
-    { plantuml: "@startuml\nstart\npartition" + gap + "One" + gap + "{\n:Go;\n}\nstop\n@enduml" }
+    { plantuml: "@startuml\nstart\npartition" + gap + "One" + gap + "{\n:Go;\n}\nstop\n@enduml" },
+    { plantuml: "@startuml\nA -> B : Hello\n== " + "=".repeat(90000) + " x\n@enduml" },
+    { plantuml: "@startuml\nA -> B : Hello\n" + "=".repeat(90000) + " x\n@enduml" },
+    { plantuml: "@startuml\nA -> B : Hello\n... " + ".".repeat(90000) + " x\n@enduml" },
+    { plantuml: "@startuml\nA -> B : Hello\ngroup " + "[".repeat(90000) + "\nA -> B : x\nend\n@enduml" },
+    { plantuml: "@startuml\nparticipant A " + "<<".repeat(45000) + "\nA -> B : Hello\n@enduml" }
   ];
   const results = createDiagramsAlone(inputs, 20000);
 
   // what a line means doesn't change with the width of its gaps
-  [[0, "yes"], [4, "places"], [6, "Hello"], [9, "Hello"], [12, "One"]].forEach(function(expected)
+  [[0, "yes"], [4, "places"], [6, "Hello"], [10, "Hello"], [13, "One"]].forEach(function(expected)
   {
     const result = results[expected[0]];
 
@@ -252,16 +258,14 @@ test("a label of ninety thousand line breaks converts in seconds", function()
   assert.equal(wellFormedError(result.xml), null);
 });
 
-test("a Mermaid or PlantUML statement of more than 5000 characters is an error that names its line", async function()
+test("a Mermaid statement of more than 5000 characters is an error that names its line", async function()
 {
   const long = "word ".repeat(1200).trim();
   const inputs =
   [
     ["mermaid", "flowchart TD\nA --> B\nB[" + long + "]", 3],
     ["mermaid", "erDiagram\nA ||--o{ B : \"" + long + "\"", 2],
-    ["mermaid", "sequenceDiagram\nA->>B: ok\n%% a comment\nB->>A: " + long, 4],
-    ["plantuml", "@startuml\nA -> B : ok\nB -> A : " + long + "\n@enduml", 3],
-    ["plantuml", "@startuml\nstart\n:" + long + ";\nstop\n@enduml", 3]
+    ["mermaid", "sequenceDiagram\nA->>B: ok\n%% a comment\nB->>A: " + long, 4]
   ];
 
   for (const input of inputs)

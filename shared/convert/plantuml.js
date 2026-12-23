@@ -7,7 +7,7 @@
 // the line and how to fix it; what has no place in the drawing (skinparam,
 // the preprocessor, headers and footers) is listed as a warning.
 
-import { syntaxError, plainLabel, unquote, cssColor, listText, longStatement, MAX_STATEMENT } from "./common.js";
+import { syntaxError, plainLabel, unquote, cssColor, listText, MAX_STATEMENT } from "./common.js";
 
 const ERR = "PlantUML";
 
@@ -153,6 +153,7 @@ function familyOf(block)
 
   for (const line of familyLines(block.lines))
   {
+    // the start of a line tells its kind
     const text = line.substring(0, MAX_STATEMENT);
 
     for (const f of OTHER_FAMILY)
@@ -425,12 +426,6 @@ export function convertPlantUml(text, options)
   }
 
   const family = familyOf(block);
-  const long = family === "sequence" || family === "activity" ? longStatement(ERR, block.lines) : null;
-
-  if (long != null)
-  {
-    return { error: long };
-  }
 
   if (family === "sequence")
   {
@@ -676,7 +671,7 @@ function parseSequence(lines, partial)
         rest = rest.substring(0, rest.length - c[0].length).trim();
       }
 
-      const st2 = /\s*<<(.+?)>>\s*/.exec(rest);
+      const st2 = rest.lastIndexOf(">>") > rest.indexOf("<<") ? /\s*<<(.+?)>>\s*/.exec(rest) : null;
 
       if (st2 != null)
       {
@@ -962,13 +957,13 @@ function parseSequence(lines, partial)
     }
 
     // == divider ==, ... delay ..., ||| space, ||45||
-    if ((m = /^==+\s*(.*?)\s*==+$/.exec(s)) != null)
+    if ((m = /^(?:====+|==+(?!=)\s*(.*?)\s*(?<!=)==+)$/.exec(s)) != null)
     {
-      events.push({ type: "divider", label: label(m[1]), line: st.line });
+      events.push({ type: "divider", label: label(m[1] || ""), line: st.line });
       continue;
     }
 
-    if ((m = /^\.\.\.+\s*(.*?)\s*(?:\.\.\.+)?$/.exec(s)) != null)
+    if ((m = /^\.\.\.+\s*(.*?)\s*(?:(?<!\.)\.\.\.+)?$/.exec(s)) != null)
     {
       events.push({ type: "delay", label: label(m[1]), line: st.line });
       continue;
@@ -990,7 +985,7 @@ function parseSequence(lines, partial)
       // group Title [secondary]: the title in the tab
       if (kind === "group")
       {
-        const sec = /^(.*?)\s*\[(.*)\]\s*$/.exec(m[2]);
+        const sec = m[2].trim().endsWith("]") ? /^(.*?)\s*\[(.*)\]\s*$/.exec(m[2]) : null;
 
         shownKind = label(sec != null ? sec[1] : m[2]) || "group";
         text = sec != null ? label(sec[2]) : "";

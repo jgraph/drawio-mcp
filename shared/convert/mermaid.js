@@ -1588,8 +1588,9 @@ export function parseErDiagram(head)
       continue;
     }
 
-    // A ||--o{ B : label
-    const rel = /^(.+?)\s*([|}][|o])(--|\.\.)([|o][|{])\s*(.+?)\s*:\s*(.*)$/.exec(s) ||
+    // A ||--o{ B : label (a relation without a label has no `:` after its line)
+    const rel = (s.lastIndexOf(":") > s.search(/[|}][|o](--|\.\.)[|o][|{]/) ?
+      /^(.+?)\s*([|}][|o])(--|\.\.)([|o][|{])\s*(\S.*?|(?<=\s))\s*:\s*(.*)$/.exec(s) : null) ||
       /^(.+?)\s*([|}][|o])(--|\.\.)([|o][|{])\s*([^\s:]+)\s*$/.exec(s);
 
     if (rel == null && /[|}][|o](--|\.\.)[|o][|{]\s*\S+\s+\S/.test(s))

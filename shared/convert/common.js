@@ -34,15 +34,17 @@ export function shorten(s, max)
   return s.length > max ? s.substring(0, max - 1) + "…" : s;
 }
 
-// The spaces in a row a source keeps, and the characters one statement may
-// have. A converter matches a statement as a whole, so what it does with one
-// grows faster than its length; nothing a diagram shows needs more.
-const MAX_GAP = 40;
+// The spaces in a row a source keeps, and the characters one Mermaid
+// statement may have. A converter matches a statement as a whole, so what it
+// does with one can grow faster than its length; nothing a diagram shows
+// needs more.
+const MAX_GAP = 8;
 export const MAX_STATEMENT = 5000;
 
 /**
  * The source with every longer run of spaces and tabs cut to MAX_GAP. Line
- * breaks stay, so a line keeps its number.
+ * breaks stay, so a line keeps its number, and a label shows one space for
+ * any run of them.
  *
  * @param {string} text
  * @returns {string}

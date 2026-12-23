@@ -4,7 +4,7 @@
 
 - PlantUML: `autoactivate on` / `off` is read in sequence diagrams. A call activates its receiver, a dashed reply ends its sender's activation, and each `return` goes back to its caller. A message with marks of its own (`++`, `--`, `**`, `!!`) or a cross head keeps them, as in PlantUML ([#183](https://github.com/jgraph/drawio-mcp/pull/183) by sudheerprince, [#185](https://github.com/jgraph/drawio-mcp/pull/185)).
 - PlantUML: messages from and to the diagram's edge (`[-> A`, `A ->]`) activate and deactivate their participant, so a `return` after them finds its call. A message to itself with `--++` ends the open activation before it starts the next one. The color of an activation (`bill -> bob #005500 : …`) is read and named in a warning, since it isn't drawn ([#185](https://github.com/jgraph/drawio-mcp/pull/185)).
-- Mermaid and PlantUML: a line with wide gaps between its words converts as quickly as any other, and so does a label of many empty lines. A single statement may have 5,000 characters, and a longer one is an error that names its line.
+- Mermaid and PlantUML: a line with wide gaps between its words converts as quickly as any other, and so does a label of many empty lines. A single Mermaid statement may have 5,000 characters, and a longer one is an error that names its line.
 - A server run from a Windows checkout reads the shared references with LF line ends, so they stay within their size limit ([#181](https://github.com/jgraph/drawio-mcp/pull/181)).
 - The MCP Registry entry (`io.draw/mcp`) lists the tool server `@drawio/mcp` 1.15.3.
 
