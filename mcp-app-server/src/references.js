@@ -36,6 +36,14 @@ function withoutSections(reference, headings)
   }).join("\n");
 }
 
+// Line ends are read as LF: a Windows checkout with core.autocrlf has CRLF in
+// these files, which adds a character per line to a reference that has to
+// stay under 50,000.
+function readText(file)
+{
+  return fs.readFileSync(file, "utf-8").replace(/\r\n/g, "\n");
+}
+
 /**
  * @param {string} sharedDir - the repo's shared/ directory
  * @param {string} name - the reference file, e.g. "xml-reference.md"
@@ -44,8 +52,8 @@ function withoutSections(reference, headings)
  */
 export function readReference(sharedDir, name, chatView)
 {
-  const reference = withoutSections(fs.readFileSync(path.join(sharedDir, name), "utf-8"), OMITTED_SECTIONS);
-  const view = fs.readFileSync(path.join(sharedDir, chatView), "utf-8").trim();
+  const reference = withoutSections(readText(path.join(sharedDir, name)), OMITTED_SECTIONS);
+  const view = readText(path.join(sharedDir, chatView)).trim();
   const at = reference.indexOf("\n## ");
 
   return (at < 0) ? view + "\n\n" + reference :

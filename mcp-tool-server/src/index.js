@@ -95,12 +95,16 @@ Options:
 
 // Reads a file from shared/ once at startup (single source of truth). In the
 // repo: read from shared/. When installed via npm: read from the local copy
-// created by the prepack script.
+// created by the prepack script. Line ends are read as LF: a Windows checkout
+// with core.autocrlf has CRLF in these files, and the nine carriage returns
+// in xml-essentials.md took the open_drawio_xml description over its
+// 2048-character cap (jgraph/drawio-mcp#180).
 function readShared(name)
 {
   const sharedFile = join(__dirname, "..", "..", "shared", name);
 
-  return readFileSync(existsSync(sharedFile) ? sharedFile : join(__dirname, name), "utf-8");
+  return readFileSync(existsSync(sharedFile) ? sharedFile : join(__dirname, name), "utf-8")
+    .replace(/\r\n/g, "\n");
 }
 
 // The full references are served by get_drawio_reference rather than appended
