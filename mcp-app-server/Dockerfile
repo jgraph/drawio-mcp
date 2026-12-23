@@ -17,6 +17,8 @@
 
 FROM node:24-alpine
 
+LABEL org.opencontainers.image.licenses=AGPL-3.0-only
+
 ENV NODE_ENV=production
 # Listen on all interfaces inside the container (the server defaults to
 # loopback); which host interface is exposed is decided by `docker run -p`.
@@ -28,6 +30,8 @@ WORKDIR /app/mcp-app-server
 # a devDependency (Workers deploys only) and is left out.
 COPY mcp-app-server/package.json mcp-app-server/package-lock.json ./
 RUN npm ci --omit=dev
+
+COPY LICENSE /app/LICENSE
 
 # What src/index.js reads at startup, laid out as in the repository.
 COPY shared /app/shared
