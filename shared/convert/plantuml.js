@@ -7,7 +7,7 @@
 // the line and how to fix it; what has no place in the drawing (skinparam,
 // the preprocessor, headers and footers) is listed as a warning.
 
-import { syntaxError, plainLabel, unquote, cssColor, listText, MAX_STATEMENT } from "./common.js";
+import { syntaxError, plainLabel, unquote, cssColor, listText } from "./common.js";
 
 const ERR = "PlantUML";
 
@@ -15,12 +15,14 @@ const PARTICIPANT_KINDS = ["participant", "actor", "boundary", "control", "entit
 
 // Lines that say the diagram is of a family this module leaves to draw.io:
 // class, object, use case, component and deployment, state, timing, …
+// (a link to a use case is looked for only in a line that ends with `)`, so
+// a long line of `-(` is read once)
 const OTHER_FAMILY =
 [
   [/^\s*(abstract\s+class|abstract|class|interface|enum|annotation|struct|protocol|exception|metaclass|stereotype)\s+\S/i, "class"],
   [/(<\|--|--\|>|\*--|--\*|o--|--o\b|<\|\.\.|\.\.\|>)/, "class"],
   [/^\s*object\s+\S/i, "object"],
-  [/^\s*(usecase|\(.+\)\s*(-|\.)|.*(-|\.)>?\s*\(.+\)\s*$)/i, "usecase"],
+  [/^\s*(usecase|\(.+\)\s*(-|\.)|(?=.*\)\s*$).*?(-|\.)>?\s*\(.+\)\s*$)/i, "usecase"],
   [/^\s*(component|node|cloud|artifact|folder|frame|package|rectangle|card|storage|agent|file|stack|hexagon|port|portin|portout)\s+\S/i,
     "component"],
   [/^\s*\[[^\]\-<>?][^\]]*\]\s*(-|\.|$)/, "component"],
@@ -151,11 +153,8 @@ function familyOf(block)
   let activity = 0;
   let sequence = 0;
 
-  for (const line of familyLines(block.lines))
+  for (const text of familyLines(block.lines))
   {
-    // the start of a line tells its kind
-    const text = line.substring(0, MAX_STATEMENT);
-
     for (const f of OTHER_FAMILY)
     {
       if (f[0].test(text))

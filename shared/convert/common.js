@@ -34,40 +34,53 @@ export function shorten(s, max)
   return s.length > max ? s.substring(0, max - 1) + "…" : s;
 }
 
-// The spaces in a row a source keeps, and the characters one Mermaid
+// The spaces in a row a source keeps as they are, and the characters one Mermaid
 // statement may have. A converter matches a statement as a whole, so what it
 // does with one can grow faster than its length; nothing a diagram shows
 // needs more.
 const MAX_GAP = 8;
-export const MAX_STATEMENT = 5000;
+const MAX_STATEMENT = 5000;
 
 /**
- * The source with every longer run of spaces and tabs cut to MAX_GAP. Line
- * breaks stay, so a line keeps its number, and a label shows one space for
- * any run of them.
+ * The source with every longer run of spaces and tabs cut to MAX_GAP and a
+ * few more, which number the different runs of the text in spaces and tabs
+ * (0 and 1): a name is a key, so two that differ only in the width of a gap
+ * stay two. Line breaks stay, so a line keeps its number, and a label shows
+ * one space for any run of them.
  *
  * @param {string} text
  * @returns {string}
  */
 export function shortenGaps(text)
 {
-  return String(text || "").replace(GAPS, "$1");
+  const runs = new Map();
+
+  return String(text || "").replace(GAPS, function(run, kept)
+  {
+    if (!runs.has(run))
+    {
+      runs.set(run, kept + runs.size.toString(2).replace(/0/g, " ").replace(/1/g, "\t"));
+    }
+
+    return runs.get(run);
+  });
 }
 
 const GAPS = new RegExp("([^\\S\\r\\n]{" + MAX_GAP + "})[^\\S\\r\\n]+", "g");
 
 /**
- * The error for the first statement longer than MAX_STATEMENT, or null.
+ * The error for the first statement longer than MAX_STATEMENT, or null. What
+ * the reader wrote for the line breaks in it (`added`) doesn't count.
  *
  * @param {string} format
- * @param {Array<{text: string, line: number}>} list
+ * @param {Array<{text: string, line: number, added: number}>} list
  * @returns {string|null}
  */
 export function longStatement(format, list)
 {
-  const long = list.find(function(st) { return st.text.length > MAX_STATEMENT; });
+  const long = list.find(function(st) { return st.text.length - st.added > MAX_STATEMENT; });
 
-  return long == null ? null : syntaxError(format, long.line, long.text, "it has " + long.text.length +
+  return long == null ? null : syntaxError(format, long.line, long.text, "it has " + (long.text.length - long.added) +
     " characters, more than the " + MAX_STATEMENT + " a statement can have.",
     "shorten its text, or write it as several statements, a line each.");
 }
