@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readReference, OMITTED_SECTIONS } from "../src/references.js";
 
@@ -55,4 +57,50 @@ test("the chat-view sections come first, the rest of the reference follows", fun
   });
 
   assert.deepEqual(served, view.concat(shared));
+});
+
+// A Windows checkout with core.autocrlf=true has CRLF in the shared files
+// (jgraph/drawio-mcp#180). Also line ends mixed in one file, a lone CR, which
+// is no line end here and stays, and a BOM.
+test("a checkout with CRLF line ends serves the same references", function()
+{
+  const dir = mkdtempSync(join(tmpdir(), "drawio-references-"));
+
+  function converted(change)
+  {
+    for (const name of ["xml-reference.md", "chat-view-xml.md", "mermaid-reference.md", "chat-view-mermaid.md"])
+    {
+      writeFileSync(join(dir, name), change(readFileSync(sharedDir + name, "utf-8")));
+    }
+
+    return [readReference(dir, "xml-reference.md", "chat-view-xml.md"),
+      readReference(dir, "mermaid-reference.md", "chat-view-mermaid.md")];
+  }
+
+  try
+  {
+    const expected = [readReference(sharedDir, "xml-reference.md", "chat-view-xml.md"),
+      readReference(sharedDir, "mermaid-reference.md", "chat-view-mermaid.md")];
+
+    assert.ok(!expected[0].includes("\r") && !expected[1].includes("\r"));
+
+    assert.deepEqual(converted(function(text) { return text.replace(/\n/g, "\r\n"); }), expected);
+
+    // Every second line end only
+    assert.deepEqual(converted(function(text)
+    {
+      var count = 0;
+
+      return text.replace(/\n/g, function() { return (count++ % 2 == 0) ? "\r\n" : "\n"; });
+    }), expected);
+
+    const loneCr = converted(function(text) { return text.replace("\n", "\r\n") + "a\rb\r\r\n"; });
+
+    assert.ok(loneCr[0].endsWith("a\rb\r\n"), JSON.stringify(loneCr[0].slice(-10)));
+    assert.ok(loneCr[0].startsWith(expected[0].substring(0, 200)));
+  }
+  finally
+  {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

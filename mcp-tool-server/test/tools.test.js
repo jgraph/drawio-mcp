@@ -1,6 +1,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { cpSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -19,7 +20,7 @@ const server = fileURLToPath(new URL("../src/index.js", import.meta.url));
 
 function readShared(name)
 {
-  return readFileSync(new URL("../../shared/" + name, import.meta.url), "utf-8");
+  return readFileSync(new URL("../../shared/" + name, import.meta.url), "utf-8").replace(/\r\n/g, "\n");
 }
 
 let client;
@@ -97,5 +98,88 @@ test("get_drawio_reference rejects an unknown format", async function()
 
     assert.equal(result.isError, true, JSON.stringify(args));
     assert.match(result.content[0].text, /format must be "xml" or "mermaid"/);
+  }
+});
+
+// A Windows checkout with core.autocrlf=true has CRLF in shared/*.md: the nine
+// carriage returns in xml-essentials.md took the open_drawio_xml description
+// from 2046 to 2055 characters (jgraph/drawio-mcp#180). Runs a copy of the
+// server beside a shared/ with CRLF line ends: a client sees what it sees
+// from this checkout. The copy is in this package's folder, so that it finds
+// the same node_modules.
+test("a checkout with CRLF line ends serves the same descriptions and references", async function()
+{
+  const root = fileURLToPath(new URL("../", import.meta.url));
+  const dir = mkdtempSync(join(root, ".crlf-checkout-"));
+  let other = null;
+
+  try
+  {
+    const pkg = join(dir, "mcp-tool-server");
+
+    mkdirSync(join(dir, "shared"));
+    mkdirSync(pkg);
+    cpSync(join(root, "package.json"), join(pkg, "package.json"));
+    cpSync(join(root, "vendor"), join(pkg, "vendor"), { recursive: true });
+    mkdirSync(join(pkg, "src"));
+
+    // Without the copies of shared/ that npm start leaves in src/
+    for (const entry of readdirSync(join(root, "src"), { withFileTypes: true }))
+    {
+      if (entry.isDirectory() || !/\.md$/.test(entry.name))
+      {
+        cpSync(join(root, "src", entry.name), join(pkg, "src", entry.name), { recursive: true });
+      }
+    }
+
+    for (const entry of readdirSync(join(root, "..", "shared"), { withFileTypes: true }))
+    {
+      if (entry.isFile())
+      {
+        const text = readFileSync(join(root, "..", "shared", entry.name), "utf-8").replace(/\r\n/g, "\n");
+
+        writeFileSync(join(dir, "shared", entry.name),
+          /\.md$/.test(entry.name) ? text.replace(/\n/g, "\r\n") : text);
+      }
+    }
+
+    assert.ok(readFileSync(join(dir, "shared", "xml-essentials.md"), "utf-8").includes("\r\n"));
+
+    other = new Client({ name: "tools-test-crlf", version: "0.0.0" });
+    await other.connect(new StdioClientTransport(
+    {
+      command: process.execPath,
+      args: [join(pkg, "src", "index.js")],
+      stderr: "ignore",
+    }));
+
+    const expected = (await client.listTools()).tools;
+    const actual = (await other.listTools()).tools;
+
+    assert.deepEqual(actual.map(function(tool) { return [tool.name, tool.description]; }),
+      expected.map(function(tool) { return [tool.name, tool.description]; }));
+
+    for (const tool of actual)
+    {
+      assert.ok(tool.description.length <= MAX_DESCRIPTION_LENGTH,
+        tool.name + " description is " + tool.description.length + " characters");
+      assert.ok(!tool.description.includes("\r"), tool.name);
+    }
+
+    for (const format of ["xml", "mermaid"])
+    {
+      const result = await other.callTool({ name: "get_drawio_reference", arguments: { format: format } });
+
+      assert.deepEqual(result.content, [{ type: "text", text: readShared(format + "-reference.md") }]);
+    }
+  }
+  finally
+  {
+    if (other != null)
+    {
+      await other.close();
+    }
+
+    rmSync(dir, { recursive: true, force: true });
   }
 });
