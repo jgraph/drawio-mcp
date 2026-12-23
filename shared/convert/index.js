@@ -12,6 +12,7 @@ import { readHeader, parseFlowchart, parseErDiagram, parseSequence, mermaidTypeN
 import { sequenceToXml } from "./sequence.js";
 import { convertPlantUml, plantUmlConverts, plantUmlTypeName } from "./plantuml.js";
 import { convertCsv, csvConverts } from "./csv.js";
+import { shortenGaps } from "./common.js";
 
 export const MERMAID_SERVER_TYPES = SERVER_TYPES;
 
@@ -58,14 +59,14 @@ export function serverConverts(format, text)
 {
   if (format === "mermaid")
   {
-    const head = readHeader(text);
+    const head = readHeader(shortenGaps(text));
 
     return head.error == null && SERVER_TYPES.indexOf(head.type) >= 0;
   }
 
   if (format === "plantuml")
   {
-    return plantUmlConverts(text);
+    return plantUmlConverts(shortenGaps(text));
   }
 
   return format === "csv" && csvConverts(text);
@@ -94,12 +95,12 @@ export async function convertSource(format, text, options)
 
   if (format === "mermaid")
   {
-    return convertMermaid(text, opts);
+    return convertMermaid(shortenGaps(text), opts);
   }
 
   if (format === "plantuml")
   {
-    const r = convertPlantUml(text, opts);
+    const r = convertPlantUml(shortenGaps(text), opts);
 
     if (r.semantic != null)
     {

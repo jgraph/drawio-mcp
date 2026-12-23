@@ -34,6 +34,42 @@ export function shorten(s, max)
   return s.length > max ? s.substring(0, max - 1) + "…" : s;
 }
 
+// The spaces in a row a source keeps, and the characters one statement may
+// have. A converter matches a statement as a whole, so what it does with one
+// grows faster than its length; nothing a diagram shows needs more.
+const MAX_GAP = 40;
+export const MAX_STATEMENT = 5000;
+
+/**
+ * The source with every longer run of spaces and tabs cut to MAX_GAP. Line
+ * breaks stay, so a line keeps its number.
+ *
+ * @param {string} text
+ * @returns {string}
+ */
+export function shortenGaps(text)
+{
+  return String(text || "").replace(GAPS, "$1");
+}
+
+const GAPS = new RegExp("([^\\S\\r\\n]{" + MAX_GAP + "})[^\\S\\r\\n]+", "g");
+
+/**
+ * The error for the first statement longer than MAX_STATEMENT, or null.
+ *
+ * @param {string} format
+ * @param {Array<{text: string, line: number}>} list
+ * @returns {string|null}
+ */
+export function longStatement(format, list)
+{
+  const long = list.find(function(st) { return st.text.length > MAX_STATEMENT; });
+
+  return long == null ? null : syntaxError(format, long.line, long.text, "it has " + long.text.length +
+    " characters, more than the " + MAX_STATEMENT + " a statement can have.",
+    "shorten its text, or write it as several statements, a line each.");
+}
+
 const ENTITIES = { amp: "&", lt: "<", gt: ">", quot: "\"", apos: "'", nbsp: " ", "#39": "'" };
 
 /**
@@ -296,7 +332,7 @@ export function splitStatements(line)
     {
       depth--;
     }
-    else if (c === ";" && depth === 0 && !/#\w*$/.test(line.substring(start, i)))
+    else if (c === ";" && depth === 0 && !/#\w*$/.test(line.substring(Math.max(start, i - 40), i)))
     {
       out.push(line.substring(start, i));
       start = i + 1;

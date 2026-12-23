@@ -6,7 +6,7 @@
 // is wrong and how to fix it; what the conversion leaves out is listed in
 // `warnings`. Headless and deterministic: Worker, Node and browser.
 
-import { syntaxError, plainLabel, unquote, cssToStyle, splitStatements, listText, shorten } from "./common.js";
+import { syntaxError, plainLabel, unquote, cssToStyle, splitStatements, listText, shorten, longStatement } from "./common.js";
 
 /** The Mermaid types this module converts (the first word of the header, lowercased). */
 export const SERVER_TYPES = ["flowchart", "graph", "flowchart-elk", "erdiagram", "sequencediagram"];
@@ -761,7 +761,7 @@ function readLink(s, i)
   {
     r = { len: m[0].length, line: "dotted", head: m[2] ? heads[m[2]] : "", label: null };
   }
-  else if ((m = /^-\.\s*(.+?)\s*\.+-([>ox])?/.exec(rest)) != null)
+  else if ((m = /^-\.\s*(\S.*?|(?<=\s))\s*\.+-([>ox])?/.exec(rest)) != null)
   {
     r = { len: m[0].length, line: "dotted", head: m[2] ? heads[m[2]] : "", label: m[1] };
   }
@@ -773,7 +773,7 @@ function readLink(s, i)
   {
     r = { len: m[0].length, line: "thick", head: "", label: null };
   }
-  else if ((m = /^==\s*(.+?)\s*(={2,}([>ox])|={3,})/.exec(rest)) != null)
+  else if ((m = /^==\s*(\S.*?|(?<=\s))\s*(={2,}([>ox])|={3,})/.exec(rest)) != null)
   {
     r = { len: m[0].length, line: "thick", head: m[3] ? heads[m[3]] : "", label: m[1] };
   }
@@ -785,7 +785,7 @@ function readLink(s, i)
   {
     r = { len: m[0].length, line: "solid", head: "", label: null };
   }
-  else if ((m = /^--\s*(.+?)\s*(-{2,}([>ox])|-{3,})/.exec(rest)) != null)
+  else if ((m = /^--\s*(\S.*?|(?<=\s))\s*(-{2,}([>ox])|-{3,})/.exec(rest)) != null)
   {
     r = { len: m[0].length, line: "solid", head: m[3] ? heads[m[3]] : "", label: m[1] };
   }
@@ -893,6 +893,13 @@ export function parseFlowchart(head)
   }
 
   const list = statements(extra.concat(head.body));
+
+  const long = longStatement(ERR, list);
+
+  if (long != null)
+  {
+    return { error: long };
+  }
 
   function node(id, line)
   {
@@ -1448,6 +1455,16 @@ const ER_WORDS =
   "many(0)": "0..*", "0+": "0..*", "one": "1", "1": "1", "many": "0..*"
 };
 
+// A one or more to zero or many B : label
+const ER_WORD_RELATION = (function()
+{
+  // the longer of two that start alike first
+  const words = Object.keys(ER_WORDS).sort(function(a, b) { return b.length - a.length; })
+    .map(function(w) { return w.replace(/[()+]/g, "\\$&"); }).join("|");
+
+  return new RegExp("^(\\S+)\\s+(" + words + ")\\s+(to|optionally to)\\s+(" + words + ")\\s+(\\S+)\\s*:\\s*(.*)$", "i");
+})();
+
 /**
  * Parses a Mermaid ER diagram into a semantic ER description.
  *
@@ -1460,6 +1477,13 @@ export function parseErDiagram(head)
   const entities = new Map();
   const edges = [];
   const list = statements(head.body);
+
+  const long = longStatement(ERR, list);
+
+  if (long != null)
+  {
+    return { error: long };
+  }
   let open = null;
   let openAt = null;
   let direction = "";
@@ -1589,9 +1613,9 @@ export function parseErDiagram(head)
     }
 
     // A one or more to zero or many B : label
-    const words = /^(\S+)\s+(.+?)\s+(to|optionally to)\s+(.+?)\s+(\S+)\s*:\s*(.*)$/.exec(s);
+    const words = ER_WORD_RELATION.exec(s);
 
-    if (words != null && ER_WORDS[words[2].toLowerCase()] != null && ER_WORDS[words[4].toLowerCase()] != null)
+    if (words != null && /^(optionally )?to$/.test(words[3]))
     {
       const a = entity(words[1], st.line);
       const b = entity(words[5], st.line);
@@ -1680,6 +1704,13 @@ export function parseSequence(head)
   {
     return { text: st.text.replace(/\u0000/g, ";"), line: st.line, raw: st.raw.replace(/\u0000/g, ";") };
   });
+
+  const long = longStatement(ERR, list);
+
+  if (long != null)
+  {
+    return { error: long };
+  }
 
   function participant(id, label, kind, line)
   {
@@ -1857,11 +1888,12 @@ export function parseSequence(head)
       continue;
     }
 
-    // A message: A->>B: text, with + / - for activation
-    m = /^(.+?)\s*(<<-->>|<<->>|-->>|->>|-->|->|--x|-x|--\)|-\))\s*([+-]?)\s*(.+?)\s*:(.*)$/.exec(s) ||
-      /^(.+?)\s*(<<-->>|<<->>|-->>|->>|-->|->|--x|-x|--\)|-\))\s*([+-]?)\s*([^:\s]+)\s*$/.exec(s);
+    // A message: A->>B: text, with + / - for activation (a message without
+    // text has no `:` after its arrow)
+    m = (s.lastIndexOf(":") > s.search(/->|--[x)]|-[x)]/) ? /^(.+?)\s*(<<-->>|<<->>|-->>|->>|-->|->|--x|-x|--\)|-\))\s*(?:([+-])\s*)?(\S.*?|(?<=\s))\s*:(.*)$/.exec(s) : null) ||
+      /^(.+?)\s*(<<-->>|<<->>|-->>|->>|-->|->|--x|-x|--\)|-\))\s*(?:([+-])\s*)?([^:\s]+)\s*$/.exec(s);
 
-    if (m == null && /(-->>|->>|-->|->|--x|-x|--\)|-\))\s*[+-]?\s*\S+\s+\S/.test(s))
+    if (m == null && /(-->>|->>|-->|->|--x|-x|--\)|-\))\s*(?:[+-]\s*)?\S+\s+\S/.test(s))
     {
       return { error: syntaxError(ERR, st.line, st.raw, "the message has no `:` before its text.",
         "write it as `Alice->>Bob: text`.") };
