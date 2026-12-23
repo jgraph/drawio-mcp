@@ -906,9 +906,12 @@ function parseSequence(lines, partial)
         // a note on the message before it
         if (lastMessage != null)
         {
-          ids = [side === "right" ? lastMessage.to : lastMessage.from];
+          // at the diagram's edge stands no participant: the message's other end
+          ids = (side === "right" ? [lastMessage.to, lastMessage.from] : [lastMessage.from, lastMessage.to])
+            .filter(function(id) { return !isEdge(id); }).slice(0, 1);
         }
-        else if (participants.length > 0)
+
+        if (ids.length === 0 && participants.length > 0)
         {
           ids = [participants[0].id];
         }
