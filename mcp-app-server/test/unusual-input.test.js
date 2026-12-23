@@ -316,6 +316,38 @@ test("names that differ only in the width of a gap stay apart", async function()
   }
 });
 
+test("a gap of any width inside a shape's brackets draws the same shapes", async function()
+{
+  // the first wide gap of a text and later ones of another width are cut differently
+  const gaps = ["", " ", "\t", " ".repeat(9), " ".repeat(12), "\t".repeat(9), " ".repeat(20) + "\t", " ".repeat(13)];
+  const shapes = [["[", "]"], ["(", ")"], ["{", "}"], ["([", "])"], ["[[", "]]"], ["[(", ")]"], ["((", "))"], ["{{", "}}"],
+    [">", "]"], ["[/", "/]"]];
+
+  for (const shape of shapes)
+  {
+    for (const label of ["\"two words\"", "two words"])
+    {
+      const draw = function(gap)
+      {
+        return convertSource("mermaid", ["flowchart TD", "A[\"one\"" + " ".repeat(10) + "] --> B" + shape[0] + gap + label +
+          gap + shape[1], "B --> C" + shape[0] + label + gap + shape[1]].join("\n"));
+      };
+      const expected = await draw("");
+
+      assert.equal(expected.error, undefined);
+      assert.equal(expected.stats.nodes, 3);
+
+      for (const gap of gaps)
+      {
+        const result = await draw(gap);
+
+        assert.equal(result.error, undefined, JSON.stringify([shape, label, gap]));
+        assert.equal(result.xml, expected.xml, JSON.stringify([shape, label, gap]));
+      }
+    }
+  }
+});
+
 test("a PlantUML use case link of any length goes to the viewer", async function()
 {
   const long = "word ".repeat(1200).trim();
@@ -391,6 +423,29 @@ test("Mermaid labels of thousands of line breaks convert in seconds", function()
   ].map(function(text) { return { mermaid: text }; }), 20000);
 
   assert.equal(results.length, 6);
+});
+
+test("thousands of lines between the same two shapes, or of dividers, convert in seconds", function()
+{
+  const results = createDiagramsAlone(
+  [
+    { mermaid: "flowchart TD\n" + "A-->B\n".repeat(15000) },
+    { csv: "# label: %id%\n# identity: id\n# connect: {\"from\":\"to\",\"to\":\"id\"}\nid,to\na,\"\"\nb,\"" + "a,".repeat(20000) + "\"\n" },
+    { plantuml: "@startuml\nA -> B : x\n" + "== x ==\n".repeat(10000) + "@enduml" },
+    { plantuml: "@startuml\nA -> B : x\n" + "...\n".repeat(20000) + "@enduml" }
+  ], 20000);
+
+  assert.equal(results.length, 4);
+
+  results.forEach(function(result, i)
+  {
+    assert.equal(result.isError, false, i + ": " + result.text.substring(0, 300));
+
+    const ids = result.xml.match(/ id="[^"]*"/g);
+
+    assert.ok(ids.length > 10000, i + ": " + ids.length);
+    assert.equal(new Set(ids).size, ids.length, i + ": an id twice");
+  });
 });
 
 test("a CSV link that runs script is left out, also with a tab, a control character or a space in it", async function()

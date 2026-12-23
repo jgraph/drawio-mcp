@@ -618,7 +618,7 @@ function readShape(s, i)
     let j = i + sh[0].length;
     let label;
 
-    while (s[j] === " ")
+    while (s[j] === " " || s[j] === "\t")
     {
       j++;
     }
@@ -637,7 +637,7 @@ function readShape(s, i)
       label = s.substring(j + 1, q);
       j = q + 1;
 
-      while (s[j] === " ")
+      while (s[j] === " " || s[j] === "\t")
       {
         j++;
       }
