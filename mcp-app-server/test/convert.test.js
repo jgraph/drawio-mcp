@@ -527,6 +527,37 @@ test("with autoactivate on, a PlantUML message from or to the diagram's edge act
     /_activation/);
 });
 
+test("a PlantUML message with both `--` and `++` for one participant keeps its activations and return's caller in step", async function()
+{
+  async function convert(lines)
+  {
+    const r = await convertSource("plantuml", ["@startuml", "C -> B ++ : a", "B -> A ++ : b"].concat(lines, "@enduml").join("\n"));
+
+    assert.equal(r.error, undefined, lines.join(" / "));
+
+    return r.xml;
+  }
+
+  // a message from or to the edge: the first mark only, as in PlantUML
+  for (const call of ["A ->] MARKS : c", "[<- A MARKS : c", "[-> A MARKS : c", "]-> A MARKS : c"])
+  {
+    for (const [both, first] of [["--++", "--"], ["++--", "++"]])
+    {
+      assert.equal(await convert([call.replace("MARKS", both), "return done"]),
+        await convert([call.replace("MARKS", first), "return done"]), call + " " + both);
+    }
+  }
+
+  assert.match(await convert(["A ->] --++ : c", "return done"]), /value="done"[^>]*source="B_activation" target="C"/);
+
+  // to itself: `--++` ends the open activation and starts another, which
+  // return ends; `++--` leaves the open one, so return goes to its caller
+  const self = await convert(["A -> A --++ : c", "return done"]);
+
+  assert.equal(self, await convert(["A -> A : c", "deactivate A", "activate A", "return done"]));
+  assert.match(await convert(["A -> A ++-- : c", "return done"]), /value="done"[^>]*target="B_activation"/);
+});
+
 test("PlantUML edge messages that name no participant, or a return too many, are errors that name the line", async function()
 {
   for (const lines of [["A -> B : a", "return b", "return c"], ["[-> A : a", "return b", "return c"], ["A ->] : a", "return b", "return c"]])

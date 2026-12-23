@@ -575,6 +575,20 @@ function parseSequence(lines, partial)
   const blocks = [];
   const boxes = [];
   const calls = [];
+
+  // the last call that activated a participant is over
+  function endCall(id)
+  {
+    for (let k = calls.length - 1; k >= 0; k--)
+    {
+      if (calls[k].id === id)
+      {
+        calls.splice(k, 1);
+        break;
+      }
+    }
+  }
+
   let box = null;
   let title = "";
   let autonumber = false;
@@ -789,14 +803,7 @@ function parseSequence(lines, partial)
       participant(id, id);
       events.push({ type: "deactivate", id: id, line: st.line });
 
-      for (let k = calls.length - 1; k >= 0; k--)
-      {
-        if (calls[k].id === id)
-        {
-          calls.splice(k, 1);
-          break;
-        }
-      }
+      endCall(id);
 
       continue;
     }
@@ -1057,6 +1064,20 @@ function parseSequence(lines, partial)
       msg.activate = msg.activate && !isEdge(callee);
       msg.deactivate = msg.deactivate && !isEdge(replier);
 
+      // `--++` ends the sender's activation, then starts the receiver's
+      const endFirst = msg.activate && msg.deactivate && msg.deactivateFirst;
+
+      // as in PlantUML, only the first mark of a message from or to the edge counts
+      if (msg.activate && msg.deactivate && (isEdge(msg.from) || isEdge(msg.to)))
+      {
+        msg.activate = !endFirst;
+        msg.deactivate = endFirst;
+      }
+
+      // a message to itself: the two are for one participant, so their order
+      // counts, while a message's own marks activate first
+      const restart = endFirst && msg.activate && msg.from === msg.to;
+
       if (pendingCreate != null && msg.to === pendingCreate)
       {
         byId.get(pendingCreate).created = true;
@@ -1072,7 +1093,15 @@ function parseSequence(lines, partial)
 
       events.push({ type: "message", from: msg.from, to: msg.to, label: msg.label, dotted: msg.dotted, head: msg.head,
         both: msg.both, start: msg.start, color: msg.color, bold: msg.bold,
-        activate: msg.activate && callee === msg.to, deactivate: msg.deactivate && replier === msg.from, line: st.line });
+        activate: msg.activate && callee === msg.to && !restart,
+        deactivate: msg.deactivate && replier === msg.from && !restart, line: st.line });
+
+      if (restart)
+      {
+        events.push({ type: "deactivate", id: replier, line: st.line });
+        events.push({ type: "activate", id: callee, line: st.line });
+        endCall(replier);
+      }
 
       if (msg.activate)
       {
@@ -1084,21 +1113,14 @@ function parseSequence(lines, partial)
         calls.push({ id: callee, caller: callee === msg.to ? msg.from : msg.to, out: callee !== msg.to });
       }
 
-      if (msg.deactivate)
+      if (msg.deactivate && !restart)
       {
         if (replier !== msg.from)
         {
           events.push({ type: "deactivate", id: replier, line: st.line });
         }
 
-        for (let k = calls.length - 1; k >= 0; k--)
-        {
-          if (calls[k].id === replier)
-          {
-            calls.splice(k, 1);
-            break;
-          }
-        }
+        endCall(replier);
       }
 
       if (msg.destroy)
@@ -1267,6 +1289,7 @@ function readMessage(m, st, nameOf)
   return {
     from: from, to: to, label: label(text), dotted: dotted, head: head, both: both, start: start, color: color, bold: bold,
     activate: /\+\+/.test(marks), deactivate: /--/.test(marks), create: /\*\*/.test(marks), destroy: /!!/.test(marks),
+    deactivateFirst: /^\s*--/.test(marks),
     marked: /\+\+|--|\*\*|!!/.test(marks), barColor: tail[2] == null || /#/.test(marks)
   };
 }
