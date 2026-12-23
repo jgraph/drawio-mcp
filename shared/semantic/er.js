@@ -596,53 +596,156 @@ function routeOf(edge)
   return [s.startPoint].concat(s.bendPoints || [], [s.endPoint]);
 }
 
-// Proper crossings between the segments of different relations.
-export function countCrossings(routes)
+// The pieces of the routes, k the route each belongs to: those that run
+// across and the others, as numbers (x0 ≤ x1, y0 ≤ y1), so that thousands of
+// relations are compared in no time.
+function piecesOf(routes)
 {
-  const segs = [];
+  const across = [];
+  const down = [];
 
   routes.forEach(function(pts, k)
   {
     for (let i = 0; i + 1 < pts.length; i++)
     {
-      segs.push({ k: k, a: pts[i], b: pts[i + 1] });
+      const a = pts[i];
+      const b = pts[i + 1];
+
+      (Math.abs(a.y - b.y) < 0.5 ? across : down).push({ k: k, a: a, b: b, x0: Math.min(a.x, b.x), x1: Math.max(a.x, b.x),
+        y0: Math.min(a.y, b.y), y1: Math.max(a.y, b.y) });
     }
   });
 
+  return { across: across, down: down };
+}
+
+function crosses(h, v)
+{
+  const x = v.a.x;
+  const y = h.a.y;
+  const eps = 0.5;
+
+  return x > h.x0 + eps && x < h.x1 - eps && y > v.y0 + eps && y < v.y1 - eps;
+}
+
+// Up to this many pairs of pieces are compared one by one, more by a sweep.
+const SWEEP_ABOVE = 1e4;
+
+// Proper crossings between the segments of different relations.
+export function countCrossings(routes)
+{
+  const pieces = piecesOf(routes);
+
+  if (pieces.across.length * pieces.down.length > SWEEP_ABOVE)
+  {
+    return sweepCrossings(pieces.across, pieces.down);
+  }
+
   let n = 0;
 
-  for (let i = 0; i < segs.length; i++)
+  for (const h of pieces.across)
   {
-    for (let j = i + 1; j < segs.length; j++)
+    for (const v of pieces.down)
     {
-      if (segs[i].k !== segs[j].k && crosses(segs[i], segs[j]))
-      {
-        n++;
-      }
+      n += (h.k !== v.k && crosses(h, v)) ? 1 : 0;
     }
   }
 
   return n;
 }
 
-function crosses(s, t)
+// How many of the sorted numbers are below y, or with `equal` at most y.
+function countBelow(sorted, y, equal)
 {
-  const sh = Math.abs(s.a.y - s.b.y) < 0.5;
-  const th = Math.abs(t.a.y - t.b.y) < 0.5;
+  let lo = 0;
+  let hi = sorted.length;
 
-  if (sh === th)
+  while (lo < hi)
   {
-    return false;
+    const mid = (lo + hi) >> 1;
+
+    if (sorted[mid] < y || (equal && sorted[mid] === y))
+    {
+      lo = mid + 1;
+    }
+    else
+    {
+      hi = mid;
+    }
   }
 
-  const h = sh ? s : t;
-  const v = sh ? t : s;
-  const x = v.a.x;
-  const y = h.a.y;
-  const eps = 0.5;
+  return lo;
+}
 
-  return x > Math.min(h.a.x, h.b.x) + eps && x < Math.max(h.a.x, h.b.x) - eps &&
-    y > Math.min(v.a.y, v.b.y) + eps && y < Math.max(v.a.y, v.b.y) - eps;
+// The same count from left to right: the pieces across are open between
+// their two ends, and each piece down counts the open ones between its own
+// ends. `sums` is a Fenwick tree of the open ones by their y.
+function sweepCrossings(across, down)
+{
+  const eps = 0.5;
+  const ys = Float64Array.from(across, function(h) { return h.a.y; }).sort();
+  const sums = new Int32Array(ys.length + 1);
+  const events = [];
+  const byRoute = new Map();
+  let n = 0;
+
+  const open = function(h, by)
+  {
+    for (let i = countBelow(ys, h.a.y, false) + 1; i <= ys.length; i += i & -i)
+    {
+      sums[i] += by;
+    }
+  };
+  const upTo = function(i)
+  {
+    let sum = 0;
+
+    for (; i > 0; i -= i & -i)
+    {
+      sum += sums[i];
+    }
+
+    return sum;
+  };
+
+  across.forEach(function(h)
+  {
+    if (h.x0 + eps < h.x1 - eps)
+    {
+      events.push({ x: h.x1 - eps, order: 0, h: h, by: -1 });
+      events.push({ x: h.x0 + eps, order: 2, h: h, by: 1 });
+      byRoute.set(h.k, (byRoute.get(h.k) || []).concat(h));
+    }
+  });
+
+  down.forEach(function(v)
+  {
+    if (v.y0 + eps < v.y1 - eps)
+    {
+      events.push({ x: v.a.x, order: 1, v: v });
+
+      // a relation doesn't cross itself
+      (byRoute.get(v.k) || []).forEach(function(h) { n -= crosses(h, v) ? 1 : 0; });
+    }
+  });
+
+  // at one x the pieces that end there close first and those that start
+  // there open last: neither is crossed at its end
+  events.sort(function(a, b) { return a.x - b.x || a.order - b.order; });
+
+  for (const e of events)
+  {
+    if (e.h != null)
+    {
+      open(e.h, e.by);
+    }
+    else
+    {
+      n += upTo(countBelow(ys, e.v.y1 - eps, false)) - upTo(countBelow(ys, e.v.y0 + eps, true));
+    }
+  }
+
+  return n;
 }
 
 // Pieces of two relations on one line (the same height or the same x),
@@ -650,55 +753,51 @@ function crosses(s, t)
 // out from one point.
 export function countOverlaps(routes)
 {
-  const segs = [];
-
-  routes.forEach(function(pts, k)
+  const pieces = piecesOf(routes);
+  const same = function(p, q) { return Math.abs(p.x - q.x) < 0.5 && Math.abs(p.y - q.y) < 0.5; };
+  const touches = function(s, p) { return same(s.a, p) || same(s.b, p); };
+  // pieces that both leave one row fan out from it
+  const fan = function(s, t)
   {
-    for (let i = 0; i + 1 < pts.length; i++)
+    const from = routes[Math.min(s.k, t.k)];
+    const to = routes[Math.max(s.k, t.k)];
+
+    for (const p of [from[0], from[from.length - 1]])
     {
-      segs.push({ k: k, a: pts[i], b: pts[i + 1], ends: [pts[0], pts[pts.length - 1]] });
+      if ((same(p, to[0]) || same(p, to[to.length - 1])) && touches(s, p) && touches(t, p))
+      {
+        return true;
+      }
+    }
+
+    return false;
+  };
+  let n = 0;
+
+  // sorted by the line they run on, a piece is compared only with those
+  // less than a pixel after it
+  pieces.across.sort(function(s, t) { return s.a.y - t.a.y; });
+  pieces.down.sort(function(s, t) { return s.a.x - t.a.x; });
+
+  pieces.across.forEach(function(s, i)
+  {
+    for (let j = i + 1; j < pieces.across.length && pieces.across[j].a.y - s.a.y < 1; j++)
+    {
+      const t = pieces.across[j];
+
+      n += (Math.min(s.x1, t.x1) - Math.max(s.x0, t.x0) > 1 && s.k !== t.k && !fan(s, t)) ? 1 : 0;
     }
   });
 
-  const same = function(p, q) { return Math.abs(p.x - q.x) < 0.5 && Math.abs(p.y - q.y) < 0.5; };
-  let n = 0;
-
-  for (let i = 0; i < segs.length; i++)
+  pieces.down.forEach(function(s, i)
   {
-    for (let j = i + 1; j < segs.length; j++)
+    for (let j = i + 1; j < pieces.down.length && pieces.down[j].a.x - s.a.x < 1; j++)
     {
-      const s = segs[i];
-      const t = segs[j];
+      const t = pieces.down[j];
 
-      // pieces that both leave one row fan out from it
-      const fan = s.ends.some(function(p)
-      {
-        return t.ends.some(function(q) { return same(p, q); }) && (same(s.a, p) || same(s.b, p)) &&
-          (same(t.a, p) || same(t.b, p));
-      });
-
-      if (s.k === t.k || fan)
-      {
-        continue;
-      }
-
-      const sh = Math.abs(s.a.y - s.b.y) < 0.5;
-      const th = Math.abs(t.a.y - t.b.y) < 0.5;
-
-      if (sh && th && Math.abs(s.a.y - t.a.y) < 1)
-      {
-        const lo = Math.max(Math.min(s.a.x, s.b.x), Math.min(t.a.x, t.b.x));
-        const hi = Math.min(Math.max(s.a.x, s.b.x), Math.max(t.a.x, t.b.x));
-        n += (hi - lo > 1) ? 1 : 0;
-      }
-      else if (!sh && !th && Math.abs(s.a.x - t.a.x) < 1)
-      {
-        const lo = Math.max(Math.min(s.a.y, s.b.y), Math.min(t.a.y, t.b.y));
-        const hi = Math.min(Math.max(s.a.y, s.b.y), Math.max(t.a.y, t.b.y));
-        n += (hi - lo > 1) ? 1 : 0;
-      }
+      n += (Math.min(s.y1, t.y1) - Math.max(s.y0, t.y0) > 1 && s.k !== t.k && !fan(s, t)) ? 1 : 0;
     }
-  }
+  });
 
   return n;
 }
@@ -861,9 +960,9 @@ function gridGeometry(tables, relations, titleWidth)
       return q.crossings * W.crossing + q.overlaps * 4 + q.bends * W.bend + q.length / W.length +
         q.crowded * W.crowded + (1 - q.fit.fit) * 40;
     };
-    const placed = placeOnGrid(n, links, cols, function(cellOf, rows)
+    const placed = placeOnGrid(boxes, links, grid, function(cellOf, rows, sizes)
     {
-      const q = quality(routeGrid(boxes, links, Object.assign({ cellOf: cellOf, rows: rows, fast: true }, grid)));
+      const q = quality(routeGrid(boxes, links, Object.assign({ cellOf: cellOf, rows: rows, sizes: sizes, fast: true }, grid)));
 
       return linksCost(cellOf, links, cols) + penalty(q);
     });

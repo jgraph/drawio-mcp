@@ -473,6 +473,49 @@ test("thousands of lines between the same two shapes, or of dividers, convert in
   });
 });
 
+// Valid diagrams of about 95,000 characters (the last one of 3,000) that took half a minute to several
+// minutes each: a search for a free cell or a place in a list that began at its start for every box, and
+// tables or their relations compared pair by pair.
+function lines(count, line)
+{
+  return Array.from({ length: count }, function(_, i) { return line(i); }).join("\n") + "\n";
+}
+
+[
+  ["fifteen thousand separate boxes", 15000, { mermaid: "flowchart TD\n" + lines(15000, function(i) { return "n" + i; }) }],
+  ["fifteen thousand separate boxes in a subgraph", 15001,
+    { mermaid: "flowchart TD\nsubgraph g\n" + lines(15000, function(i) { return "n" + i; }) + "end\n" }],
+  ["a CSV flow of eleven thousand boxes after one", 11001,
+    { csv: "# label: %id%\n# identity: id\n# layout: verticalflow\n# connect: {\"from\":\"to\",\"to\":\"id\"}\nid,to\na,\n" +
+      lines(11000, function(i) { return "b" + i + ",a"; }) }],
+  ["fifteen thousand tables without columns", 15000,
+    { mermaid: "erDiagram\n" + lines(15000, function(i) { return "T" + i; }) }],
+  ["six thousand separate tables", 6000,
+    { mermaid: "erDiagram\n" + lines(6000, function(i) { return "T" + i + "{\nint a\n}"; }) }],
+  ["six thousand tables with two relations", 6000,
+    { mermaid: "erDiagram\n" + lines(6000, function(i) { return "T" + i + "{\nint a\n}"; }) + "T0||--o{T1:x\nT5||--o{T900:y\n" }],
+  ["ten thousand tables in pairs", 10000,
+    { mermaid: "erDiagram\n" + lines(5000, function(i) { return "A" + i + "||--o{B" + i + ":x"; }) }],
+  ["six thousand tables related to one", 6001,
+    { mermaid: "erDiagram\n" + lines(6000, function(i) { return "A||--o{B" + i + ":x"; }) }],
+  ["a hundred and fifty tables with one relation", 150,
+    { mermaid: "erDiagram\n" + lines(150, function(i) { return "T" + i + "{\n" + "int id\n".repeat(1 + i * 7 % 5) + "}"; }) + "T0||--o{T1:x\n" }]
+].forEach(function(sample)
+{
+  test(sample[0] + " convert in seconds, each at a place of its own", function()
+  {
+    const [result] = createDiagramsAlone([sample[2]], 20000);
+
+    assert.equal(result.isError, false, result.text.substring(0, 300));
+
+    // a box, a table or a subgraph has an x, a table's rows have none
+    const boxes = Array.from(result.xml.matchAll(/ vertex="1"[^>]*>\s*<mxGeometry (x="[^"]*" y="[^"]*") /g), function(m) { return m[1]; });
+
+    assert.equal(boxes.length, sample[1]);
+    assert.equal(new Set(boxes).size, boxes.length);
+  });
+});
+
 test("a CSV link that runs script is left out, also with a tab, a control character or a space in it", async function()
 {
   // Browsers drop a tab anywhere in a URL and a space or control character
