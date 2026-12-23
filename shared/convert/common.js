@@ -93,16 +93,23 @@ const ENTITIES = { amp: "&", lt: "<", gt: ">", quot: "\"", apos: "'", nbsp: " ",
  * (`&amp;`, `#quot;`, `#9829;`) decoded.
  *
  * @param {string} text
+ * @param {{markdown?: boolean}} [options] - markdown: false keeps `*` and `_`
+ *   as they are, for text the format doesn't read as Markdown
  * @returns {string}
  */
-export function plainLabel(text)
+export function plainLabel(text, options)
 {
   let s = String(text == null ? "" : text);
 
   s = s.replace(/<br\s*\/?>/gi, "\n").replace(/\\n/g, "\n");
   s = s.replace(/<\/?[a-z][^<>]*>/gi, "");
+
   // Markdown strings ("`**bold** text`") and emphasis
-  s = s.replace(/\*\*([^*]+)\*\*/g, "$1").replace(/__([^_]+)__/g, "$1").replace(/(^|\s)\*([^*\s][^*]*)\*/g, "$1$2");
+  if (options == null || options.markdown !== false)
+  {
+    s = s.replace(/\*\*([^*]+)\*\*/g, "$1").replace(/__([^_]+)__/g, "$1").replace(/(^|\s)\*([^*\s][^*]*)\*/g, "$1$2");
+  }
+
   // Mermaid entity codes: #quot; #35; and HTML entities
   s = s.replace(/#(\d+);/g, function(m, n) { return String.fromCodePoint(Number(n)); });
   s = s.replace(/#([a-z]+);/gi, function(m, n) { return ENTITIES[n.toLowerCase()] != null ? ENTITIES[n.toLowerCase()] : m; });

@@ -275,6 +275,34 @@ test("a stray quote in Mermaid text doesn't swallow the lines after it", async f
   assert.match(cell(label.xml, "A"), /value="line one&lt;br&gt;line two"/);
 });
 
+test("asterisks and underscores in a Mermaid sequence diagram stay as written, outside a Markdown string", async function()
+{
+  const r = await convertSource("mermaid", ["sequenceDiagram", " title The __main__ module", " participant __init__",
+    " participant DB as orders__daily__v2", " box Grey __core__", " participant C", " end",
+    " __init__->>DB: SELECT *, COUNT(*) FROM orders", " DB->>C: run(*args, **kwargs) or **kw**", " Note over C: self.__init__()",
+    " alt a *b* c", " C->>DB: \"`**bold** text`\"", " else __other__", " C->>DB: ok", " end"].join("\n"));
+
+  for (const text of ["The __main__ module", "__init__", "orders__daily__v2", "__core__", "SELECT *, COUNT(*) FROM orders",
+    "run(*args, **kwargs) or **kw**", "self.__init__()", "a *b* c", "__other__"])
+  {
+    assert.ok(r.xml.includes(text), text + " is not in the diagram");
+  }
+
+  const front = await convertSource("mermaid", "---\ntitle: The __main__ module\n---\nsequenceDiagram\n A->>B: hi");
+
+  assert.ok(front.xml.includes("The __main__ module"));
+
+  // a Markdown string is read as Markdown
+  assert.ok(r.xml.includes("bold text") && !r.xml.includes("**bold**"));
+
+  // a flowchart's and PlantUML's emphasis is still read
+  const flowchart = await convertSource("mermaid", "flowchart TD\n A[\"`**bold** text`\"] --> B");
+  const plant = await convertSource("plantuml", "@startuml\nA -> B: a **bold** and __underlined__ word\n@enduml");
+
+  assert.match(cell(flowchart.xml, "A"), /value="bold text"/);
+  assert.ok(plant.xml.includes("a bold and underlined word"));
+});
+
 test("the properties of a Mermaid link with an id don't draw a node", async function()
 {
   const r = await convertSource("mermaid", "flowchart LR\n A e1@-->|go| B\n B e2@~~~ C\n" +
