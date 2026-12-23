@@ -84,7 +84,7 @@ Images are built for `linux/amd64` and `linux/arm64`.
 
 ## Links
 
-- [Source and documentation](https://github.com/jgraph/drawio-mcp/tree/main/mcp-app-server) (Apache-2.0)
+- [Source and documentation](https://github.com/jgraph/drawio-mcp/tree/main/mcp-app-server) ([AGPL-3.0-only](https://github.com/jgraph/drawio-mcp/blob/main/LICENSE))
 - [Dockerfile](https://github.com/jgraph/drawio-mcp/blob/main/mcp-app-server/Dockerfile)
 - [Data residency and offline use](https://github.com/jgraph/drawio-mcp#data-residency--offline-use)
 - [Issues](https://github.com/jgraph/drawio-mcp/issues)

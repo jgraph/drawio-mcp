@@ -66,6 +66,7 @@ jobs:
             org.opencontainers.image.title=draw.io MCP App Server
             org.opencontainers.image.description=The draw.io MCP server: create_diagram renders diagrams inline in MCP Apps hosts, search_shapes finds shapes across the draw.io libraries
             org.opencontainers.image.vendor=JGraph Ltd
+            org.opencontainers.image.licenses=AGPL-3.0-only
             org.opencontainers.image.documentation=https://github.com/jgraph/drawio-mcp/blob/main/mcp-app-server/README.md
 
       # Native-arch build first, loaded into the runner's Docker for the smoke

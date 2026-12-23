@@ -65,6 +65,8 @@ A release cycle ships everything on `main` that isn't live yet to every channel 
 
 Version bumps are their own commits (`chore(app-server): bump version to x.y.z`); pushing main deploys nothing by itself.
 
+The license is version 3 of the GNU AGPL (`LICENSE`), SPDX `AGPL-3.0-only` (no grant of later versions beside it). Both servers' `package.json` and lockfiles, the plugin manifests, the READMEs, the Docker Hub page and the image's `org.opencontainers.image.licenses` label name it; the npm package and the image carry its text. `mcp-tool-server/test/license.test.js` keeps them in step. The MCP Registry's `server.json` has no field for a license.
+
 ## Tests
 
 Every change that reads input (diagram XML, CSV, Mermaid, PlantUML, the JSON arguments of a tool, URLs and links, file paths, page names, labels, shape queries) comes with tests for unusual and malicious input, not only for what a model usually writes. As far as they apply:
