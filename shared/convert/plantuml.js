@@ -181,12 +181,37 @@ function familyOf(block)
   return sequence > 0 ? "sequence" : "uml";
 }
 
+// What starts a link after the word a line starts with, so that the word is
+// the name of an element (`Loop --|> Base`, `group "1" *-- "n" Item`)
+const LINK_NEXT = "(?!\\s*(?:\"[^\"]*\"\\s*)?(?:[ox](?=[-.])|[<|*#{}+^\\\\/]*)[-.])";
+
+// Lines that hold free text after what tells their kind, and what familyOf
+// reads of each: a title, a note on one line, the words of a condition, a
+// lane, a group, a divider, …
+const FREE_TEXT =
+[
+  [/^(?:(?:left|right|center)\s+)?(?:title|caption|header|footer|mainframe)[\s:]/i, "title"],
+  [/^(?:\/\s*)?(?:floating\s+)?[hr]?note\s+(?:left|right|top|bottom|over|across|on\s+link)\b[^:]*:/i, null],
+  [/^ref\s+over\b[^:]*:/i, null],
+  [/^(?:if|elseif|while|switch|case)\s*\(/i, null],
+  [/^(?:else|endwhile|backward|repeat\s+while)\s*[(:]/i, null],
+  [/^repeat\s*:/i, null],
+  [/^partition\s+/i, "partition x"],
+  [/^\|[^|]+\|(?:[^|]+\|)?[^|]*$/, "| |"],
+  [/^==.*==$/, "===="],
+  [/^\.\.\./, "..."],
+  // the label of an arrow in an activity diagram: `-[#blue]-> done;`
+  [/^-+(?:\[[^\]]*\]-*)?>(?=.*;$)/, null],
+  [new RegExp("^(?:alt|else|opt|loop|par|break|critical|group|return|box)\\b" + LINK_NEXT, "i"), null]
+];
+
 /**
  * The lines familyOf reads, without the free text in them, where a word
  * such as `package`, `class` or `state` names no family: what a note, ref,
  * legend, title, header or footer says over several lines, the lines after
- * the first of an action (`:Download` / `file from server;`), the text of a
- * message after its `:`, and a `<style>` block, whose selectors (`note {`,
+ * the first of an action (`:Download` / `file from server;`), the text of an
+ * action, of a message after its `:`, between quotes and in the lines of
+ * FREE_TEXT, and a `<style>` block, whose selectors (`note {`,
  * `component {`) are no elements. A use case actor (`:Main Admin: as Admin`)
  * starts no action, a line with a link (`Note --> [Server]`) opens no note,
  * only position words may follow `legend`, and only a `title` alone starts
@@ -250,7 +275,7 @@ function familyLines(lines)
 
     if (/^(#[^:]+)?:/.test(s) && !isActor(s))
     {
-      result.push(s);
+      result.push(":");
 
       while (!/[;|<>/\]}]\s*$/.test(lines[i].text) && i + 1 < lines.length)
       {
@@ -260,9 +285,18 @@ function familyLines(lines)
       continue;
     }
 
+    const free = FREE_TEXT.find(function(f) { return f[0].test(s); });
+
+    if (free != null)
+    {
+      result.push(free[1] != null ? free[1] : free[0].exec(s)[0]);
+      continue;
+    }
+
     const colon = messageColon(s);
 
-    result.push(colon > 0 && /[-.][>\\/]|[<\\/]-/.test(s.substring(0, colon)) ? s.substring(0, colon) : s);
+    result.push((colon > 0 && /[-.][>\\/]|[<\\/]-/.test(s.substring(0, colon)) ? s.substring(0, colon) : s)
+      .replace(/"[^"]*"/g, "\"\""));
   }
 
   return result;
@@ -330,7 +364,8 @@ function isActor(s)
     return false;
   }
 
-  const rest = s.substring(m[0].length);
+  // without the number at its end of a link (`:User: "1" --> (Login)`)
+  const rest = s.substring(m[0].length).replace(/^"[^"]*"\s*(?=[-.<])/, "");
 
   if (/^(?:as\s+(?:"[^"]*"|[^\s"<#]+)\s*)?(?:<<[^<>]*>>\s*)*(?:#[^\s<]+\s*)?$/i.test(rest))
   {

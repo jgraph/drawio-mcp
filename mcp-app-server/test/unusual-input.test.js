@@ -434,6 +434,119 @@ test("the length of a Mermaid statement is counted in the characters of its sour
   assert.match(over.error, /syntax error on line 2 .*it has 5001 characters, more than the 5000/);
 });
 
+test("a gap in a Mermaid statement counts the same whatever gaps a comment has", async function()
+{
+  const gaps = Array.from({ length: 300 }, function(x, i) { return "x" + " ".repeat(9 + i); }).join("");
+  const comment = "%% " + gaps + "x\n";
+  // 5000 characters in the source, with a gap of 9 no other line has
+  const statement = "A[\"" + "x".repeat(4000) + "\t".repeat(9) + "x".repeat(986) + "\"]";
+
+  assert.equal(statement.length, 5000);
+
+  for (const text of ["flowchart TD\n" + statement, "flowchart TD\n" + comment + statement])
+  {
+    const result = await convertSource("mermaid", text);
+
+    assert.equal(result.error, undefined);
+    assert.equal(result.stats.nodes, 1);
+  }
+
+  const over = statement.replace("[\"", "[\"xx");
+  const errors = [];
+
+  for (const text of ["flowchart TD\n\n" + over, "flowchart TD\n" + comment + over])
+  {
+    errors.push((await convertSource("mermaid", text)).error);
+  }
+
+  assert.match(errors[0], /more than the 5000/);
+  assert.equal(errors[1], errors[0]);
+});
+
+test("line breaks in a statement on the flowchart's header line count as one character", async function()
+{
+  // 4999 characters with the line breaks, each written as two by the reader
+  const statement = "A@{ shape: rect,\n" + "\n".repeat(3000) + "label: \"" + "x".repeat(1970) + "\" }";
+
+  assert.ok(statement.length <= 5000 && statement.length > 4980, String(statement.length));
+
+  for (const header of ["flowchart TD; ", "flowchart TD ", "  flowchart LR;B-->C;  ", "flowchart; ", "graph;B-->C; "])
+  {
+    const result = await convertSource("mermaid", header + statement + "  \nA --> D");
+
+    assert.equal(result.error, undefined, header);
+    assert.equal(result.stats.nodes, header.indexOf("B") < 0 ? 2 : 4, header);
+
+    const over = await convertSource("mermaid", header + statement.replace("xx", "x".repeat(40)) + "\nA --> D");
+
+    assert.match(over.error, /syntax error on line 1 .*it has 50\d\d characters, more than the 5000/, header);
+  }
+});
+
+test("what a PlantUML text says, however long it is, doesn't change the diagram's family", async function()
+{
+  const marks = ["see --|> x", "see o-- x", "see (*) x", "go - (home)", "go -> (home)", "see x..|> y"];
+  const activity = function(lines) { return ["start"].concat(lines, ":z;", "stop"); };
+  const sequence = function(lines) { return ["A -> B : x"].concat(lines); };
+  const diagrams =
+  {
+    action: function(t) { return activity([":" + t + ";"]); },
+    "colored action": function(t) { return activity(["#red:" + t + ";"]); },
+    if: function(t) { return activity(["if (" + t + ") then (" + t + ")", ":a;", "elseif (" + t + ") then (y)", ":b;", "else (" + t + ")",
+      ":c;", "endif"]); },
+    while: function(t) { return activity(["while (" + t + ") is (" + t + ")", ":a;", "endwhile (" + t + ")"]); },
+    repeat: function(t) { return activity(["repeat", ":a;", "repeat while (" + t + ")"]); },
+    switch: function(t) { return activity(["switch (" + t + ")", "case (" + t + ")", ":a;", "endswitch"]); },
+    arrow: function(t) { return activity([":a;", "-> " + t + ";"]); },
+    "activity note": function(t) { return activity([":a;", "note right: " + t]); },
+    partition: function(t) { return activity(["partition \"" + t + "\" {", ":a;", "}"]); },
+    title: function(t) { return sequence(["title " + t, "header " + t, "left footer " + t]); },
+    note: function(t) { return sequence(["note right of A : " + t, "note over A, B : " + t, "ref over A, B : " + t]); },
+    group: function(t) { return sequence(["alt " + t, "A -> B : y", "else " + t, "A -> B : y", "end", "group " + t, "A -> B : y", "end"]); },
+    divider: function(t) { return sequence(["== " + t + " ==", "... " + t + " ..."]); },
+    return: function(t) { return sequence(["A -> B ++ : y", "return " + t]); },
+    participant: function(t) { return ["participant \"" + t + "\" as A", "A -> B : x"]; }
+  };
+
+  for (const kind in diagrams)
+  {
+    for (const mark of marks)
+    {
+      for (const text of [mark, "word ".repeat(1200) + mark])
+      {
+        const result = await convertSource("plantuml", "@startuml\n" + diagrams[kind](text).join("\n") + "\n@enduml");
+
+        assert.equal(result.fallback, undefined, kind + ": " + mark + " went to the viewer as " + result.type);
+        assert.equal(result.error, undefined, kind + ": " + mark);
+        assert.equal(result.type, diagrams[kind](text)[0] === "start" ? "activity" : "sequence", kind + ": " + mark);
+      }
+    }
+  }
+});
+
+test("a PlantUML element named like a line with a text keeps its family", async function()
+{
+  const sources =
+  [
+    ["Loop --|> Base", "class"],
+    ["group \"1\" *-- \"n\" Item", "class"],
+    ["Return <|-- Early", "class"],
+    ["A \"one\" --o \"many\" B", "class"],
+    ["note right of A : text\nA --|> B", "class"],
+    ["title Shop\nclass \"Order item\" as I", "class"],
+    [":User: \"1\" --> (Login)", "usecase"],
+    ["state \"Long name\" as S", "state"]
+  ];
+
+  for (const source of sources)
+  {
+    const result = await convertSource("plantuml", "@startuml\n" + source[0] + "\n@enduml");
+
+    assert.equal(result.fallback, true, source[0]);
+    assert.equal(result.type, source[1], source[0]);
+  }
+});
+
 test("Mermaid labels of thousands of line breaks convert in seconds", function()
 {
   const breaks = "\n".repeat(4900);
@@ -446,8 +559,24 @@ test("Mermaid labels of thousands of line breaks convert in seconds", function()
     "erDiagram\n" + ("A \"" + breaks + "\" B\n").repeat(18),
     "erDiagram\nA {\n" + ("int id \"" + breaks + "\"\n").repeat(18) + "}"
   ].map(function(text) { return { mermaid: text }; }), 20000);
+  // the two without a link between the shapes are read to their end too, and are errors then
+  const errors = [null, /unexpected `-- "/, null, null, /not an entity or a relationship/, null];
 
-  assert.equal(results.length, 6);
+  assert.equal(results.length, errors.length);
+
+  results.forEach(function(result, i)
+  {
+    if (errors[i] == null)
+    {
+      assert.equal(result.isError, false, i + ": " + result.text.substring(0, 300));
+      assert.match(result.xml, /<mxCell [^>]*vertex="1"/, String(i));
+    }
+    else
+    {
+      assert.equal(result.isError, true, String(i));
+      assert.match(result.text, errors[i], String(i));
+    }
+  });
 });
 
 test("thousands of lines between the same two shapes, or of dividers, convert in seconds", function()
