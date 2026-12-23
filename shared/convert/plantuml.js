@@ -611,6 +611,12 @@ function parseSequence(lines, partial)
     return /^".*"$/.test(t) ? t.substring(1, t.length - 1) : t;
   }
 
+  // the diagram's edge, where a participant's name stands
+  function isEdge(id)
+  {
+    return id === "[" || id === "]";
+  }
+
   for (let i = 0; i < lines.length; i++)
   {
     const st = lines[i];
@@ -829,9 +835,19 @@ function parseSequence(lines, partial)
           "as a message: `Bob --> Alice : text`.") };
       }
 
-      events.push({ type: "message", from: call.id, to: call.caller, label: label(m[1]), dotted: true, head: "open",
-        both: false, activate: false, deactivate: true, line: st.line });
-      lastMessage = { from: call.id, to: call.caller };
+      // the reply to a message out of the diagram comes back from its edge
+      const from = call.out ? call.caller : call.id;
+      const to = call.out ? call.id : call.caller;
+
+      events.push({ type: "message", from: from, to: to, label: label(m[1]), dotted: true, head: "open",
+        both: false, activate: false, deactivate: !call.out, line: st.line });
+
+      if (call.out)
+      {
+        events.push({ type: "deactivate", id: call.id, line: st.line });
+      }
+
+      lastMessage = { from: from, to: to };
       continue;
     }
 
@@ -1007,25 +1023,27 @@ function parseSequence(lines, partial)
 
       [msg.from, msg.to].forEach(function(id)
       {
-        if (id !== "[" && id !== "]")
+        if (!isEdge(id))
         {
           participant(id, id);
         }
       });
 
+      // a message from or to the diagram's edge has one participant only: as in
+      // PlantUML, its marks activate and deactivate that one, either way
+      const callee = isEdge(msg.to) ? msg.from : msg.to;
+      const replier = isEdge(msg.from) ? msg.to : msg.from;
+
       // as PlantUML: only a message with no `++ -- ** !!` of its own, and not
-      // one with a cross head or one from or to the diagram's edge
-      if (autoactivate && !msg.marked && msg.head !== "cross" && !/^[\[\]]$/.test(msg.from) && !/^[\[\]]$/.test(msg.to))
+      // one with a cross head
+      if (autoactivate && !msg.marked && msg.head !== "cross")
       {
-        if (!msg.dotted)
-        {
-          msg.activate = true;
-        }
-        else if (calls.some(function(c) { return c.id === msg.from; }))
-        {
-          msg.deactivate = true;
-        }
+        msg.activate = !msg.dotted;
+        msg.deactivate = msg.dotted;
       }
+
+      msg.activate = msg.activate && !isEdge(callee);
+      msg.deactivate = msg.deactivate && !isEdge(replier);
 
       if (pendingCreate != null && msg.to === pendingCreate)
       {
@@ -1041,19 +1059,29 @@ function parseSequence(lines, partial)
       }
 
       events.push({ type: "message", from: msg.from, to: msg.to, label: msg.label, dotted: msg.dotted, head: msg.head,
-        both: msg.both, start: msg.start, color: msg.color, bold: msg.bold, activate: msg.activate, deactivate: msg.deactivate,
-        line: st.line });
+        both: msg.both, start: msg.start, color: msg.color, bold: msg.bold,
+        activate: msg.activate && callee === msg.to, deactivate: msg.deactivate && replier === msg.from, line: st.line });
 
       if (msg.activate)
       {
-        calls.push({ id: msg.to, caller: msg.from });
+        if (callee !== msg.to)
+        {
+          events.push({ type: "activate", id: callee, line: st.line });
+        }
+
+        calls.push({ id: callee, caller: callee === msg.to ? msg.from : msg.to, out: callee !== msg.to });
       }
 
       if (msg.deactivate)
       {
+        if (replier !== msg.from)
+        {
+          events.push({ type: "deactivate", id: replier, line: st.line });
+        }
+
         for (let k = calls.length - 1; k >= 0; k--)
         {
-          if (calls[k].id === msg.from)
+          if (calls[k].id === replier)
           {
             calls.splice(k, 1);
             break;
@@ -1122,8 +1150,9 @@ function readMessage(m, st, nameOf)
 
   // the receiver, then ++ (activate it), -- (deactivate the sender),
   // ** (create it), !! (destroy it), each with an optional color, or the
-  // color alone (the color of the activation `autoactivate on` makes)
-  const tail = /^(".*?"|[^\s+\-*!]*)\s*((?:(?:\+\+|--|\*\*|!!)\s*(?:#\S+)?\s*)*|#\S+\s*)$/.exec(rest.trim());
+  // color alone (the color of the activation `autoactivate on` makes); a
+  // color ends at the next mark
+  const tail = /^(".*?"|[^\s+\-*!]*)\s*((?:(?:\+\+|--|\*\*|!!)(?:\s*#(?:(?!\+\+|--|\*\*|!!)\S)+)?\s*)*|#\S+\s*)$/.exec(rest.trim());
 
   if (tail == null || (tail[1] === "" && !/[\])]$/.test(arrow) && !/^[\[?]/.test(rest.trim())))
   {
