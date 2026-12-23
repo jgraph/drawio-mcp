@@ -348,6 +348,31 @@ test("a gap of any width inside a shape's brackets draws the same shapes", async
   }
 });
 
+test("a shape's quoted label may have gaps of any width around it", async function()
+{
+  // several widths in one source, so that the later ones are kept with tabs in them
+  const gaps = [" ".repeat(10), " ".repeat(12), "\t", "\t".repeat(9), " ".repeat(30)];
+
+  for (const shape of [["[", "]"], ["(", ")"], ["{", "}"], ["[[", "]]"], ["[/", "/]"]])
+  {
+    for (const around of [["", 1], [1, ""], [1, 1]])
+    {
+      const text = "flowchart TD\n" + gaps.map(function(gap, i)
+      {
+        return "n" + i + shape[0] + (around[0] && gap) + "\"label " + i + "\"" + (around[1] && gap) + shape[1];
+      }).join(" --> ");
+      const result = await convertSource("mermaid", text);
+
+      assert.equal(result.error, undefined);
+      assert.equal(result.stats.nodes, gaps.length);
+      gaps.forEach(function(gap, i)
+      {
+        assert.ok(result.xml.indexOf("value=\"label " + i + "\"") >= 0, "no label " + i + " in " + JSON.stringify(text));
+      });
+    }
+  }
+});
+
 test("a PlantUML use case link of any length goes to the viewer", async function()
 {
   const long = "word ".repeat(1200).trim();
