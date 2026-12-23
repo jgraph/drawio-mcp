@@ -32,8 +32,28 @@ const OTHER_FAMILY =
   [/\(\*\)/, "activity (old syntax)"]
 ];
 
+// A link after the word a line starts with, so that the word is the name of
+// an element (`Loop --|> Base`, `group "1" *-- "n" Item`, `Group }o--o{ User`):
+// a number at its end, the marks of its left end, `--`, `..`, `-up-` or
+// `-[#red]-`, the marks of its right end, a number, then one name and at most
+// activation marks, a stereotype, a color or `: text`. More words
+// after the name make it a text (`title x-ray o-- see`).
+const LINK = "\\s*(?:\"[^\"]*\"\\s*)?[<|*#{}+^\\\\/]*[ox]?[-.]+(?:[a-z]+[-.]+|\\[[^\\]]*\\][-.]*)?" +
+  "(?:[ox](?=[\\s{|]))?[>|*#{}+^\\\\/]*(?:(?:[ox]|[()0@]+)(?=\\s))?\\s*(?:\"[^\"]*\"\\s*(?=[^\\s:]))?" +
+  "(?:\"[^\"]*\"|\\([^)]*\\)|\\[[^\\]]*\\]|:[^:]+:|(?![-.>|*#{}+^\\\\/])[^\\s:]+(?=[\\s:]|$))" +
+  "\\s*(?:$|[:#]|<<|(?:\\+\\+|--|\\*\\*|!!)+\\s*(?:$|[:#]))";
+const LINK_NEXT = "(?!" + LINK + ")";
+
 // Lines only an activity diagram has
-const ACTIVITY_LINE = /^\s*(#\S+)?:|^\s*(start|stop|detach|kill)\s*$|^\s*(if|while|elseif)\s*\(|^\s*repeat\b|^\s*fork\b|^\s*split\b|^\s*switch\s*\(|^\s*\|[^|]*\|[^|]*$|^\s*partition\s|^\s*(endif|endwhile|end fork|end split|end merge|endswitch)\b/i;
+const ACTIVITY_LINE = /^\s*(#\S+)?:|^\s*(start|stop|detach|kill)\s*$|^\s*(if|while|elseif)\s*\(|^\s*repeat\b|^\s*fork\b|^\s*split\b|^\s*switch\s*\(|^\s*\|[^|]*\|[^|]*$|^\s*(endif|endwhile|end fork|end split|end merge|endswitch)\b/i;
+
+// A partition of an activity diagram, not a link from an element of that name
+const PARTITION_LINE = new RegExp("^partition(?=\\s)" + LINK_NEXT, "i");
+
+// A message of a sequence diagram from a participant named like a setting
+// (`Header -> Server : GET`), not a title, header, … whose text starts with
+// a dash (`title - Login`)
+const SETTING_LINK = new RegExp("^(?:title|caption|header|footer|mainframe)(?=\\s)(?=" + LINK + ")", "i");
 
 // Lines only a sequence diagram has
 const SEQUENCE_LINE = new RegExp("^\\s*(" + PARTICIPANT_KINDS.join("|") + ")\\s+\\S|^\\s*(activate|deactivate|destroy|create|autonumber|autoactivate|" +
@@ -163,7 +183,7 @@ function familyOf(block)
       }
     }
 
-    if (ACTIVITY_LINE.test(text))
+    if (ACTIVITY_LINE.test(text) || PARTITION_LINE.test(text))
     {
       activity++;
     }
@@ -181,22 +201,18 @@ function familyOf(block)
   return sequence > 0 ? "sequence" : "uml";
 }
 
-// What starts a link after the word a line starts with, so that the word is
-// the name of an element (`Loop --|> Base`, `group "1" *-- "n" Item`)
-const LINK_NEXT = "(?!\\s*(?:\"[^\"]*\"\\s*)?(?:[ox](?=[-.])|[<|*#{}+^\\\\/]*)[-.])";
-
 // Lines that hold free text after what tells their kind, and what familyOf
 // reads of each: a title, a note on one line, the words of a condition, a
 // lane, a group, a divider, …
 const FREE_TEXT =
 [
-  [/^(?:(?:left|right|center)\s+)?(?:title|caption|header|footer|mainframe)[\s:]/i, "title"],
+  [new RegExp("^(?:(?:left|right|center)\\s+)?(?:title|caption|header|footer|mainframe)(?=[\\s:])" + LINK_NEXT, "i"), "title"],
   [/^(?:\/\s*)?(?:floating\s+)?[hr]?note\s+(?:left|right|top|bottom|over|across|on\s+link)\b[^:]*:/i, null],
   [/^ref\s+over\b[^:]*:/i, null],
   [/^(?:if|elseif|while|switch|case)\s*\(/i, null],
   [/^(?:else|endwhile|backward|repeat\s+while)\s*[(:]/i, null],
   [/^repeat\s*:/i, null],
-  [/^partition\s+/i, "partition x"],
+  [PARTITION_LINE, "partition x"],
   [/^\|[^|]+\|(?:[^|]+\|)?[^|]*$/, "| |"],
   [/^==.*==$/, "===="],
   [/^\.\.\./, "..."],
@@ -696,7 +712,9 @@ function parseSequence(lines, partial)
     const s = st.text;
     let m;
 
-    const skipped = skipSetting(lines, i, ignored);
+    const arrow = SETTING_LINK.test(s) ? ARROW.exec(s) : null;
+    const message = arrow != null && /[<>\\/]/.test(arrow[2]);
+    const skipped = message ? -1 : skipSetting(lines, i, ignored);
 
     if (skipped >= 0)
     {
@@ -704,7 +722,7 @@ function parseSequence(lines, partial)
       continue;
     }
 
-    if (/^title\b/i.test(s))
+    if (!message && /^title\b/i.test(s))
     {
       const t = readTitle(lines, i);
 
