@@ -17,24 +17,24 @@ import { wellFormedError } from "../../shared/xml-check.js";
 
 const APP_DIR = fileURLToPath(new URL("..", import.meta.url));
 
-// Runs create_diagram on each XML in a child process, which a pass that never
+// Runs create_diagram on each XML (or arguments object) in a child process, which a pass that never
 // ends can't stop the test runner with: the child is ended after timeout ms.
 const CHILD = [
   "import { Client, InMemoryTransport } from \"@modelcontextprotocol/client\";",
   "import { createServer } from " + JSON.stringify(new URL("../src/shared.js", import.meta.url).href) + ";",
   // not readFileSync(0): it throws EAGAIN when the input isn't there yet
-  "let input = \"\";",
-  "for await (const chunk of process.stdin.setEncoding(\"utf8\")) input += chunk;",
-  "const inputs = JSON.parse(input);",
+  "let json = \"\";",
+  "for await (const chunk of process.stdin.setEncoding(\"utf8\")) json += chunk;",
+  "const inputs = JSON.parse(json);",
   "const server = createServer(\"\", { iconServiceUrl: null, xmlReference: \"X\", mermaidReference: \"M\" });",
   "const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();",
   "await server.connect(serverTransport);",
   "const client = new Client({ name: \"unusual-input-test\", version: \"0.0.0\" });",
   "await client.connect(clientTransport);",
   "const out = [];",
-  "for (const xml of inputs)",
+  "for (const input of inputs)",
   "{",
-  "  const result = await client.callTool({ name: \"create_diagram\", arguments: { xml: xml } });",
+  "  const result = await client.callTool({ name: \"create_diagram\", arguments: typeof input === \"string\" ? { xml: input } : input });",
   "  out.push({ isError: result.isError === true, texts: result.content.map(function(c) { return c.text || \"\"; }) });",
   "}",
   "process.stdout.write(JSON.stringify(out), function() { process.exit(0); });",
@@ -204,6 +204,86 @@ test("a CSV tree of three thousand rows converts in seconds", async function()
   assert.equal(result.stats.nodes, 3000);
   assert.equal(result.stats.edges, 2999);
   assert.equal(wellFormedError(result.xml), null);
+});
+
+test("Mermaid and PlantUML lines with wide gaps or many marks convert in seconds", function()
+{
+  const gap = " ".repeat(20000);
+  const inputs =
+  [
+    { mermaid: "flowchart TD\nA --" + gap + "yes" + gap + "--> B" },
+    { mermaid: "flowchart TD\nA --" + gap + "yes B" },
+    { mermaid: "flowchart TD\nA ==" + gap + "yes B" },
+    { mermaid: "flowchart TD\nA -." + gap + "yes B" },
+    { mermaid: "erDiagram\nCUSTOMER" + gap + "one or more" + gap + "to" + gap + "zero or many" + gap + "ORDER : places" },
+    { mermaid: "erDiagram\nCUSTOMER" + gap + "ORDER" },
+    { mermaid: "sequenceDiagram\nAlice->>" + gap + "Bob" + gap + ": Hello" },
+    { mermaid: "sequenceDiagram\nAlice->>" + gap + "Bob Hello" },
+    { mermaid: "erDiagram\n" + ("A" + ("||--o{" + " ".repeat(40)).repeat(107) + " B\n").repeat(18) },
+    { mermaid: "sequenceDiagram\n" + "Alice->>Bob ".repeat(7000) },
+    { plantuml: "@startuml\nAlice ->" + gap + "Bob" + gap + ": Hello\n@enduml" },
+    { plantuml: "@startuml\nAlice -> Bob\nnote left" + gap + "Hello\n@enduml" },
+    { plantuml: "@startuml\nstart\nnote" + gap + "Hello\nstop\n@enduml" },
+    { plantuml: "@startuml\nstart\npartition" + gap + "One" + gap + "{\n:Go;\n}\nstop\n@enduml" },
+    { plantuml: "@startuml\nA -> B : Hello\n== " + "=".repeat(90000) + " x\n@enduml" },
+    { plantuml: "@startuml\nA -> B : Hello\n" + "=".repeat(90000) + " x\n@enduml" },
+    { plantuml: "@startuml\nA -> B : Hello\n... " + ".".repeat(90000) + " x\n@enduml" },
+    { plantuml: "@startuml\nA -> B : Hello\ngroup " + "[".repeat(90000) + "\nA -> B : x\nend\n@enduml" },
+    { plantuml: "@startuml\nparticipant A " + "<<".repeat(45000) + "\nA -> B : Hello\n@enduml" }
+  ];
+  const results = createDiagramsAlone(inputs, 20000);
+
+  // what a line means doesn't change with the width of its gaps
+  [[0, "yes"], [4, "places"], [6, "Hello"], [10, "Hello"], [13, "One"]].forEach(function(expected)
+  {
+    const result = results[expected[0]];
+
+    assert.equal(result.isError, false, result.text.substring(0, 300));
+    assert.equal(wellFormedError(result.xml), null);
+    assert.ok(result.xml.indexOf("value=\"" + expected[1] + "\"") >= 0, "no label " + expected[1]);
+  });
+  // and a line that can't be read is still an error that names it
+  [1, 2, 3, 5, 7].forEach(function(i)
+  {
+    assert.equal(results[i].isError, true);
+    assert.match(results[i].text, /^Mermaid syntax error on line 2 /);
+  });
+});
+
+test("a label of ninety thousand line breaks converts in seconds", function()
+{
+  const [result] = createDiagramsAlone([model(vertex("a", "1").replace("value=\"a\"", "value=\"a" + "\n".repeat(90000) + "b\""))], 5000);
+
+  assert.equal(result.isError, false, result.text.substring(0, 300));
+  assert.equal(wellFormedError(result.xml), null);
+});
+
+test("a Mermaid statement of more than 5000 characters is an error that names its line", async function()
+{
+  const long = "word ".repeat(1200).trim();
+  const inputs =
+  [
+    ["mermaid", "flowchart TD\nA --> B\nB[" + long + "]", 3],
+    ["mermaid", "erDiagram\nA ||--o{ B : \"" + long + "\"", 2],
+    ["mermaid", "sequenceDiagram\nA->>B: ok\n%% a comment\nB->>A: " + long, 4]
+  ];
+
+  for (const input of inputs)
+  {
+    const result = await convertSource(input[0], input[1]);
+
+    assert.match(result.error || "", new RegExp("syntax error on line " + input[2] + " .*more than the 5000"));
+  }
+
+  // a comment of any length is no statement, nor is a line of several a single one
+  const comment = await convertSource("mermaid", "flowchart TD\n%% " + long + "\nA --> B");
+  const several = await convertSource("mermaid", "flowchart TD;" + Array.from({ length: 600 }, function(_, i)
+  {
+    return "n" + i + "-->n" + (i + 1);
+  }).join(";"));
+
+  assert.equal(comment.stats.nodes, 2);
+  assert.equal(several.stats.nodes, 601);
 });
 
 test("a CSV link that runs script is left out, also with a tab, a control character or a space in it", async function()

@@ -7,7 +7,7 @@
 // the line and how to fix it; what has no place in the drawing (skinparam,
 // the preprocessor, headers and footers) is listed as a warning.
 
-import { syntaxError, plainLabel, unquote, cssColor, listText } from "./common.js";
+import { syntaxError, plainLabel, unquote, cssColor, listText, MAX_STATEMENT } from "./common.js";
 
 const ERR = "PlantUML";
 
@@ -151,8 +151,11 @@ function familyOf(block)
   let activity = 0;
   let sequence = 0;
 
-  for (const text of familyLines(block.lines))
+  for (const line of familyLines(block.lines))
   {
+    // the start of a line tells its kind
+    const text = line.substring(0, MAX_STATEMENT);
+
     for (const f of OTHER_FAMILY)
     {
       if (f[0].test(text))
@@ -668,7 +671,7 @@ function parseSequence(lines, partial)
         rest = rest.substring(0, rest.length - c[0].length).trim();
       }
 
-      const st2 = /\s*<<(.+?)>>\s*/.exec(rest);
+      const st2 = rest.lastIndexOf(">>") > rest.indexOf("<<") ? /\s*<<(.+?)>>\s*/.exec(rest) : null;
 
       if (st2 != null)
       {
@@ -867,11 +870,11 @@ function parseSequence(lines, partial)
 
     // notes: note left of A : text, note over A, B : text, note across: text,
     // or over several lines up to `end note`; hnote and rnote alike
-    if ((m = /^(?:\/\s*)?([hr]?note)\s+(left|right|over|across)\b\s*(?:of\s+)?([^:#]*?)\s*(#\S+)?\s*(?::(.*))?$/i.exec(s)) != null)
+    if ((m = /^(?:\/\s*)?([hr]?note)\s+(left|right|over|across)\b\s*(?:of\s+)?([^:#\s][^:#]*?)?\s*(?:(#\S+)\s*)?(?::(.*))?$/i.exec(s)) != null)
     {
       let text = m[5];
       const side = m[2].toLowerCase();
-      let ids = m[3].trim() === "" ? [] : m[3].split(",").map(function(x) { return nameOf(x); }).filter(function(x) { return x !== ""; });
+      let ids = m[3] == null ? [] : m[3].split(",").map(function(x) { return nameOf(x); }).filter(function(x) { return x !== ""; });
 
       if (text == null)
       {
@@ -954,13 +957,13 @@ function parseSequence(lines, partial)
     }
 
     // == divider ==, ... delay ..., ||| space, ||45||
-    if ((m = /^==+\s*(.*?)\s*==+$/.exec(s)) != null)
+    if ((m = /^(?:====+|==+(?!=)\s*(.*?)\s*(?<!=)==+)$/.exec(s)) != null)
     {
-      events.push({ type: "divider", label: label(m[1]), line: st.line });
+      events.push({ type: "divider", label: label(m[1] || ""), line: st.line });
       continue;
     }
 
-    if ((m = /^\.\.\.+\s*(.*?)\s*(?:\.\.\.+)?$/.exec(s)) != null)
+    if ((m = /^\.\.\.+\s*(.*?)\s*(?:(?<!\.)\.\.\.+)?$/.exec(s)) != null)
     {
       events.push({ type: "delay", label: label(m[1]), line: st.line });
       continue;
@@ -982,7 +985,7 @@ function parseSequence(lines, partial)
       // group Title [secondary]: the title in the tab
       if (kind === "group")
       {
-        const sec = /^(.*?)\s*\[(.*)\]\s*$/.exec(m[2]);
+        const sec = m[2].trim().endsWith("]") ? /^(.*?)\s*\[(.*)\]\s*$/.exec(m[2]) : null;
 
         shownKind = label(sec != null ? sec[1] : m[2]) || "group";
         text = sec != null ? label(sec[2]) : "";
@@ -1788,7 +1791,7 @@ function parseActivity(lines, partial)
     }
 
     // partition Name { … }, also package, rectangle, card, group
-    if ((m = /^(partition|package|rectangle|card|group)\s+(?:(#\S+)\s+)?(".*?"|[^{]+?)\s*(#\S+)?\s*\{?\s*$/i.exec(s)) != null)
+    if ((m = /^(partition|package|rectangle|card|group)\s+(?:(#\S+)\s+)?(".*?"|[^{]+?)\s*(?:(#\S+)\s*)?(?:\{\s*)?$/i.exec(s)) != null)
     {
       const id = "group_" + (groups.length + 1);
       const color = colorOf(m[2] || m[4] || "");
@@ -1818,7 +1821,7 @@ function parseActivity(lines, partial)
     }
 
     // note left: text / note right … end note / floating note
-    if ((m = /^(floating\s+)?note\s+(left|right|top|bottom)?\s*(#\S+)?\s*(?::(.*))?$/i.exec(s)) != null)
+    if ((m = /^(floating\s+)?note\s+(?:(left|right|top|bottom)\s*)?(?:(#\S+)\s*)?(?::(.*))?$/i.exec(s)) != null)
     {
       let text = m[4];
 
