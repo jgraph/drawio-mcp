@@ -364,9 +364,13 @@ function closestType(type)
   let best = null;
   let bestD = 3;
 
+  const name = type.replace(/-v2$|-beta$/, "");
+
   for (const t of MERMAID_TYPES)
   {
-    const d = editDistance(type.replace(/-v2$|-beta$/, ""), t.replace(/-v2$|-beta$/, ""));
+    const known = t.replace(/-v2$|-beta$/, "");
+    // the distance is at least the difference in length
+    const d = Math.abs(name.length - known.length) < bestD ? editDistance(name, known) : bestD;
 
     if (d < bestD)
     {

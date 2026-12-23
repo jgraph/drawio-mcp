@@ -244,6 +244,14 @@ test("Mermaid and PlantUML lines with wide gaps or many arrows convert in second
   });
 });
 
+test("a label of ninety thousand line breaks converts in seconds", function()
+{
+  const [result] = createDiagramsAlone([model(vertex("a", "1").replace("value=\"a\"", "value=\"a" + "\n".repeat(90000) + "b\""))], 5000);
+
+  assert.equal(result.isError, false, result.text.substring(0, 300));
+  assert.equal(wellFormedError(result.xml), null);
+});
+
 test("a Mermaid or PlantUML statement of more than 5000 characters is an error that names its line", async function()
 {
   const long = "word ".repeat(1200).trim();

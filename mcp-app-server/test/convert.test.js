@@ -596,20 +596,22 @@ test("PlantUML activation marks are read with a color each, however many there a
   // in a child process: it is stopped if it doesn't end
   const script = "import { convertSource } from " + JSON.stringify(new URL("../../shared/convert/index.js", import.meta.url).href) + ";" +
     "const ok = await convertSource('plantuml', '@startuml\\nA -> B ++ #red : a\\nB -> C --++#gold : b\\n@enduml');" +
-    "const bad = await convertSource('plantuml', '@startuml\\nA -> B ' + '--#a'.repeat(5000) + ' y\\n@enduml');" +
-    "const glued = await convertSource('plantuml', '@startuml\\nA -> B' + '#x'.repeat(200000) + ' y\\n@enduml');" +
+    "const bad = await convertSource('plantuml', '@startuml\\nA -> B ' + '--#a'.repeat(1200) + ' y\\n@enduml');" +
+    "const glued = await convertSource('plantuml', '@startuml\\nA -> B' + '#x'.repeat(2000) + ' y\\n@enduml');" +
+    "const long = await convertSource('plantuml', '@startuml\\nA -> B' + '#x'.repeat(200000) + ' y\\n@enduml');" +
     "const deep = await convertSource('plantuml', '@startuml\\nautoactivate on\\n' + '[-> A : x\\n'.repeat(1500) + 'return y\\n'.repeat(1500) + '@enduml');" +
-    "console.log(JSON.stringify([ok.error || null, bad.error || null, glued.error || null, deep.error || null]));";
+    "console.log(JSON.stringify([ok.error || null, bad.error || null, glued.error || null, long.error || null, deep.error || null]));";
   const r = spawnSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8", timeout: 20000 });
 
   assert.equal(r.signal, null, "the conversion doesn't end");
   assert.equal(r.status, 0, r.stderr);
 
-  const [ok, bad, glued, deep] = JSON.parse(r.stdout);
+  const [ok, bad, glued, long, deep] = JSON.parse(r.stdout);
 
   assert.equal(ok, null);
   assert.match(bad, /line 2 .*not a message PlantUML reads/);
   assert.match(glued, /line 2 .*not a message PlantUML reads/);
+  assert.match(long, /line 2 .*more than the 5000/);
   assert.equal(deep, null);
 });
 
