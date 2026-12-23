@@ -765,13 +765,20 @@ function parseSequence(lines, partial)
       continue;
     }
 
-    if ((m = /^activate\s+(\S+)(?:\s+#\S+)?\s*$/i.exec(s)) != null)
+    if ((m = /^activate\s+(\S+)(\s+#\S+)?\s*$/i.exec(s)) != null)
     {
       const id = nameOf(m[1]);
+      // after a message out of the diagram, its sender
+      const out = lastMessage != null && lastMessage.from === id && isEdge(lastMessage.to);
+
+      if (m[2] != null)
+      {
+        ignored.add("activation colors");
+      }
 
       participant(id, id);
       events.push({ type: "activate", id: id, line: st.line });
-      calls.push({ id: id, caller: lastMessage != null && lastMessage.to === id ? lastMessage.from : null });
+      calls.push({ id: id, caller: out ? lastMessage.to : lastMessage != null && lastMessage.to === id ? lastMessage.from : null, out: out });
       continue;
     }
 
@@ -1029,6 +1036,11 @@ function parseSequence(lines, partial)
         }
       });
 
+      if (msg.barColor)
+      {
+        ignored.add("activation colors");
+      }
+
       // a message from or to the diagram's edge has one participant only: as in
       // PlantUML, its marks activate and deactivate that one, either way
       const callee = isEdge(msg.to) ? msg.from : msg.to;
@@ -1150,9 +1162,9 @@ function readMessage(m, st, nameOf)
 
   // the receiver, then ++ (activate it), -- (deactivate the sender),
   // ** (create it), !! (destroy it), each with an optional color, or the
-  // color alone (the color of the activation `autoactivate on` makes); a
-  // color ends at the next mark
-  const tail = /^(".*?"|[^\s+\-*!]*)\s*((?:(?:\+\+|--|\*\*|!!)(?:\s*#(?:(?!\+\+|--|\*\*|!!)\S)+)?\s*)*|#\S+\s*)$/.exec(rest.trim());
+  // color alone (the color of the activation `autoactivate on` makes), apart
+  // from the receiver; a color ends at the next mark
+  const tail = /^(".*?"|[^\s+\-*!]*)(?:\s+#\S+\s*|\s*((?:(?:\+\+|--|\*\*|!!)(?:\s*#(?:(?!\+\+|--|\*\*|!!)\S)+)?\s*)*))$/.exec(rest.trim());
 
   if (tail == null || (tail[1] === "" && !/[\])]$/.test(arrow) && !/^[\[?]/.test(rest.trim())))
   {
@@ -1255,7 +1267,7 @@ function readMessage(m, st, nameOf)
   return {
     from: from, to: to, label: label(text), dotted: dotted, head: head, both: both, start: start, color: color, bold: bold,
     activate: /\+\+/.test(marks), deactivate: /--/.test(marks), create: /\*\*/.test(marks), destroy: /!!/.test(marks),
-    marked: /\+\+|--|\*\*|!!/.test(marks)
+    marked: /\+\+|--|\*\*|!!/.test(marks), barColor: tail[2] == null || /#/.test(marks)
   };
 }
 

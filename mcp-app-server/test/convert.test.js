@@ -470,7 +470,8 @@ test("with autoactivate on, a PlantUML call activates its receiver and a reply e
     "bob -> george ** : create", "return done in thread 2", "return rc", "bob -> george !! : delete",
     "return success", "@enduml"].join("\n"));
 
-  assert.deepEqual(docs.warnings, []);
+  assert.equal(docs.warnings.length, 1);
+  assert.match(docs.warnings[0], /activation colors/);
   assert.match(docs.xml, /value="done in thread 2"[^>]*source="bob_activation3" target="bill"/);
   assert.match(docs.xml, /value="rc"[^>]*source="bob_activation2" target="bob_activation"/);
   assert.match(docs.xml, /value="success"[^>]*source="bob_activation" target="alice"/);
@@ -511,6 +512,12 @@ test("with autoactivate on, a PlantUML message from or to the diagram's edge act
   // the reply to a message out of the diagram comes back to its sender
   assert.match(await convert(["autoactivate on", "A ->] : request", "return done"]), /value="done"[^>]*target="A_activation"/);
 
+  // `activate` after it alike
+  for (const call of ["A ->] : request", "[<- A : request", "[-> A : request"])
+  {
+    assert.equal(await convert([call, "activate A", "return done"]), await convert(["autoactivate on", call, "return done"]), call);
+  }
+
   // a dashed message ends the participant's activation, from the edge too
   assert.equal(await convert(["autoactivate on", "B -> A : a", "[--> A : b", "B -> A : c", "A -->] : d"]),
     await convert(["B -> A ++ : a", "[--> A -- : b", "B -> A ++ : c", "A -->] -- : d"]));
@@ -541,23 +548,37 @@ test("PlantUML edge messages that name no participant, or a return too many, are
   assert.equal((names.xml.match(/_activation"/g) || []).length >= 2, true);
 });
 
+test("a PlantUML activation's color is named in a warning, in every form", async function()
+{
+  for (const lines of [["autoactivate on", "A -> B #005500 : a"], ["A -> B ++ #005500 : a"], ["A -> B : a", "activate B #005500"]])
+  {
+    const r = await convertSource("plantuml", ["@startuml"].concat(lines, "@enduml").join("\n"));
+
+    assert.equal(r.error, undefined);
+    assert.equal(r.warnings.length, 1, lines[0]);
+    assert.match(r.warnings[0], /activation colors/);
+  }
+});
+
 test("PlantUML activation marks are read with a color each, however many there are", { timeout: 60000 }, function()
 {
   // in a child process: it is stopped if it doesn't end
   const script = "import { convertSource } from " + JSON.stringify(new URL("../../shared/convert/index.js", import.meta.url).href) + ";" +
     "const ok = await convertSource('plantuml', '@startuml\\nA -> B ++ #red : a\\nB -> C --++#gold : b\\n@enduml');" +
     "const bad = await convertSource('plantuml', '@startuml\\nA -> B ' + '--#a'.repeat(5000) + ' y\\n@enduml');" +
+    "const glued = await convertSource('plantuml', '@startuml\\nA -> B' + '#x'.repeat(200000) + ' y\\n@enduml');" +
     "const deep = await convertSource('plantuml', '@startuml\\nautoactivate on\\n' + '[-> A : x\\n'.repeat(1500) + 'return y\\n'.repeat(1500) + '@enduml');" +
-    "console.log(JSON.stringify([ok.error || null, bad.error || null, deep.error || null]));";
+    "console.log(JSON.stringify([ok.error || null, bad.error || null, glued.error || null, deep.error || null]));";
   const r = spawnSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8", timeout: 20000 });
 
   assert.equal(r.signal, null, "the conversion doesn't end");
   assert.equal(r.status, 0, r.stderr);
 
-  const [ok, bad, deep] = JSON.parse(r.stdout);
+  const [ok, bad, glued, deep] = JSON.parse(r.stdout);
 
   assert.equal(ok, null);
   assert.match(bad, /line 2 .*not a message PlantUML reads/);
+  assert.match(glued, /line 2 .*not a message PlantUML reads/);
   assert.equal(deep, null);
 });
 
