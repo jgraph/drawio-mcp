@@ -48,6 +48,12 @@ function parse(xml)
     parser = new (new JSDOM("").window.DOMParser)();
   }
 
+  // jsdom 31 reads half a surrogate pair as U+FFFD; XML doesn't allow it.
+  if (/\p{Surrogate}/u.test(xml))
+  {
+    return null;
+  }
+
   const doc = parser.parseFromString(xml, "application/xml");
 
   return (doc.getElementsByTagName("parsererror").length > 0) ? null : doc;
