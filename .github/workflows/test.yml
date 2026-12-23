@@ -1,7 +1,8 @@
 name: Test
 
 # Runs each package's test suite on every pull request, from forks too, and
-# on every push to main, so a change arrives with its tests run.
+# on every push to main, including a Windows install of the packed
+# @drawio/mcp. Node 22 runs the npm shim and checks for open_drawio_xml.
 #
 # pull_request (never pull_request_target): a pull request from a fork runs
 # with a read-only token and no secrets, so the code it brings can't publish
@@ -81,3 +82,33 @@ jobs:
         run: npm test
         env:
           DRAWIO_TEST_BROWSER: ${{ matrix.browser }}
+
+  windows-package:
+    name: Installed @drawio/mcp (Windows, Node 22)
+    runs-on: windows-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          package-manager-cache: false
+
+      - name: Install the packed tool server and check the Windows npm shim
+        working-directory: mcp-tool-server
+        shell: pwsh
+        run: |
+          $install = New-Item -ItemType Directory "$env:RUNNER_TEMP/drawio"
+          # prepack copies shared files with cp. The consumer install uses the normal Windows shell.
+          npm pack --script-shell="$env:ProgramFiles\Git\bin\bash.exe" --pack-destination $install.FullName
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          # Run beside the consumer install so the check imports the SDK shipped with the server.
+          Copy-Item ../.github/scripts/check-windows-package.mjs $install.FullName
+          Set-Location $install.FullName
+          npm install --no-audit --no-fund (Get-Item *.tgz).FullName
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node check-windows-package.mjs

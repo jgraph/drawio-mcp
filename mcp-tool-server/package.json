@@ -1,6 +1,6 @@
 {
   "name": "@drawio/mcp",
-  "version": "1.15.2",
+  "version": "1.15.3",
   "mcpName": "io.draw/mcp",
   "description": "Official draw.io MCP server for LLMs - Open diagrams in draw.io editor",
   "type": "module",
@@ -45,7 +45,7 @@
     "@hono/node-server": "^1.19.19 || ^2.1.6",
     "@modelcontextprotocol/sdk": "^1.27.1",
     "cross-spawn": "^7.1.2",
-    "hono": "^4.13.23",
+    "hono": "^4.13.26",
     "pako": "^2.1.0"
   },
   "files": [

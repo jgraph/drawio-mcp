@@ -1,6 +1,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
+import { spawnSync } from "node:child_process";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { RESOURCE_MIME_TYPE } from "@modelcontextprotocol/ext-apps/server";
 import { buildHtml, createServer, resolveConvertFormats } from "../src/shared.js";
@@ -441,6 +442,175 @@ test("a circle, cross or open head at the start of a PlantUML arrow is drawn at 
   {
     assert.doesNotMatch(await messageStyle(line), /startArrow=/, line);
   }
+});
+
+test("with autoactivate on, a PlantUML call activates its receiver and a reply ends the sender's activation", async function()
+{
+  const auto = await convertSource("plantuml", ["@startuml", "autoactivate on",
+    "A -> B : x", "B -> C : y", "C --> B : z", "return w", "@enduml"].join("\n"));
+  const marked = await convertSource("plantuml", ["@startuml",
+    "A -> B ++ : x", "B -> C ++ : y", "C --> B -- : z", "return w", "@enduml"].join("\n"));
+
+  assert.equal(auto.error, undefined);
+  assert.deepEqual(auto.warnings, []);
+  assert.equal(auto.xml, marked.xml);
+
+  // `autoactivate off` ends it, a cross head never activates, and `++` or
+  // `--` written on a message are used as written
+  const rest = await convertSource("plantuml", ["@startuml", "autoactivate on",
+    "A ->x B : lost", "A -> B -- : m", "autoactivate off", "A -> C : n", "@enduml"].join("\n"));
+
+  assert.deepEqual(rest.warnings, []);
+  assert.doesNotMatch(rest.xml, /_activation/);
+
+  // PlantUML's own example: a self call, the activation's color alone after
+  // the receiver, create and destroy, each `return` to its caller
+  const docs = await convertSource("plantuml", ["@startuml", "autoactivate on",
+    "alice -> bob : hello", "bob -> bob : self call", "bill -> bob #005500 : hello from thread 2",
+    "bob -> george ** : create", "return done in thread 2", "return rc", "bob -> george !! : delete",
+    "return success", "@enduml"].join("\n"));
+
+  assert.equal(docs.warnings.length, 1);
+  assert.match(docs.warnings[0], /activation colors/);
+  assert.match(docs.xml, /value="done in thread 2"[^>]*source="bob_activation3" target="bill"/);
+  assert.match(docs.xml, /value="rc"[^>]*source="bob_activation2" target="bob_activation"/);
+  assert.match(docs.xml, /value="success"[^>]*source="bob_activation" target="alice"/);
+});
+
+test("with autoactivate on, a PlantUML message from or to the diagram's edge activates its participant, so return finds it", async function()
+{
+  async function convert(lines)
+  {
+    const r = await convertSource("plantuml", ["@startuml"].concat(lines, "@enduml").join("\n"));
+
+    assert.equal(r.error, undefined, lines.join(" / "));
+    assert.deepEqual(r.warnings, []);
+
+    return r.xml;
+  }
+
+  // the participant's bar, and the reply from it to the edge or back to it
+  for (const [call, marked, reply] of [
+    ["[-> A : request", "[-> A ++ : request", "[<-- A -- : done"],
+    ["]-> A : request", "]-> A ++ : request", null],
+    ["A ->] : request", "A ->] ++ : request", null],
+    ["[<- A : request", "[<- A ++ : request", null]])
+  {
+    const auto = await convert(["autoactivate on", call, "return done"]);
+
+    assert.equal(auto, await convert([marked, "return done"]), call);
+    assert.equal((auto.match(/id="A_activation"/g) || []).length, 1, call);
+
+    if (reply != null)
+    {
+      const bar = /id="A_activation"[^>]*>\s*<mxGeometry[^>]*>/;
+
+      assert.equal(bar.exec(auto)[0], bar.exec(await convert([marked, reply]))[0]);
+    }
+  }
+
+  // the reply to a message out of the diagram comes back to its sender
+  assert.match(await convert(["autoactivate on", "A ->] : request", "return done"]), /value="done"[^>]*target="A_activation"/);
+
+  // `activate` after it alike
+  for (const call of ["A ->] : request", "[<- A : request", "[-> A : request"])
+  {
+    assert.equal(await convert([call, "activate A", "return done"]), await convert(["autoactivate on", call, "return done"]), call);
+  }
+
+  // a dashed message ends the participant's activation, from the edge too
+  assert.equal(await convert(["autoactivate on", "B -> A : a", "[--> A : b", "B -> A : c", "A -->] : d"]),
+    await convert(["B -> A ++ : a", "[--> A -- : b", "B -> A ++ : c", "A -->] -- : d"]));
+
+  // a cross head and `autoactivate off` activate nothing
+  assert.doesNotMatch(await convert(["autoactivate on", "[->x A : lost", "A ->x] : lost", "autoactivate off", "[-> A : m"]),
+    /_activation/);
+});
+
+test("a PlantUML message with both `--` and `++` for one participant keeps its activations and return's caller in step", async function()
+{
+  async function convert(lines)
+  {
+    const r = await convertSource("plantuml", ["@startuml", "C -> B ++ : a", "B -> A ++ : b"].concat(lines, "@enduml").join("\n"));
+
+    assert.equal(r.error, undefined, lines.join(" / "));
+
+    return r.xml;
+  }
+
+  // a message from or to the edge: the first mark only, as in PlantUML
+  for (const call of ["A ->] MARKS : c", "[<- A MARKS : c", "[-> A MARKS : c", "]-> A MARKS : c"])
+  {
+    for (const [both, first] of [["--++", "--"], ["++--", "++"]])
+    {
+      assert.equal(await convert([call.replace("MARKS", both), "return done"]),
+        await convert([call.replace("MARKS", first), "return done"]), call + " " + both);
+    }
+  }
+
+  assert.match(await convert(["A ->] --++ : c", "return done"]), /value="done"[^>]*source="B_activation" target="C"/);
+
+  // to itself: `--++` ends the open activation and starts another, which
+  // return ends; `++--` leaves the open one, so return goes to its caller
+  const self = await convert(["A -> A --++ : c", "return done"]);
+
+  assert.equal(self, await convert(["A -> A : c", "deactivate A", "activate A", "return done"]));
+  assert.match(await convert(["A -> A ++-- : c", "return done"]), /value="done"[^>]*target="B_activation"/);
+});
+
+test("PlantUML edge messages that name no participant, or a return too many, are errors that name the line", async function()
+{
+  for (const lines of [["A -> B : a", "return b", "return c"], ["[-> A : a", "return b", "return c"], ["A ->] : a", "return b", "return c"]])
+  {
+    const r = await convertSource("plantuml", ["@startuml", "autoactivate on"].concat(lines, "@enduml").join("\n"));
+
+    assert.match(r.error, /line 5 .*`return` has no call to return from/, lines[0]);
+  }
+
+  const none = await convertSource("plantuml", "@startuml\nautoactivate on\n[->] : a\nreturn b\n@enduml");
+
+  assert.match(none.error, /line 4 .*`return` has no call to return from/);
+
+  const names = await convertSource("plantuml", "@startuml\nautoactivate on\n[-> __proto__ : a\nreturn b\n" +
+    "constructor ->] : <script>alert(1)</script>\nreturn c\n@enduml");
+
+  assert.equal(names.error, undefined);
+  assert.doesNotMatch(names.xml, /<script/);
+  assert.equal((names.xml.match(/_activation"/g) || []).length >= 2, true);
+});
+
+test("a PlantUML activation's color is named in a warning, in every form", async function()
+{
+  for (const lines of [["autoactivate on", "A -> B #005500 : a"], ["A -> B ++ #005500 : a"], ["A -> B : a", "activate B #005500"]])
+  {
+    const r = await convertSource("plantuml", ["@startuml"].concat(lines, "@enduml").join("\n"));
+
+    assert.equal(r.error, undefined);
+    assert.equal(r.warnings.length, 1, lines[0]);
+    assert.match(r.warnings[0], /activation colors/);
+  }
+});
+
+test("PlantUML activation marks are read with a color each, however many there are", { timeout: 60000 }, function()
+{
+  // in a child process: it is stopped if it doesn't end
+  const script = "import { convertSource } from " + JSON.stringify(new URL("../../shared/convert/index.js", import.meta.url).href) + ";" +
+    "const ok = await convertSource('plantuml', '@startuml\\nA -> B ++ #red : a\\nB -> C --++#gold : b\\n@enduml');" +
+    "const bad = await convertSource('plantuml', '@startuml\\nA -> B ' + '--#a'.repeat(5000) + ' y\\n@enduml');" +
+    "const glued = await convertSource('plantuml', '@startuml\\nA -> B' + '#x'.repeat(200000) + ' y\\n@enduml');" +
+    "const deep = await convertSource('plantuml', '@startuml\\nautoactivate on\\n' + '[-> A : x\\n'.repeat(1500) + 'return y\\n'.repeat(1500) + '@enduml');" +
+    "console.log(JSON.stringify([ok.error || null, bad.error || null, glued.error || null, deep.error || null]));";
+  const r = spawnSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8", timeout: 20000 });
+
+  assert.equal(r.signal, null, "the conversion doesn't end");
+  assert.equal(r.status, 0, r.stderr);
+
+  const [ok, bad, glued, deep] = JSON.parse(r.stdout);
+
+  assert.equal(ok, null);
+  assert.match(bad, /line 2 .*not a message PlantUML reads/);
+  assert.match(glued, /line 2 .*not a message PlantUML reads/);
+  assert.equal(deep, null);
 });
 
 test("PlantUML lines the converter doesn't draw are named in a warning", async function()
