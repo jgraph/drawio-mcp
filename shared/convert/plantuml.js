@@ -591,12 +591,28 @@ function parseSequence(lines, partial)
 
   let box = null;
   let title = "";
-  let autonumber = false;
-  let autonumberStart = null;
-  let autonumberStep = null;
+  // autonumber: the next message's number, and whether it is shown
+  let number = 1;
+  let step = 1;
+  let numbered = false;
   let autoactivate = false;
   let pendingCreate = null;
   let lastMessage = null;
+
+  // the number of the message written next, null while they are off
+  function nextNumber()
+  {
+    const n = number;
+
+    if (!numbered)
+    {
+      return null;
+    }
+
+    number += step;
+
+    return n;
+  }
 
   function participant(id, text, kind, color)
   {
@@ -741,26 +757,21 @@ function parseSequence(lines, partial)
 
       if (/^stop$/i.test(words[0]))
       {
-        autonumber = false;
+        numbered = false;
         continue;
       }
+
+      numbered = true;
 
       if (/^resume$/i.test(words[0]))
       {
-        autonumber = true;
-        continue;
+        // on from the last number, by the same step unless it names another
+        step = /^\d+$/.test(words[1] || "") ? Number(words[1]) : step;
       }
-
-      autonumber = true;
-
-      if (/^\d+$/.test(words[0] || ""))
+      else
       {
-        autonumberStart = Number(words[0]);
-
-        if (/^\d+$/.test(words[1] || ""))
-        {
-          autonumberStep = Number(words[1]);
-        }
+        number = /^\d+$/.test(words[0]) ? Number(words[0]) : 1;
+        step = /^\d+$/.test(words[1] || "") ? Number(words[1]) : 1;
       }
 
       if (/"/.test(m[1]))
@@ -854,7 +865,7 @@ function parseSequence(lines, partial)
       const to = call.out ? call.id : call.caller;
 
       events.push({ type: "message", from: from, to: to, label: label(m[1]), dotted: true, head: "open",
-        both: false, activate: false, deactivate: !call.out, line: st.line });
+        both: false, number: nextNumber(), activate: false, deactivate: !call.out, line: st.line });
 
       if (call.out)
       {
@@ -1092,7 +1103,7 @@ function parseSequence(lines, partial)
       }
 
       events.push({ type: "message", from: msg.from, to: msg.to, label: msg.label, dotted: msg.dotted, head: msg.head,
-        both: msg.both, start: msg.start, color: msg.color, bold: msg.bold,
+        both: msg.both, start: msg.start, color: msg.color, bold: msg.bold, number: nextNumber(),
         activate: msg.activate && callee === msg.to && !restart,
         deactivate: msg.deactivate && replier === msg.from && !restart, line: st.line });
 
@@ -1157,8 +1168,7 @@ function parseSequence(lines, partial)
   const messages = events.filter(function(e) { return e.type === "message"; }).length;
 
   return {
-    model: { title: title, participants: participants, events: events, boxes: boxes, autonumber: autonumber,
-      autonumberStart: autonumberStart, autonumberStep: autonumberStep },
+    model: { title: title, participants: participants, events: events, boxes: boxes },
     warnings: ignoredWarning(ignored).concat(warnings),
     stats: { nodes: participants.length, edges: messages, groups: boxes.length }
   };

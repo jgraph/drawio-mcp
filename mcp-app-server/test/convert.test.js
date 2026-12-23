@@ -327,6 +327,27 @@ test("only the Font Awesome prefixes Mermaid draws are left out of a Mermaid lab
   assert.match(r.warnings.join("\n"), /left out of the labels of B and C\./);
 });
 
+/**
+ * The message labels of a sequence diagram, in the order of the source.
+ */
+async function messageLabels(format, lines)
+{
+  const r = await convertSource(format, lines.join("\n"));
+
+  assert.equal(r.type, "sequence", r.error);
+
+  return (r.xml.match(/value="(?:[\d.]+\. )?m\d"/g) || []).map(function(v) { return v.slice(7, -1); });
+}
+
+test("a Mermaid autonumber takes its start and step, and counts from its line on", async function()
+{
+  assert.deepEqual(await messageLabels("mermaid", ["sequenceDiagram", " autonumber 10 5", " A->>B: m1", " B-->>A: m2",
+    " autonumber off", " A->>B: m3", " autonumber", " B-->>A: m4"]), ["10. m1", "15. m2", "m3", "25. m4"]);
+  assert.deepEqual(await messageLabels("mermaid", ["sequenceDiagram", " A->>B: m1", " autonumber", " B-->>A: m2",
+    " autonumber 1", " A->>B: m3", " autonumber 1.5 0.1", " B-->>A: m4", " A->>B: m5"]),
+    ["m1", "2. m2", "1. m3", "1.5. m4", "1.6. m5"]);
+});
+
 // ── PlantUML ──
 
 test("a PlantUML sequence diagram keeps its participants, boxes, numbers, groups and notes", async function()
@@ -348,6 +369,16 @@ test("a PlantUML sequence diagram keeps its participants, boxes, numbers, groups
   assert.match(r.xml, /value="Later"/);
   assert.match(r.xml, /value="a note" style="shape=note;/);
   assert.match(cell(r.xml, "W_activation"), /parent="W"/);
+});
+
+test("a PlantUML autonumber stops, resumes and restarts from its line on", async function()
+{
+  assert.deepEqual(await messageLabels("plantuml", ["@startuml", "A -> B : m1", "autonumber", "A -> B ++ : m2",
+    "return m3", "autonumber stop", "A -> B : m4", "autonumber resume", "A -> B : m5", "autonumber resume 10",
+    "A -> B : m6", "A -> B : m7", "autonumber 40 2", "A -> B : m8", "A -> B : m9", "@enduml"]),
+    ["m1", "1. m2", "2. m3", "m4", "3. m5", "4. m6", "14. m7", "40. m8", "42. m9"]);
+  assert.deepEqual(await messageLabels("plantuml", ["@startuml", "autonumber 5 3", "A -> B : m1", "autonumber",
+    "A -> B : m2", "A -> B : m3", "autonumber stop", "A -> B : m4", "@enduml"]), ["5. m1", "1. m2", "2. m3", "m4"]);
 });
 
 test("a PlantUML activity diagram becomes a flowchart with lanes, decisions and fork bars", async function()

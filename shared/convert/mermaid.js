@@ -1670,7 +1670,10 @@ export function parseSequence(head)
   const boxes = [];
   let box = null;
   let title = head.title;
-  let autonumber = false;
+  // autonumber: the next message's number, and whether it is shown
+  let number = 1;
+  let step = 1;
+  let numbered = false;
   let pendingCreate = null;
   const list = statements(head.body.map(function(l)
   {
@@ -1720,9 +1723,17 @@ export function parseSequence(head)
       continue;
     }
 
-    if (/^autonumber\b/.test(s))
+    // autonumber [start [step]] | off: from this line on
+    if ((m = /^autonumber\b(?:\s+(\d+(?:\.\d+)?|\.\d+)(?:\s+(\d+(?:\.\d+)?|\.\d+))?)?/.exec(s)) != null)
     {
-      autonumber = !/\boff\b/.test(s);
+      numbered = !/\boff\b/.test(s);
+
+      if (m[1] != null)
+      {
+        number = Number(m[1]) || number;
+        step = Number(m[2]) || 1;
+      }
+
       continue;
     }
 
@@ -1897,9 +1908,13 @@ export function parseSequence(head)
         type: "message", from: from, to: to, label: plainLabel(m[5] != null ? m[5] : ""),
         dotted: arrow.indexOf("--") >= 0,
         head: /x$/.test(arrow) ? "cross" : (/\)$/.test(arrow) ? "async" : (/>>$/.test(arrow) ? "block" : "none")),
-        both: arrow.startsWith("<<"),
+        both: arrow.startsWith("<<"), number: numbered ? number : null,
         activate: m[3] === "+", deactivate: m[3] === "-", line: st.line
       });
+
+      // as in Mermaid, a message counts while the numbers are off too, and
+      // steps such as 0.1 are rounded to two decimals
+      number = Math.round((number + step) * 100) / 100;
       continue;
     }
 
@@ -1935,7 +1950,7 @@ export function parseSequence(head)
   const messages = events.filter(function(e) { return e.type === "message"; }).length;
 
   return {
-    model: { title: title, participants: participants, events: events, boxes: boxes, autonumber: autonumber },
+    model: { title: title, participants: participants, events: events, boxes: boxes },
     warnings: warnings,
     stats: { nodes: participants.length, edges: messages, groups: boxes.length }
   };
