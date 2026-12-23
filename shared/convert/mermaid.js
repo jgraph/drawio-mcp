@@ -6,7 +6,7 @@
 // is wrong and how to fix it; what the conversion leaves out is listed in
 // `warnings`. Headless and deterministic: Worker, Node and browser.
 
-import { syntaxError, plainLabel, unquote, cssToStyle, splitStatements, listText, shorten } from "./common.js";
+import { syntaxError, plainLabel, unquote, cssToStyle, splitStatements, listText, shorten, longStatement } from "./common.js";
 
 /** The Mermaid types this module converts (the first word of the header, lowercased). */
 export const SERVER_TYPES = ["flowchart", "graph", "flowchart-elk", "erdiagram", "sequencediagram"];
@@ -106,11 +106,14 @@ const ACC_BLOCK = /^[ \t]*accDescr[ \t]*\{/;
  * @param {string} text
  * @param {number} quoteFrom
  * @param {Set<number>} stray
- * @returns {{lines: Array<{text: string, line: number}>, open: number}}
+ * @returns {{lines: Array<{text: string, line: number, joins: Array<{at: number, added: number}>}>, open: number}}
+ *   joins: where a line break was written as text, and how many characters
+ *   more than the break that takes
  */
 function scanLines(text, quoteFrom, stray)
 {
   const out = [];
+  let joins = [];
   let cur = "";
   let start = 1;
   let line = 1;
@@ -152,6 +155,7 @@ function scanLines(text, quoteFrom, stray)
 
       if (quote && ended >= quoteFrom)
       {
+        joins.push({ at: cur.length, added: 3 });
         cur += "<br>";
         continue;
       }
@@ -160,11 +164,13 @@ function scanLines(text, quoteFrom, stray)
 
       if (braces > 0)
       {
+        joins.push({ at: cur.length, added: 1 });
         cur += ", ";
         continue;
       }
 
-      out.push({ text: cur, line: start });
+      out.push({ text: cur, line: start, joins: joins });
+      joins = [];
       cur = "";
       start = line;
       continue;
@@ -199,7 +205,7 @@ function scanLines(text, quoteFrom, stray)
     cur += c;
   }
 
-  out.push({ text: cur, line: start });
+  out.push({ text: cur, line: start, joins: joins });
 
   return { lines: out, open: quote ? opened : -1 };
 }
@@ -364,9 +370,13 @@ function closestType(type)
   let best = null;
   let bestD = 3;
 
+  const name = type.replace(/-v2$|-beta$/, "");
+
   for (const t of MERMAID_TYPES)
   {
-    const d = editDistance(type.replace(/-v2$|-beta$/, ""), t.replace(/-v2$|-beta$/, ""));
+    const known = t.replace(/-v2$|-beta$/, "");
+    // the distance is at least the difference in length
+    const d = Math.abs(name.length - known.length) < bestD ? editDistance(name, known) : bestD;
 
     if (d < bestD)
     {
@@ -413,8 +423,9 @@ function editDistance(a, b)
  * The statements of the body, one per `;`-separated part of a line, without
  * comments and accessibility lines.
  *
- * @param {Array<{text: string, line: number}>} body
- * @returns {Array<{text: string, line: number, raw: string}>}
+ * @param {Array<{text: string, line: number, joins?: Array<{at: number, added: number}>}>} body
+ * @returns {Array<{text: string, line: number, raw: string, added: number}>} added: the
+ *   characters scanLines wrote into the statement for its line breaks
  */
 function statements(body)
 {
@@ -447,13 +458,30 @@ function statements(body)
       continue;
     }
 
+    const joins = l.joins || [];
+    let join = 0;
+    // where the part ends in the line
+    let end = l.text.length - l.text.trimStart().length;
+
     for (const part of splitStatements(t))
     {
       const s = part.trim();
+      let added = 0;
+
+      end += part.length;
+
+      while (join < joins.length && joins[join].at < end)
+      {
+        added += joins[join].added;
+        join++;
+      }
+
+      // the `;` after it
+      end++;
 
       if (s !== "")
       {
-        out.push({ text: s, line: l.line, raw: l.text });
+        out.push({ text: s, line: l.line, raw: l.text, added: added });
       }
     }
   }
@@ -590,7 +618,7 @@ function readShape(s, i)
     let j = i + sh[0].length;
     let label;
 
-    while (s[j] === " ")
+    while (s[j] === " " || s[j] === "\t")
     {
       j++;
     }
@@ -609,7 +637,7 @@ function readShape(s, i)
       label = s.substring(j + 1, q);
       j = q + 1;
 
-      while (s[j] === " ")
+      while (s[j] === " " || s[j] === "\t")
       {
         j++;
       }
@@ -761,7 +789,7 @@ function readLink(s, i)
   {
     r = { len: m[0].length, line: "dotted", head: m[2] ? heads[m[2]] : "", label: null };
   }
-  else if ((m = /^-\.\s*(.+?)\s*\.+-([>ox])?/.exec(rest)) != null)
+  else if ((m = /^-\.\s*(\S.*?|(?<=\s))\s*\.+-([>ox])?/.exec(rest)) != null)
   {
     r = { len: m[0].length, line: "dotted", head: m[2] ? heads[m[2]] : "", label: m[1] };
   }
@@ -773,7 +801,7 @@ function readLink(s, i)
   {
     r = { len: m[0].length, line: "thick", head: "", label: null };
   }
-  else if ((m = /^==\s*(.+?)\s*(={2,}([>ox])|={3,})/.exec(rest)) != null)
+  else if ((m = /^==\s*(\S.*?|(?<=\s))\s*(={2,}([>ox])|={3,})/.exec(rest)) != null)
   {
     r = { len: m[0].length, line: "thick", head: m[3] ? heads[m[3]] : "", label: m[1] };
   }
@@ -785,7 +813,7 @@ function readLink(s, i)
   {
     r = { len: m[0].length, line: "solid", head: "", label: null };
   }
-  else if ((m = /^--\s*(.+?)\s*(-{2,}([>ox])|-{3,})/.exec(rest)) != null)
+  else if ((m = /^--\s*(\S.*?|(?<=\s))\s*(-{2,}([>ox])|-{3,})/.exec(rest)) != null)
   {
     r = { len: m[0].length, line: "solid", head: m[3] ? heads[m[3]] : "", label: m[1] };
   }
@@ -893,6 +921,13 @@ export function parseFlowchart(head)
   }
 
   const list = statements(extra.concat(head.body));
+
+  const long = longStatement(ERR, list);
+
+  if (long != null)
+  {
+    return { error: long };
+  }
 
   function node(id, line)
   {
@@ -1448,6 +1483,16 @@ const ER_WORDS =
   "many(0)": "0..*", "0+": "0..*", "one": "1", "1": "1", "many": "0..*"
 };
 
+// A one or more to zero or many B : label
+const ER_WORD_RELATION = (function()
+{
+  // the longer of two that start alike first
+  const words = Object.keys(ER_WORDS).sort(function(a, b) { return b.length - a.length; })
+    .map(function(w) { return w.replace(/[()+]/g, "\\$&"); }).join("|");
+
+  return new RegExp("^(\\S+)\\s+(" + words + ")\\s+(to|optionally to)\\s+(" + words + ")\\s+(\\S+)\\s*:\\s*(.*)$", "i");
+})();
+
 /**
  * Parses a Mermaid ER diagram into a semantic ER description.
  *
@@ -1460,6 +1505,13 @@ export function parseErDiagram(head)
   const entities = new Map();
   const edges = [];
   const list = statements(head.body);
+
+  const long = longStatement(ERR, list);
+
+  if (long != null)
+  {
+    return { error: long };
+  }
   let open = null;
   let openAt = null;
   let direction = "";
@@ -1560,8 +1612,9 @@ export function parseErDiagram(head)
       continue;
     }
 
-    // A ||--o{ B : label
-    const rel = /^(.+?)\s*([|}][|o])(--|\.\.)([|o][|{])\s*(.+?)\s*:\s*(.*)$/.exec(s) ||
+    // A ||--o{ B : label (a relation without a label has no `:` after its line)
+    const rel = (s.lastIndexOf(":") > s.search(/[|}][|o](--|\.\.)[|o][|{]/) ?
+      /^(.+?)\s*([|}][|o])(--|\.\.)([|o][|{])\s*(\S.*?|(?<=\s))\s*:\s*(.*)$/.exec(s) : null) ||
       /^(.+?)\s*([|}][|o])(--|\.\.)([|o][|{])\s*([^\s:]+)\s*$/.exec(s);
 
     if (rel == null && /[|}][|o](--|\.\.)[|o][|{]\s*\S+\s+\S/.test(s))
@@ -1589,9 +1642,9 @@ export function parseErDiagram(head)
     }
 
     // A one or more to zero or many B : label
-    const words = /^(\S+)\s+(.+?)\s+(to|optionally to)\s+(.+?)\s+(\S+)\s*:\s*(.*)$/.exec(s);
+    const words = ER_WORD_RELATION.exec(s);
 
-    if (words != null && ER_WORDS[words[2].toLowerCase()] != null && ER_WORDS[words[4].toLowerCase()] != null)
+    if (words != null && /^(optionally )?to$/.test(words[3]))
     {
       const a = entity(words[1], st.line);
       const b = entity(words[5], st.line);
@@ -1675,11 +1728,18 @@ export function parseSequence(head)
   const list = statements(head.body.map(function(l)
   {
     // a message's text may hold `;`, which statements() would split
-    return { text: l.text.replace(/;/g, "\u0000"), line: l.line };
+    return { text: l.text.replace(/;/g, "\u0000"), line: l.line, joins: l.joins };
   })).map(function(st)
   {
-    return { text: st.text.replace(/\u0000/g, ";"), line: st.line, raw: st.raw.replace(/\u0000/g, ";") };
+    return { text: st.text.replace(/\u0000/g, ";"), line: st.line, raw: st.raw.replace(/\u0000/g, ";"), added: st.added };
   });
+
+  const long = longStatement(ERR, list);
+
+  if (long != null)
+  {
+    return { error: long };
+  }
 
   function participant(id, label, kind, line)
   {
@@ -1857,11 +1917,12 @@ export function parseSequence(head)
       continue;
     }
 
-    // A message: A->>B: text, with + / - for activation
-    m = /^(.+?)\s*(<<-->>|<<->>|-->>|->>|-->|->|--x|-x|--\)|-\))\s*([+-]?)\s*(.+?)\s*:(.*)$/.exec(s) ||
-      /^(.+?)\s*(<<-->>|<<->>|-->>|->>|-->|->|--x|-x|--\)|-\))\s*([+-]?)\s*([^:\s]+)\s*$/.exec(s);
+    // A message: A->>B: text, with + / - for activation (a message without
+    // text has no `:` after its arrow)
+    m = (s.lastIndexOf(":") > s.search(/->|--[x)]|-[x)]/) ? /^(.+?)\s*(<<-->>|<<->>|-->>|->>|-->|->|--x|-x|--\)|-\))\s*(?:([+-])\s*)?(\S.*?|(?<=\s))\s*:(.*)$/.exec(s) : null) ||
+      /^(.+?)\s*(<<-->>|<<->>|-->>|->>|-->|->|--x|-x|--\)|-\))\s*(?:([+-])\s*)?([^:\s]+)\s*$/.exec(s);
 
-    if (m == null && /(-->>|->>|-->|->|--x|-x|--\)|-\))\s*[+-]?\s*\S+\s+\S/.test(s))
+    if (m == null && /(-->>|->>|-->|->|--x|-x|--\)|-\))\s*(?:[+-]\s*)?\S+\s+\S/.test(s))
     {
       return { error: syntaxError(ERR, st.line, st.raw, "the message has no `:` before its text.",
         "write it as `Alice->>Bob: text`.") };

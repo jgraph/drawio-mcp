@@ -17,7 +17,11 @@ import { parseDiagrams } from "../src/pages.js";
 // shape-search's dependencies): the cells the model reads, the values a pass
 // writes back, the verdict of the well-formedness check on broken copies, and
 // the pages of an mxfile. The documents come from a fixed seed, so a failure
-// repeats; DRAWIO_PARITY_SEED and DRAWIO_PARITY_RUNS try others.
+// repeats; DRAWIO_PARITY_SEED and DRAWIO_PARITY_RUNS try others. Without
+// jsdom, or on a Node it doesn't load on, the tests are skipped, unless
+// DRAWIO_PARITY_REQUIRED=1 (CI's Node 22 job) says they must run.
+
+let jsdomError = null;
 
 function loadJsdom()
 {
@@ -29,12 +33,14 @@ function loadJsdom()
   }
   catch (e)
   {
+    jsdomError = e;
+
     return null;
   }
 }
 
 const JSDOM = loadJsdom();
-const skip = (JSDOM == null) ? "jsdom isn't installed (npm ci in shape-search)" : false;
+const skip = (JSDOM == null) ? "jsdom isn't installed (npm ci in shape-search) or doesn't load on this Node" : false;
 const SEED = Number(process.env.DRAWIO_PARITY_SEED || 20261219);
 const RUNS = Number(process.env.DRAWIO_PARITY_RUNS || 200);
 
@@ -415,6 +421,12 @@ function documents(seed, extraStyle)
 }
 
 // ─── The tests ──────────────────────────────────────────────────
+
+test("jsdom loads where the parity tests must run", { skip: process.env.DRAWIO_PARITY_REQUIRED !== "1" }, function()
+{
+  assert.ifError(jsdomError);
+  assert.notEqual(JSDOM, null);
+});
 
 test("the generated diagrams are well-formed to the XML parser and to our check", { skip }, function()
 {

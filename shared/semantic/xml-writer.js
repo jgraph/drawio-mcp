@@ -45,6 +45,9 @@ export class IdPool
   constructor()
   {
     this.used = new Set(["0", "1"]);
+    // the next number to try for an id asked for before: counting from 2 each
+    // time takes long for thousands of edges between the same two shapes
+    this.next = new Map();
   }
 
   take(wanted)
@@ -57,7 +60,7 @@ export class IdPool
     }
 
     let id = base;
-    let i = 2;
+    let i = this.next.get(base) || 2;
 
     while (this.used.has(id))
     {
@@ -65,6 +68,7 @@ export class IdPool
     }
 
     this.used.add(id);
+    this.next.set(base, i);
 
     return id;
   }

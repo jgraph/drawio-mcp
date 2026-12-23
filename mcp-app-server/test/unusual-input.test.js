@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { createServer } from "../src/shared.js";
-import { convertSource } from "../../shared/convert/index.js";
+import { convertSource, serverConverts } from "../../shared/convert/index.js";
 import { buildTagMap, searchShapes } from "../../shared/shape-search.js";
 import { wellFormedError } from "../../shared/xml-check.js";
 
@@ -17,24 +17,24 @@ import { wellFormedError } from "../../shared/xml-check.js";
 
 const APP_DIR = fileURLToPath(new URL("..", import.meta.url));
 
-// Runs create_diagram on each XML in a child process, which a pass that never
+// Runs create_diagram on each XML (or arguments object) in a child process, which a pass that never
 // ends can't stop the test runner with: the child is ended after timeout ms.
 const CHILD = [
   "import { Client, InMemoryTransport } from \"@modelcontextprotocol/client\";",
   "import { createServer } from " + JSON.stringify(new URL("../src/shared.js", import.meta.url).href) + ";",
   // not readFileSync(0): it throws EAGAIN when the input isn't there yet
-  "let input = \"\";",
-  "for await (const chunk of process.stdin.setEncoding(\"utf8\")) input += chunk;",
-  "const inputs = JSON.parse(input);",
+  "let json = \"\";",
+  "for await (const chunk of process.stdin.setEncoding(\"utf8\")) json += chunk;",
+  "const inputs = JSON.parse(json);",
   "const server = createServer(\"\", { iconServiceUrl: null, xmlReference: \"X\", mermaidReference: \"M\" });",
   "const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();",
   "await server.connect(serverTransport);",
   "const client = new Client({ name: \"unusual-input-test\", version: \"0.0.0\" });",
   "await client.connect(clientTransport);",
   "const out = [];",
-  "for (const xml of inputs)",
+  "for (const input of inputs)",
   "{",
-  "  const result = await client.callTool({ name: \"create_diagram\", arguments: { xml: xml } });",
+  "  const result = await client.callTool({ name: \"create_diagram\", arguments: typeof input === \"string\" ? { xml: input } : input });",
   "  out.push({ isError: result.isError === true, texts: result.content.map(function(c) { return c.text || \"\"; }) });",
   "}",
   "process.stdout.write(JSON.stringify(out), function() { process.exit(0); });",
@@ -204,6 +204,273 @@ test("a CSV tree of three thousand rows converts in seconds", async function()
   assert.equal(result.stats.nodes, 3000);
   assert.equal(result.stats.edges, 2999);
   assert.equal(wellFormedError(result.xml), null);
+});
+
+test("Mermaid and PlantUML lines with wide gaps or many marks convert in seconds", function()
+{
+  const gap = " ".repeat(20000);
+  const inputs =
+  [
+    { mermaid: "flowchart TD\nA --" + gap + "yes" + gap + "--> B" },
+    { mermaid: "flowchart TD\nA --" + gap + "yes B" },
+    { mermaid: "flowchart TD\nA ==" + gap + "yes B" },
+    { mermaid: "flowchart TD\nA -." + gap + "yes B" },
+    { mermaid: "erDiagram\nCUSTOMER" + gap + "one or more" + gap + "to" + gap + "zero or many" + gap + "ORDER : places" },
+    { mermaid: "erDiagram\nCUSTOMER" + gap + "ORDER" },
+    { mermaid: "sequenceDiagram\nAlice->>" + gap + "Bob" + gap + ": Hello" },
+    { mermaid: "sequenceDiagram\nAlice->>" + gap + "Bob Hello" },
+    { mermaid: "erDiagram\n" + ("A" + ("||--o{" + " ".repeat(40)).repeat(107) + " B\n").repeat(18) },
+    { mermaid: "sequenceDiagram\n" + "Alice->>Bob ".repeat(7000) },
+    { plantuml: "@startuml\nAlice ->" + gap + "Bob" + gap + ": Hello\n@enduml" },
+    { plantuml: "@startuml\nAlice -> Bob\nnote left" + gap + "Hello\n@enduml" },
+    { plantuml: "@startuml\nstart\nnote" + gap + "Hello\nstop\n@enduml" },
+    { plantuml: "@startuml\nstart\npartition" + gap + "One" + gap + "{\n:Go;\n}\nstop\n@enduml" },
+    { plantuml: "@startuml\nA -> B : Hello\n== " + "=".repeat(90000) + " x\n@enduml" },
+    { plantuml: "@startuml\nA -> B : Hello\n" + "=".repeat(90000) + " x\n@enduml" },
+    { plantuml: "@startuml\nA -> B : Hello\n... " + ".".repeat(90000) + " x\n@enduml" },
+    { plantuml: "@startuml\nA -> B : Hello\ngroup " + "[".repeat(90000) + "\nA -> B : x\nend\n@enduml" },
+    { plantuml: "@startuml\nparticipant A " + "<<".repeat(45000) + "\nA -> B : Hello\n@enduml" }
+  ];
+  const results = createDiagramsAlone(inputs, 20000);
+
+  // what a line means doesn't change with the width of its gaps
+  [[0, "yes"], [4, "places"], [6, "Hello"], [10, "Hello"], [13, "One"]].forEach(function(expected)
+  {
+    const result = results[expected[0]];
+
+    assert.equal(result.isError, false, result.text.substring(0, 300));
+    assert.equal(wellFormedError(result.xml), null);
+    assert.ok(result.xml.indexOf("value=\"" + expected[1] + "\"") >= 0, "no label " + expected[1]);
+  });
+  // and a line that can't be read is still an error that names it
+  [1, 2, 3, 5, 7].forEach(function(i)
+  {
+    assert.equal(results[i].isError, true);
+    assert.match(results[i].text, /^Mermaid syntax error on line 2 /);
+  });
+});
+
+test("a label of ninety thousand line breaks converts in seconds", function()
+{
+  const [result] = createDiagramsAlone([model(vertex("a", "1").replace("value=\"a\"", "value=\"a" + "\n".repeat(90000) + "b\""))], 5000);
+
+  assert.equal(result.isError, false, result.text.substring(0, 300));
+  assert.equal(wellFormedError(result.xml), null);
+});
+
+test("a Mermaid statement of more than 5000 characters is an error that names its line", async function()
+{
+  const long = "word ".repeat(1200).trim();
+  const inputs =
+  [
+    ["mermaid", "flowchart TD\nA --> B\nB[" + long + "]", 3],
+    ["mermaid", "erDiagram\nA ||--o{ B : \"" + long + "\"", 2],
+    ["mermaid", "sequenceDiagram\nA->>B: ok\n%% a comment\nB->>A: " + long, 4]
+  ];
+
+  for (const input of inputs)
+  {
+    const result = await convertSource(input[0], input[1]);
+
+    assert.match(result.error || "", new RegExp("syntax error on line " + input[2] + " .*more than the 5000"));
+  }
+
+  // a comment of any length is no statement, nor is a line of several a single one
+  const comment = await convertSource("mermaid", "flowchart TD\n%% " + long + "\nA --> B");
+  const several = await convertSource("mermaid", "flowchart TD;" + Array.from({ length: 600 }, function(_, i)
+  {
+    return "n" + i + "-->n" + (i + 1);
+  }).join(";"));
+
+  assert.equal(comment.stats.nodes, 2);
+  assert.equal(several.stats.nodes, 601);
+});
+
+test("names that differ only in the width of a gap stay apart", async function()
+{
+  // wider than the gaps a source keeps, by spaces, tabs or both
+  const names = [8, 9, 10, 30].map(function(n) { return "A" + " ".repeat(n) + "B"; })
+    .concat(["A" + "\t".repeat(9) + "B", "A" + "\t".repeat(8) + " B"]);
+
+  for (let i = 0; i < names.length; i++)
+  {
+    for (let j = 0; j < i; j++)
+    {
+      const er = await convertSource("mermaid", "erDiagram\n\"" + names[i] + "\" ||--o{ \"" + names[j] + "\" : has\n\"" +
+        names[i] + "\" ||--o{ C : has");
+      const seq = await convertSource("mermaid", "sequenceDiagram\n" + names[i] + "->>" + names[j] + ": Hi\n" + names[i] + "->>C: Hi");
+      const uml = await convertSource("plantuml", "@startuml\n\"" + names[i] + "\" -> \"" + names[j] + "\" : Hi\n\"" +
+        names[i] + "\" -> C : Hi\n@enduml");
+
+      [er, seq, uml].forEach(function(result)
+      {
+        assert.equal(result.error, undefined);
+        // both names and C, and the first name twice is one
+        assert.equal(result.stats.nodes, 3, JSON.stringify([names[i], names[j]]) + " " + result.type);
+      });
+
+      // and no relation leads back to where it starts
+      assert.equal((er.xml.match(/ source="/g) || []).length, 2);
+      assert.doesNotMatch(er.xml, / source="([^"]*)" target="\1"/);
+    }
+  }
+});
+
+test("a gap of any width inside a shape's brackets draws the same shapes", async function()
+{
+  // the first wide gap of a text and later ones of another width are cut differently
+  const gaps = ["", " ", "\t", " ".repeat(9), " ".repeat(12), "\t".repeat(9), " ".repeat(20) + "\t", " ".repeat(13)];
+  const shapes = [["[", "]"], ["(", ")"], ["{", "}"], ["([", "])"], ["[[", "]]"], ["[(", ")]"], ["((", "))"], ["{{", "}}"],
+    [">", "]"], ["[/", "/]"]];
+
+  for (const shape of shapes)
+  {
+    for (const label of ["\"two words\"", "two words"])
+    {
+      const draw = function(gap)
+      {
+        return convertSource("mermaid", ["flowchart TD", "A[\"one\"" + " ".repeat(10) + "] --> B" + shape[0] + gap + label +
+          gap + shape[1], "B --> C" + shape[0] + label + gap + shape[1]].join("\n"));
+      };
+      const expected = await draw("");
+
+      assert.equal(expected.error, undefined);
+      assert.equal(expected.stats.nodes, 3);
+
+      for (const gap of gaps)
+      {
+        const result = await draw(gap);
+
+        assert.equal(result.error, undefined, JSON.stringify([shape, label, gap]));
+        assert.equal(result.xml, expected.xml, JSON.stringify([shape, label, gap]));
+      }
+    }
+  }
+});
+
+test("a shape's quoted label may have gaps of any width around it", async function()
+{
+  // several widths in one source, so that the later ones are kept with tabs in them
+  const gaps = [" ".repeat(10), " ".repeat(12), "\t", "\t".repeat(9), " ".repeat(30)];
+
+  for (const shape of [["[", "]"], ["(", ")"], ["{", "}"], ["[[", "]]"], ["[/", "/]"]])
+  {
+    for (const around of [["", 1], [1, ""], [1, 1]])
+    {
+      const text = "flowchart TD\n" + gaps.map(function(gap, i)
+      {
+        return "n" + i + shape[0] + (around[0] && gap) + "\"label " + i + "\"" + (around[1] && gap) + shape[1];
+      }).join(" --> ");
+      const result = await convertSource("mermaid", text);
+
+      assert.equal(result.error, undefined);
+      assert.equal(result.stats.nodes, gaps.length);
+      gaps.forEach(function(gap, i)
+      {
+        assert.ok(result.xml.indexOf("value=\"label " + i + "\"") >= 0, "no label " + i + " in " + JSON.stringify(text));
+      });
+    }
+  }
+});
+
+test("a PlantUML use case link of any length goes to the viewer", async function()
+{
+  const long = "word ".repeat(1200).trim();
+  const lines = ["User --> (" + long + ")", "(" + long + ") --> User", "User --> (UC1: " + long + ")  ",
+    "User -" + "-".repeat(6000) + "> (Login)"];
+
+  for (const line of lines)
+  {
+    const text = "@startuml\n" + line + "\n@enduml";
+    const result = await convertSource("plantuml", text);
+
+    assert.equal(result.error, undefined);
+    assert.equal(result.fallback, true);
+    assert.equal(result.type, "usecase");
+    assert.equal(serverConverts("plantuml", text), false);
+  }
+
+  // a message keeps its family, whatever its text ends with
+  const message = await convertSource("plantuml", "@startuml\nA -> B : see (" + long + ")\n@enduml");
+
+  assert.equal(message.stats.nodes, 2);
+});
+
+test("PlantUML lines of many links, brackets or arrows find their family in seconds", function()
+{
+  const results = createDiagramsAlone(["-(", "-()", "-()x", ")-", "(-", "- (", "(a)-", "{ ", "=", "|"].map(function(part)
+  {
+    return { plantuml: "@startuml\nA -> B : Hello\nA" + part.repeat(Math.floor(90000 / part.length)) + " x\n@enduml" };
+  }), 20000);
+
+  assert.equal(results.length, 10);
+});
+
+test("the length of a Mermaid statement is counted in the characters of its source", async function()
+{
+  const lines = Array.from({ length: 97 }, function() { return "x".repeat(49); }).join("\n");
+  const sources =
+  [
+    ["flowchart TD\n", "A[\"" + lines + "\"]", 1],
+    ["flowchart TD\n", "A[\"b\"]; B[\"" + lines + "\"]", 2],
+    ["flowchart TD\n", "A@{ shape: rect,\n" + "\n".repeat(3000) + "label: \"b\" }", 1],
+    ["erDiagram\n", "A {\nint id \"" + lines + "\"\n}", 1]
+  ];
+
+  for (const source of sources)
+  {
+    const result = await convertSource("mermaid", source[0] + source[1]);
+
+    assert.equal(result.error, undefined);
+    assert.equal(result.stats.nodes, source[2]);
+  }
+
+  // up to 5000 with the line breaks, and the error names the source's count
+  const label = "\n".repeat(100) + "x".repeat(4895);
+  const fits = await convertSource("mermaid", "flowchart TD\nA[\"" + label + "\"]");
+  const over = await convertSource("mermaid", "flowchart TD\nB --> C; A[\"" + label + "x\"]; D");
+
+  assert.equal(fits.error, undefined);
+  assert.match(over.error, /syntax error on line 2 .*it has 5001 characters, more than the 5000/);
+});
+
+test("Mermaid labels of thousands of line breaks convert in seconds", function()
+{
+  const breaks = "\n".repeat(4900);
+  const results = createDiagramsAlone(
+  [
+    "flowchart TD\n" + ("A[\"" + breaks + "\"]\n").repeat(18),
+    "flowchart TD\n" + ("A -- \"" + breaks + "\" B\n").repeat(18),
+    "flowchart TD\n" + ("A -- \"" + breaks + "\" --> B\n").repeat(18),
+    "erDiagram\n" + ("A ||--o{ B : \"" + breaks + "\"\n").repeat(18),
+    "erDiagram\n" + ("A \"" + breaks + "\" B\n").repeat(18),
+    "erDiagram\nA {\n" + ("int id \"" + breaks + "\"\n").repeat(18) + "}"
+  ].map(function(text) { return { mermaid: text }; }), 20000);
+
+  assert.equal(results.length, 6);
+});
+
+test("thousands of lines between the same two shapes, or of dividers, convert in seconds", function()
+{
+  const results = createDiagramsAlone(
+  [
+    { mermaid: "flowchart TD\n" + "A-->B\n".repeat(15000) },
+    { csv: "# label: %id%\n# identity: id\n# connect: {\"from\":\"to\",\"to\":\"id\"}\nid,to\na,\"\"\nb,\"" + "a,".repeat(20000) + "\"\n" },
+    { plantuml: "@startuml\nA -> B : x\n" + "== x ==\n".repeat(10000) + "@enduml" },
+    { plantuml: "@startuml\nA -> B : x\n" + "...\n".repeat(20000) + "@enduml" }
+  ], 20000);
+
+  assert.equal(results.length, 4);
+
+  results.forEach(function(result, i)
+  {
+    assert.equal(result.isError, false, i + ": " + result.text.substring(0, 300));
+
+    const ids = result.xml.match(/ id="[^"]*"/g);
+
+    assert.ok(ids.length > 10000, i + ": " + ids.length);
+    assert.equal(new Set(ids).size, ids.length, i + ": an id twice");
+  });
 });
 
 test("a CSV link that runs script is left out, also with a tab, a control character or a space in it", async function()

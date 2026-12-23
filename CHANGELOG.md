@@ -1,5 +1,21 @@
 # Changelog
 
+## MCP App Server 1.16.1 (23 December 2026)
+
+- PlantUML: `autoactivate on` / `off` is read in sequence diagrams. A call activates its receiver, a dashed reply ends its sender's activation, and each `return` goes back to its caller. A message with marks of its own (`++`, `--`, `**`, `!!`) or a cross head keeps them, as in PlantUML ([#183](https://github.com/jgraph/drawio-mcp/pull/183) by sudheerprince, [#185](https://github.com/jgraph/drawio-mcp/pull/185)).
+- PlantUML: messages from and to the diagram's edge (`[-> A`, `A ->]`) activate and deactivate their participant, so a `return` after them finds its call. A message to itself with `--++` ends the open activation before it starts the next one. The color of an activation (`bill -> bob #005500 : …`) is read and named in a warning, since it isn't drawn ([#185](https://github.com/jgraph/drawio-mcp/pull/185)).
+- Mermaid and PlantUML: a line with wide gaps between its words converts as quickly as any other, and so do a label of many empty lines and thousands of lines between the same two shapes. A single Mermaid statement may have 5,000 characters, and a longer one is an error that names its line. Line breaks inside a label count as one character each. Names that differ only in the width of a gap stay apart, and a PlantUML use case line of any length is drawn as a use case diagram.
+- PlantUML: a note without a participant (`note left : …`) after a message from or to the diagram's edge stands at the message's participant, no longer at an extra lifeline named `[` or `]`.
+- A server run from a Windows checkout reads the shared references with LF line ends, so they stay within their size limit ([#181](https://github.com/jgraph/drawio-mcp/pull/181)).
+- The license is version 3 of the GNU Affero General Public License (`AGPL-3.0-only`), named in `package.json`, the README and the Docker image, which carries its text. Versions up to 1.16.0 keep the license they were published with.
+- The MCP Registry entry (`io.draw/mcp`) lists the tool server `@drawio/mcp` 1.15.3.
+
+## @drawio/mcp 1.15.3 (23 December 2026)
+
+- The shared references are read with LF line ends, so the description of `open_drawio_xml` stays within its 2048 characters when the server runs from a Windows checkout ([#180](https://github.com/jgraph/drawio-mcp/pull/180) by lxingy3, [#181](https://github.com/jgraph/drawio-mcp/pull/181)).
+- Dependencies: `hono` 4.13.26 or later.
+- The license is version 3 of the GNU Affero General Public License (`AGPL-3.0-only`), named in `package.json` and the README; the package now ships its text. Versions up to 1.15.2 keep the license they were published with.
+
 ## MCP App Server 1.16.0 (20 December 2026)
 
 - MCP 2026-07-28: the server moves to MCP SDK v2 and answers the new protocol itself, on `mcp.draw.io`, the Node server (also in Docker) and stdio, with no `initialize` and no session. Over HTTP it serves the clients that declare the MCP Apps UI when they connect (Claude.ai does); a client that declares none goes on with `initialize` and a session, as with every 2026-07-28 client before. Clients of the new protocol may keep the tool and resource lists for an hour and the app's HTML for five minutes, so a later release reaches them that much later ([#173](https://github.com/jgraph/drawio-mcp/pull/173)).

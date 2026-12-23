@@ -21,9 +21,9 @@ const FLOORS = [
   },
   {
     name: "hono",
-    advisories: "GHSA-4m76-xfj5-7975 and four more, fixed in 4.13.16",
-    vulnerable: ["4.13.13", "4.13.15"],
-    fixed: { "4.13.23": ">=16.9.0" }
+    advisories: "GHSA-fchq-xxfc-3c5m and five more, fixed in 4.13.26",
+    vulnerable: ["4.13.15", "4.13.23"],
+    fixed: { "4.13.28": ">=16.9.0" }
   },
   {
     name: "@hono/node-server",
