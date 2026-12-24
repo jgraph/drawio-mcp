@@ -640,24 +640,27 @@ test("the search for a placement measures only the rows and columns a swap chang
     {
       return { a: random(boxes.length), b: random(boxes.length), ya: 13 + 26 * random(3), yb: 13 + 26 * random(3) };
     });
-    const grid = { cols: cols, gutter: 100, gap: 40, maxJog: 9, rowHeight: 26 };
-    const cost = function(cellOf, rows, sizes)
+    const grid = { cols: cols, gutter: 100, gap: 40, maxJog: 9, rowHeight: 26, sizesOnly: run % 2 === 0 };
+    const place = function(cellOf, rows, sizes)
     {
-      const g = routeGrid(boxes, links, Object.assign({ cellOf: cellOf, rows: rows, sizes: sizes, fast: true }, grid));
+      return routeGrid(boxes, links, Object.assign({ cellOf: cellOf, rows: rows, sizes: sizes, fast: true }, grid));
+    };
+    const cost = function(cellOf, rows)
+    {
+      const g = place(cellOf, rows, null);
 
       return g.width + 1.3 * g.height + g.routes.length;
     };
     const placed = placeOnGrid(boxes, links, grid, function(cellOf, rows, sizes)
     {
-      const c = cost(cellOf, rows, sizes);
-
       if (sizes != null)
       {
+        // every box and every line where they are with all the sizes measured
         known++;
-        assert.equal(c, cost(cellOf, rows, null), "run " + run);
+        assert.deepEqual(place(cellOf, rows, sizes), place(cellOf, rows, null), "run " + run);
       }
 
-      return c;
+      return cost(cellOf, rows);
     });
 
     // no swap was passed over that would have made the diagram smaller
@@ -670,12 +673,40 @@ test("the search for a placement measures only the rows and columns a swap chang
       {
         const swapped = at.map(function(c) { return c === p ? q : c === q ? p : c; });
 
-        assert.ok(cost(swapped, placed.rows, null) >= placed.score - 1e-6, "run " + run + ": " + p + ", " + q);
+        assert.ok(cost(swapped, placed.rows) >= placed.score - 1e-6, "run " + run + ": " + p + ", " + q);
       }
     }
   }
 
   assert.ok(known > 1000, String(known));
+});
+
+test("the search for a placement tries a swap of two boxes of one size too", function()
+{
+  const boxes = [{ w: 160, h: 26 }, { w: 160, h: 26 }];
+  const seen = [];
+  // a caller that wants the first box in the second cell
+  const placed = placeOnGrid(boxes, [], { cols: 2, gutter: 100, gap: 40 }, function(cellOf)
+  {
+    seen.push(cellOf.join(","));
+
+    return cellOf[0] === 1 ? 0 : 1;
+  });
+
+  assert.deepEqual(placed.cellOf, [1, 0], seen.join(" "));
+  assert.equal(placed.score, 0);
+});
+
+test("a gap below 0 leaves no box on another", function()
+{
+  const boxes = [{ w: 160, h: 26 }, { w: 160, h: 26 }];
+
+  for (const gap of [-5, -1000])
+  {
+    const g = routeGrid(boxes, [], { cols: 1, rows: 2, cellOf: [0, 1], gutter: 100, gap: gap });
+
+    assert.ok(g.pos[1].y >= g.pos[0].y + 26, gap + ": " + JSON.stringify(g.pos));
+  }
 });
 
 test("text widths follow Helvetica", function()

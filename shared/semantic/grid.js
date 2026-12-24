@@ -75,7 +75,7 @@ function totalCost(cellOf, links, cols)
 // objective(cellOf, sizes) also gets the sizes of the rows and columns where
 // measure(cellOf, boxAt) → {swap, undo} knows them without measuring every
 // box again (swapSizes()).
-function improve(cellOf, objective, cells, maxTries, measure)
+function improve(cellOf, objective, cells, maxTries, measure, sizesOnly)
 {
   const n = cellOf.length;
   const boxAt = new Array(cells).fill(-1);
@@ -106,8 +106,9 @@ function improve(cellOf, objective, cells, maxTries, measure)
 
         tries++;
 
-        // the same rows and columns, and no link moved: the cost stays
-        if (sizes === false)
+        // the same rows and columns, and no link moved: the cost stays, where
+        // it depends on nothing else
+        if (sizes === false && sizesOnly)
         {
           continue;
         }
@@ -122,7 +123,7 @@ function improve(cellOf, objective, cells, maxTries, measure)
           cellOf[j] = p;
         }
 
-        const c = objective(cellOf, sizes);
+        const c = objective(cellOf, sizes || null);
 
         measured.undo(p, q);
 
@@ -466,7 +467,9 @@ function bfsOrder(n, links)
  * links, then, if given, by refine(cellOf, rows, sizes) (the routed result:
  * crossings, lines on one another), starting from the best placement of the
  * first search. boxes, links and grid are those of routeGrid(), which takes
- * the sizes as grid.sizes.
+ * the sizes as grid.sizes. With grid.sizesOnly, refine depends only on the
+ * sizes of the rows and columns and on where the boxes with links are, so a
+ * swap that changes neither isn't tried.
  *
  * @returns {{cellOf: number[], cost: number, score: number, rows: number}}
  */
@@ -530,7 +533,7 @@ export function placeOnGrid(boxes, links, grid, refine)
     for (const f of refineFrom)
     {
       const r = improve(f.cellOf.slice(), function(cellOf, sizes) { return refine(cellOf, rows, sizes); }, cells, routeTries,
-        swapSizes(boxes, links, Object.assign({}, grid, { rows: rows })));
+        swapSizes(boxes, links, Object.assign({}, grid, { rows: rows })), grid.sizesOnly === true);
 
       if (refined == null || r.cost < refined.cost - 1e-9)
       {
@@ -842,7 +845,7 @@ export function routeGrid(boxes, links, grid)
 
     return (g > 0 && g < cols) ? Math.max(minGutter, need) : need;
   });
-  const gapHeight = new Float64Array(rows + 1).fill(minGap);
+  const gapHeight = new Float64Array(rows + 1).fill(Math.max(0, minGap));
 
   gapHeight[0] = 0;
   gapHeight[rows] = 0;
