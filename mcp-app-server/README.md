@@ -407,6 +407,10 @@ DRAWIO_BASE_URL=https://drawio.example.com/ npm run deploy
 
 [`create_semantic_diagram`](#tool-create_semantic_diagram-on-request) is set the same way: `DRAWIO_SEMANTIC_TYPES=off npm run deploy` deploys without it, or `DRAWIO_SEMANTIC_TYPES=off npx wrangler deploy --env staging` for staging (`wrangler deploy` builds the HTML itself, in the same shell).
 
+### The hosted server
+
+`mcp.draw.io` is deployed by the workflow [Deploy App Server](../.github/workflows/deploy-app-server.yml), by hand and from `main` only: to staging with a smoke test and, with `production` ticked, to production after an approval. Its header lists the GitHub environments and secrets it needs.
+
 ### Local development with Wrangler
 
 ```bash
@@ -438,7 +442,19 @@ echo "draw.io. IN TXT \"v=MCPv1; k=ed25519; p=$($OPENSSL pkey -in ~/.drawio-mcp-
 
 Add the printed TXT record on the **apex** of `draw.io` (record name `@` in Cloudflare DNS — not under a selector like `_mcp-auth`, which the registry will not see). Keep the key file for future publishes, and keep it outside the repository; losing it only means generating a new key and replacing the TXT record (remove the stale record — leftovers are tried first and break verification).
 
-**Publish / update** — bump `version` in `server.json` first (kept in lockstep with `package.json`), then from this directory:
+**Publish / update** — bump `version` in `server.json` first (kept in lockstep with `package.json`) and push it to `main`, then run the workflow [Publish to MCP Registry](../.github/workflows/publish-mcp-registry.yml):
+
+```bash
+gh workflow run publish-mcp-registry.yml --ref main   # -f dry_run=true checks without publishing
+```
+
+It checks the versions, npm's `mcpName` and `server.json` before it publishes. It reads the key from the secret `MCP_REGISTRY_PRIVATE_KEY` of the GitHub environment `mcp-registry`. Set both up once: create the environment (Settings > Environments) with its deployment branches limited to `main`, then store the key there, not as a repository secret:
+
+```bash
+gh secret set MCP_REGISTRY_PRIVATE_KEY --env mcp-registry --repo jgraph/drawio-mcp < ~/.drawio-mcp-registry-key.pem
+```
+
+By hand instead, from this directory:
 
 ```bash
 OPENSSL=/opt/homebrew/opt/openssl@3/bin/openssl

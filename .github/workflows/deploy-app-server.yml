@@ -1,0 +1,258 @@
+name: Deploy App Server
+
+# Deploys mcp-app-server to Cloudflare Workers: to staging
+# (drawio-mcp-app-staging) with a smoke test and, only when `production` is
+# ticked, the same commit to production (drawio-mcp-app, mcp.draw.io) once the
+# run is approved. Manual and from main only: bump and commit the version
+# first, then run this workflow.
+#
+# One-time setup, by an admin of the repository (Settings > Environments):
+#
+# - Environment `staging`: deployment branches limited to `main`, no reviewers.
+# - Environment `production`: deployment branches limited to `main`, required
+#   reviewer alderg and nobody else, "Prevent self-review" off (alderg also
+#   starts the runs), "Allow administrators to bypass configured protection
+#   rules" off. A run with `production` ticked fails before it deploys
+#   anything while the reviewer and the bypass aren't set up like this, and
+#   every run while an environment it uses isn't limited to `main` ("Selected
+#   branches and tags" with the one branch rule `main`).
+# - In each of the two, as environment secrets (not repository secrets):
+#     CLOUDFLARE_ACCOUNT_ID  the ID of the account JGraph Ltd
+#     CLOUDFLARE_API_TOKEN   an account-owned API token of its own, with the
+#                            Workers role Editor on that environment's Worker
+#                            only; production's also needs Zone > Workers
+#                            Routes > Write on draw.io, for the routes in
+#                            wrangler.toml
+#
+# Roll back production with `npx wrangler rollback --env ""` or in the
+# Cloudflare dashboard (Workers > drawio-mcp-app > Deployments).
+
+on:
+  workflow_dispatch:
+    inputs:
+      production:
+        description: "After staging, deploy to production too (waits for approval)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  STAGING_URL: https://drawio-mcp-app-staging.jgraph.workers.dev/mcp
+  PRODUCTION_URL: https://mcp.draw.io/mcp
+  WRANGLER_SEND_METRICS: "false"
+
+jobs:
+  check:
+    name: Check and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read # to read the environment's protection rules
+
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+
+    steps:
+      - name: Only from main
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::Run this workflow from main, not from $GITHUB_REF_NAME."
+          exit 1
+
+      # GitHub creates an environment a job names but the repository lacks,
+      # open to every branch, so its limit is read before any job names it.
+      - name: Check that only main can use the environment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ENVIRONMENTS: ${{ inputs.production && 'staging production' || 'staging' }}
+        run: |
+          for environment in $ENVIRONMENTS; do
+            # fails where the environment doesn't exist or has no list of its
+            # own of branches and tags
+            allowed=$(gh api "repos/$GITHUB_REPOSITORY/environments/$environment/deployment-branch-policies" --jq '[.branch_policies[] | .type + ":" + .name] | join(" ")') || allowed=""
+
+            if [ "$allowed" != "branch:main" ]; then
+              echo "::error::The environment '$environment' must exist and allow deployments from the branch main only (now: ${allowed:-no such limit}). Set it up first, see the top of this workflow's file."
+              exit 1
+            fi
+          done
+
+      - name: Check that production waits for approval
+        if: inputs.production
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVIEWER: alderg
+        run: |
+          rules=$(gh api "repos/$GITHUB_REPOSITORY/environments/production") || {
+            echo "::error::The environment 'production' can't be read. Set it up first, see the top of deploy-app-server.yml."
+            exit 1
+          }
+          reviewers=$(jq -r '[.protection_rules[]? | select(.type == "required_reviewers") | .reviewers[]? | .type + ":" + (.reviewer.login // .reviewer.slug // "")] | join(" ")' <<< "$rules")
+
+          if [ "$reviewers" != "User:$REVIEWER" ]; then
+            echo "::error::The environment 'production' needs $REVIEWER as its only required reviewer (now: ${reviewers:-none})."
+            exit 1
+          fi
+
+          if ! jq -e '.can_admins_bypass == false' <<< "$rules" > /dev/null; then
+            echo "::error::The environment 'production' needs \"Allow administrators to bypass configured protection rules\" off."
+            exit 1
+          fi
+
+          echo "Production waits for the approval of $REVIEWER."
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          package-manager-cache: false
+
+      - name: Read the version
+        id: version
+        run: |
+          version=$(node -p "require('./mcp-app-server/package.json').version")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Deploying $version at $GITHUB_SHA"
+
+      - name: Install dependencies
+        working-directory: mcp-app-server
+        run: npm ci
+
+      - name: Test
+        working-directory: mcp-app-server
+        run: npm test
+
+  staging:
+    name: Staging
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: staging
+      url: ${{ env.STAGING_URL }}
+    concurrency:
+      group: deploy-app-server-staging
+      cancel-in-progress: false
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          package-manager-cache: false
+
+      - name: Install dependencies
+        working-directory: mcp-app-server
+        run: npm ci
+
+      # wrangler is the version in the lockfile; it builds the HTML itself
+      # ([build] in wrangler.toml).
+      - name: Deploy to staging
+        working-directory: mcp-app-server
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error::The environment 'staging' lacks the secret CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID."
+            exit 1
+          fi
+
+          npx --no-install wrangler deploy --env staging
+
+      - name: Smoke test
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        run: node .github/scripts/smoke-app-server.mjs "$STAGING_URL" --version "$VERSION" --commit "$GITHUB_SHA" --attempts 12
+
+      # What whoever approves production needs to know: what is live now, and
+      # whether the ChatGPT app needs a rescan after it.
+      - name: Compare with production
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          live=$(node .github/scripts/smoke-app-server.mjs "$PRODUCTION_URL" 2>&1) || true
+          staging_tools=$(node mcp-app-server/src/tools-list-hash.js "$STAGING_URL" | head -n 1) || staging_tools=""
+          production_tools=$(node mcp-app-server/src/tools-list-hash.js "$PRODUCTION_URL" | head -n 1) || production_tools=""
+
+          {
+            echo "### Staging: $VERSION"
+            echo
+            echo "Commit \`$GITHUB_SHA\` answers at $STAGING_URL."
+            echo
+            echo "Production before this run: $live"
+            echo
+            if [ -z "$staging_tools" ] || [ -z "$production_tools" ]; then
+              echo "\`tools/list\` could not be compared with production."
+            elif [ "$staging_tools" = "$production_tools" ]; then
+              echo "\`tools/list\` is the same as in production: the ChatGPT app needs no rescan."
+            else
+              echo "**\`tools/list\` differs from production:** after the production deploy, rescan and resubmit the ChatGPT app (mcp-app-server/OPENAI-SUBMISSION.md)."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  production:
+    name: Production
+    needs: [check, staging]
+    if: inputs.production
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: production
+      url: ${{ env.PRODUCTION_URL }}
+    concurrency:
+      group: deploy-app-server-production
+      cancel-in-progress: false
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          package-manager-cache: false
+
+      - name: Install dependencies
+        working-directory: mcp-app-server
+        run: npm ci
+
+      - name: Deploy to production
+        working-directory: mcp-app-server
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error::The environment 'production' lacks the secret CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID."
+            exit 1
+          fi
+
+          npx --no-install wrangler deploy --env ""
+
+      - name: Smoke test
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        run: node .github/scripts/smoke-app-server.mjs "$PRODUCTION_URL" --version "$VERSION" --commit "$GITHUB_SHA" --attempts 12
+
+      - name: Summary
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          {
+            echo "### Production: $VERSION"
+            echo
+            echo "Commit \`$GITHUB_SHA\` answers at $PRODUCTION_URL."
+            echo
+            echo "Next: Publish App Server Image, then Publish to MCP Registry."
+          } >> "$GITHUB_STEP_SUMMARY"

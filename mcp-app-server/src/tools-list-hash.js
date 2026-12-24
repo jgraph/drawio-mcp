@@ -14,7 +14,7 @@
 import { createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
 
-const PROTOCOL_VERSION = "2025-06-18";
+export const PROTOCOL_VERSION = "2025-06-18";
 
 /**
  * JSON text of a JSON value with every object's keys sorted and arrays in
@@ -47,8 +47,10 @@ export function toolsListHash(tools)
   return createHash("sha256").update(canonicalJson(JSON.parse(JSON.stringify(tools))), "utf-8").digest("hex");
 }
 
-// One JSON-RPC message posted to a Streamable HTTP endpoint
-async function post(url, message, session)
+// One JSON-RPC message posted to a Streamable HTTP endpoint. Also used by the
+// smoke test after a deploy (.github/scripts/smoke-app-server.mjs), like
+// readResult.
+export async function post(url, message, session)
 {
   const headers =
   {
@@ -75,7 +77,7 @@ async function post(url, message, session)
 
 // The result of the reply with this id, from a JSON answer or from the data
 // lines of an event stream
-function readResult(body, id)
+export function readResult(body, id)
 {
   let messages = [];
 
