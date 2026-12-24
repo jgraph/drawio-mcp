@@ -162,6 +162,66 @@ test("the release workflows read their secrets only in jobs of an environment", 
   });
 });
 
+test("no job names an environment before the run has checked that only main can use it",
+  { skip: spawnSync("jq", ["--version"]).status !== 0 && "needs jq" }, function()
+{
+  const name = "Check that only main can use the environment";
+  const script = readStep(REGISTRY, name).script;
+
+  // the same check in both, in a first job that names no environment itself
+  assert.equal(readStep(DEPLOY, name).script.trim(), script.trim());
+
+  [DEPLOY, REGISTRY].forEach(function(workflow)
+  {
+    const check = readJob(workflow, "check");
+
+    assert.ok(check.includes("- name: " + name));
+    assert.match(check, /actions: read/);
+    assert.doesNotMatch(check, /^ {4}environment:/m);
+  });
+
+  assert.match(readStep(REGISTRY, name).text, /ENVIRONMENTS: mcp-registry\n/);
+  assert.match(readStep(DEPLOY, name).text,
+    /ENVIRONMENTS: \$\{\{ inputs\.production && 'staging production' \|\| 'staging' \}\}\n/);
+  assert.match(readJob(REGISTRY, "publish"), /\n {4}needs: check\n/);
+
+  // gh answers with the policies of each environment, through the step's filter
+  function check(environments)
+  {
+    return runScript(script,
+    {
+      gh: "name=${2%/deployment-branch-policies}\nset -o pipefail\n" +
+        "jq -e --arg name \"${name##*/}\" '.[$name]' <<< \"$POLICIES\" | jq -r \"$4\"",
+    }, { ENVIRONMENTS: Object.keys(environments).join(" "), POLICIES: JSON.stringify(environments) });
+  }
+
+  function allowing(policies)
+  {
+    return { total_count: policies.length, branch_policies: policies };
+  }
+
+  const main = { name: "main", type: "branch" };
+
+  assert.equal(check({ "mcp-registry": allowing([main]) }).status, 0);
+  assert.equal(check({ staging: allowing([main]), production: allowing([main]) }).status, 0);
+
+  [
+    { "mcp-registry": null },
+    { "mcp-registry": allowing([]) },
+    { "mcp-registry": allowing([{ name: "*", type: "branch" }]) },
+    { "mcp-registry": allowing([{ name: "main", type: "tag" }]) },
+    { "mcp-registry": allowing([main, { name: "voice/*", type: "branch" }]) },
+    { staging: allowing([main]), production: null },
+    { staging: allowing([]), production: allowing([main]) },
+  ].forEach(function(environments)
+  {
+    const result = check(environments);
+
+    assert.equal(result.status, 1, JSON.stringify(environments));
+    assert.match(result.output, /::error::The environment '[\w-]+' must exist/);
+  });
+});
+
 test("a production run goes on only while alderg is the environment's one required reviewer, for admins too",
   { skip: spawnSync("jq", ["--version"]).status !== 0 && "needs jq" }, function()
 {

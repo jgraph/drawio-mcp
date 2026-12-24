@@ -10,8 +10,8 @@ name: Publish to MCP Registry
 # One-time setup, by an admin of the repository (Settings > Environments):
 #
 # - Environment `mcp-registry`: deployment branches limited to `main`, no
-#   reviewers. Set it up before the first run: GitHub creates an environment
-#   a job names but the repository lacks, without that limit.
+#   reviewers ("Selected branches and tags" with the one branch rule `main`).
+#   A run, a dry run too, stops at its start while it isn't limited like this.
 # - In it, as an environment secret (not a repository secret),
 #   MCP_REGISTRY_PRIVATE_KEY: the whole PEM file of the Ed25519 key whose
 #   public half is in the TXT record of draw.io, for example
@@ -40,7 +40,39 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read # to read the environment's deployment branches
+
+    steps:
+      - name: Only from main
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::Run this workflow from main, not from $GITHUB_REF_NAME."
+          exit 1
+
+      # GitHub creates an environment a job names but the repository lacks,
+      # open to every branch, so its limit is read before any job names it.
+      - name: Check that only main can use the environment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ENVIRONMENTS: mcp-registry
+        run: |
+          for environment in $ENVIRONMENTS; do
+            # fails where the environment doesn't exist or has no list of its
+            # own of branches and tags
+            allowed=$(gh api "repos/$GITHUB_REPOSITORY/environments/$environment/deployment-branch-policies" --jq '[.branch_policies[] | .type + ":" + .name] | join(" ")') || allowed=""
+
+            if [ "$allowed" != "branch:main" ]; then
+              echo "::error::The environment '$environment' must exist and allow deployments from the branch main only (now: ${allowed:-no such limit}). Set it up first, see the top of this workflow's file."
+              exit 1
+            fi
+          done
+
   publish:
+    needs: check
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment:
@@ -51,13 +83,6 @@ jobs:
         working-directory: mcp-app-server
 
     steps:
-      - name: Only from main
-        if: github.ref != 'refs/heads/main'
-        working-directory: .
-        run: |
-          echo "::error::Run this workflow from main, not from $GITHUB_REF_NAME."
-          exit 1
-
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

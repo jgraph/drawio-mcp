@@ -13,7 +13,9 @@ name: Deploy App Server
 #   reviewer alderg and nobody else, "Prevent self-review" off (alderg also
 #   starts the runs), "Allow administrators to bypass configured protection
 #   rules" off. A run with `production` ticked fails before it deploys
-#   anything while the reviewer and the bypass aren't set up like this.
+#   anything while the reviewer and the bypass aren't set up like this, and
+#   every run while an environment it uses isn't limited to `main` ("Selected
+#   branches and tags" with the one branch rule `main`).
 # - In each of the two, as environment secrets (not repository secrets):
 #     CLOUDFLARE_ACCOUNT_ID  the ID of the account JGraph Ltd
 #     CLOUDFLARE_API_TOKEN   an account-owned API token of its own, with the
@@ -61,7 +63,23 @@ jobs:
           exit 1
 
       # GitHub creates an environment a job names but the repository lacks,
-      # without any rule, so the rules are read before any job names it.
+      # open to every branch, so its limit is read before any job names it.
+      - name: Check that only main can use the environment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ENVIRONMENTS: ${{ inputs.production && 'staging production' || 'staging' }}
+        run: |
+          for environment in $ENVIRONMENTS; do
+            # fails where the environment doesn't exist or has no list of its
+            # own of branches and tags
+            allowed=$(gh api "repos/$GITHUB_REPOSITORY/environments/$environment/deployment-branch-policies" --jq '[.branch_policies[] | .type + ":" + .name] | join(" ")') || allowed=""
+
+            if [ "$allowed" != "branch:main" ]; then
+              echo "::error::The environment '$environment' must exist and allow deployments from the branch main only (now: ${allowed:-no such limit}). Set it up first, see the top of this workflow's file."
+              exit 1
+            fi
+          done
+
       - name: Check that production waits for approval
         if: inputs.production
         env:
