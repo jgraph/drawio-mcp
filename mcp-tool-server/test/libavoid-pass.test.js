@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { deflateRawSync } from "node:zlib";
+import { spawnSync } from "node:child_process";
 import { routeXml } from "../src/libavoid-pass.js";
 import { ROUTING_CORE } from "../src/cdn-cache.js";
 
@@ -380,4 +381,65 @@ test("a flip moves a connection point only off the perimeter", async function ()
     [[50, 120]]);
   assert.deepEqual(points(await routeXml(scene("")), "edge"),
     [[420, 120], [420, 280], [50, 280]]);
+});
+
+// Routes in a process of its own, which is killed after the timeout: a solve
+// that does not end would block this run.
+function routeInChild(xml, timeout)
+{
+  const script = 'import { readFileSync } from "node:fs";' +
+    'import { routeXml } from ' +
+      JSON.stringify(new URL("../src/libavoid-pass.js", import.meta.url).href) + ";" +
+    'import { ROUTING_CORE } from ' +
+      JSON.stringify(new URL("../src/cdn-cache.js", import.meta.url).href) + ";" +
+    "ROUTING_CORE.url = " + JSON.stringify(ROUTING_CORE.url) + ";" +
+    'process.stdout.write(await routeXml(readFileSync(0, "utf8")));';
+  const child = spawnSync(process.execPath,
+    ["--input-type=module", "-e", script],
+    { input: xml, encoding: "utf8", timeout: timeout, killSignal: "SIGKILL" });
+
+  assert.equal(child.error, undefined, "no result within " + timeout + "ms");
+  assert.equal(child.status, 0, child.stderr);
+
+  return child.stdout;
+}
+
+test("a rotation that is not a finite number is none", function ()
+{
+  function scene(rotation)
+  {
+    return model(styled("a", 0, 0, 100, 40, rotation) + vertex("b", 300, 200, 100, 40) +
+      link("edge", "a", "b", "exitX=1;exitY=0.5;entryX=0;entryY=0.5;"));
+  }
+
+  const plain = points(routeInChild(scene(""), 30000), "edge");
+
+  for (const value of ["Infinity", "-Infinity", "1e999"])
+  {
+    assert.deepEqual(points(routeInChild(scene("rotation=" + value + ";"), 30000),
+      "edge"), plain, "rotation=" + value);
+  }
+});
+
+test("many connectors that compete for the same channels end in seconds", function ()
+{
+  let cells = "";
+  let count = 0;
+
+  for (let i = 0; i < 20; i++)
+  {
+    cells += vertex("s" + i, 0, i * 60, 100, 40) + vertex("t" + i, 400, i * 60, 100, 40);
+  }
+
+  for (let i = 0; i < 20; i++)
+  {
+    for (let j = 0; j < 4; j++)
+    {
+      cells += link("e" + (count++), "s" + i, "t" + ((i * 7 + j * 3) % 20), "");
+    }
+  }
+
+  const routed = routeInChild(model(cells), 30000);
+
+  assert.equal((routed.match(/libavoidRouting=1/g) || []).length, count);
 });
