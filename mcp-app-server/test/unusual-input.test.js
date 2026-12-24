@@ -1177,6 +1177,69 @@ test("a PlantUML partition line of any length is read as quickly as any other, i
   }
 });
 
+test("a PlantUML partition with a gradient of two # colors keeps its name and its first color", async function()
+{
+  for (const color of ["#white/#lightblue", "#FFFFFF-#0000FF", "#white|#lightblue", "#white\\#lightblue", "#white/lightblue"])
+  {
+    for (const line of ["partition Checkout " + color + " {", "partition \"Checkout\" " + color + "{", "partition Checkout " + color,
+      "partition " + color + " Checkout {", "group Checkout " + color + " {"])
+    {
+      const result = await convertSource("plantuml", "@startuml\nstart\n" + line + "\n:x;\n}\nstop\n@enduml");
+
+      assert.equal(result.type, "activity", line + ": " + result.error);
+      assert.match(result.xml, /value="Checkout"[^>]*fillColor=#FFFFFF/, line);
+    }
+  }
+
+  // a long run of such colors is read as quickly as any other line
+  const start = Date.now();
+  const long = await convertSource("plantuml", "@startuml\nstart\npartition a " + "#b/".repeat(40000) + " c d\n:x;\n}\nstop\n@enduml");
+  const elapsed = Date.now() - start;
+
+  assert.ok(elapsed < 3000, "took " + elapsed + " ms");
+  assert.equal(long.type, "activity", long.error);
+});
+
+test("a PlantUML message from a participant called Legend or Header is drawn, a legend or header is not", async function()
+{
+  for (const name of ["Legend", "Header", "legend", "header"])
+  {
+    for (const arrow of [" -> ", "->", " --> ", "-->", " <- ", "<-", " ->> ", " -[#red]> ", "-[#red]>"])
+    {
+      const line = name + arrow + "Api : get";
+      const result = await convertSource("plantuml", "@startuml\n" + line + "\nApi --> " + name + " : ok\n@enduml");
+
+      assert.equal(result.type, "sequence", line + ": " + result.error);
+      assert.match(result.xml, /value="get"/, line);
+      assert.deepEqual(result.warnings, [], line);
+    }
+  }
+
+  // what is a legend or a header stays out of the drawing, with arrows in it too
+  for (const block of ["legend\nLegend -> Api : no\nend legend", "legend right\nx -> y : no\nendlegend", "header no -> text here",
+    "header - no", "header\nHeader -> Api : no\nend header"])
+  {
+    const result = await convertSource("plantuml", "@startuml\n" + block + "\nA -> B : yes\n@enduml");
+
+    assert.equal(result.type, "sequence", block + ": " + result.error);
+    assert.match(result.xml, /value="yes"/, block);
+    assert.doesNotMatch(result.xml, /value="[^"]*\bno\b/, block);
+    assert.match(result.warnings.join(" "), /Not drawn: (?:legend|header)/, block);
+  }
+
+  // dashes without end after the word are read at once
+  const start = Date.now();
+
+  for (const run of ["-", "-a", "-[", "->", "\"\""])
+  {
+    await convertSource("plantuml", "@startuml\nA -> B : yes\nLegend" + run.repeat(20000) + "\nHeader" + run.repeat(20000) + "\n@enduml");
+  }
+
+  const elapsed = Date.now() - start;
+
+  assert.ok(elapsed < 5000, "took " + elapsed + " ms");
+});
+
 test("PlantUML lines with a long run of dashes and a Unicode line separator convert in seconds", function()
 {
   const inputs = [];
