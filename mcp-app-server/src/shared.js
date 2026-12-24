@@ -6818,7 +6818,8 @@ function libavoidFacingPins(sb, tb, vertices, sid, tid)
 // side and the label box in absolute model coordinates, placed relative to
 // the vertex bounds b. The core then routes around the label and ends edges
 // on that side at its far edge, where draw.io ends them. null for other
-// vertices, and with a viewer from before labelPerimeter.
+// vertices, for a label box out of the core's range, and with a viewer from
+// before labelPerimeter.
 function libavoidOutsideLabel(graph, cell, b)
 {
   var view = graph.view;
@@ -6839,11 +6840,20 @@ function libavoidOutsideLabel(graph, cell, b)
   var bb = state.text.boundingBox;
   var sc = view.scale;
 
-  return { side: (side == mxConstants.DIRECTION_SOUTH) ? 'S' :
+  var label = { side: (side == mxConstants.DIRECTION_SOUTH) ? 'S' :
     ((side == mxConstants.DIRECTION_NORTH) ? 'N' :
     ((side == mxConstants.DIRECTION_EAST) ? 'E' : 'W')),
     x: b.x + (bb.x - state.x) / sc, y: b.y + (bb.y - state.y) / sc,
     w: bb.width / sc, h: bb.height / sc };
+
+  // The core grows the shape over the label, but checks only the shape itself
+  // against its range (AvoidRouting.maxCoordinate). Written so that NaN fails.
+  var inRange = [label.x, label.y, label.w, label.h].every(function(value)
+  {
+    return Math.abs(value) <= 1e9;
+  });
+
+  return inRange ? label : null;
 }
 
 function routeWithLibavoid(graph, Avoid)
