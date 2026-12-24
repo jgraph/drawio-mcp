@@ -37,7 +37,7 @@ const ACTIVITY_LINE = /^\s*(#\S+)?:|^\s*(start|stop|detach|kill)\s*$|^\s*(if|whi
 
 // Lines only a sequence diagram has
 const SEQUENCE_LINE = new RegExp("^\\s*(" + PARTICIPANT_KINDS.join("|") + ")\\s+\\S|^\\s*(activate|deactivate|destroy|create|autonumber|autoactivate|" +
-  "return)\\b|^\\s*(alt|opt|loop|par|break|critical|group)\\b|^\\s*note\\s+over\\b|^\\s*ref\\s+over\\b|^\\s*==.*==\\s*$|^\\s*\\.\\.\\.|" +
+  "return)\\b|^\\s*(alt|opt|loop|par2?|break|critical|group)\\b|^\\s*note\\s+over\\b|^\\s*ref\\s+over\\b|^\\s*==.*==\\s*$|^\\s*\\.\\.\\.|" +
   "^\\s*\\|\\|", "i");
 
 // A message: the sender, the arrow, the receiver, then ++ -- ** !! and `: text`
@@ -167,7 +167,8 @@ function familyOf(block)
     {
       activity++;
     }
-    else if (SEQUENCE_LINE.test(text) || /^[^:]*?[-.][>\\/]/.test(text) || /^[^:]*?[<\\/]-/.test(text))
+    else if (SEQUENCE_LINE.test(text) || /^[^:]*?[-.][>\\/]/.test(text) || /^[^:]*?[<\\/]-/.test(text) ||
+      COLORED_ARROW.test(messageStart(text)))
     {
       sequence++;
     }
@@ -194,7 +195,8 @@ const FREE_TEXT =
   [/^(?:\/\s*)?(?:floating\s+)?[hr]?note\s+(?:left|right|top|bottom|over|across|on\s+link)\b[^:]*:/i, null],
   [/^ref\s+over\b[^:]*:/i, null],
   [/^(?:if|elseif|while|switch|case)\s*\(/i, null],
-  [/^(?:else|endwhile|backward|repeat\s+while)\s*[(:]/i, null],
+  [/^(?:else|end\s*while|backward|repeat\s+while)\s*[(:]/i, null],
+  [new RegExp("^par2\\b" + LINK_NEXT, "i"), null],
   [/^repeat\s*:/i, null],
   [/^partition\s+/i, "partition x"],
   [/^\|[^|]+\|(?:[^|]+\|)?[^|]*$/, "| |"],
@@ -205,6 +207,52 @@ const FREE_TEXT =
   [new RegExp("^(?:alt|else|opt|loop|par|break|critical|group|return|box)\\b" + LINK_NEXT, "i"), null]
 ];
 
+// An arrow's color right before its head: `A -[#red]> B`
+const COLORED_ARROW = /-\[[^\[\]]*\][>\\/]/;
+
+/**
+ * Whether a text has the pair of characters that makes an arrow (`->`, `.>`,
+ * `<-`), or a color in front of a head.
+ *
+ * @param {string} s
+ * @returns {boolean}
+ */
+function hasArrow(s)
+{
+  return /[-.][>\\/]|[<\\/]-/.test(s) || COLORED_ARROW.test(s);
+}
+
+/**
+ * A line up to its first `:`.
+ *
+ * @param {string} s
+ * @returns {string}
+ */
+function messageStart(s)
+{
+  const colon = s.indexOf(":");
+
+  return colon < 0 ? s : s.substring(0, colon);
+}
+
+/**
+ * The index of the line an action's text ends on, from the one it starts on:
+ * the first that ends with one of the marks that close an action.
+ *
+ * @param {Array<{text: string}>} lines
+ * @param {number} i
+ * @returns {number}
+ */
+function actionEnd(lines, i)
+{
+  while (!/[;|<>/\]}]\s*$/.test(lines[i].text) && i + 1 < lines.length)
+  {
+    i++;
+  }
+
+  return i;
+}
+
 /**
  * The lines familyOf reads, without the free text in them, where a word
  * such as `package`, `class` or `state` names no family: what a note, ref,
@@ -213,7 +261,8 @@ const FREE_TEXT =
  * action, of a message after its `:`, between quotes and in the lines of
  * FREE_TEXT, and a `<style>` block, whose selectors (`note {`,
  * `component {`) are no elements. A use case actor (`:Main Admin: as Admin`)
- * starts no action, a line with a link (`Note --> [Server]`) opens no note,
+ * starts no action, unless a line `start` came before it, which no use case
+ * diagram has. A line with a link (`Note --> [Server]`) opens no note,
  * only position words may follow `legend`, and only a `title` alone starts
  * one over several lines (`title Top` is its text). A colon inside `( )`,
  * `[ ]` or `" "` starts no message text (`Customer --> (UC1: Browse)`).
@@ -226,10 +275,13 @@ const FREE_TEXT =
 function familyLines(lines)
 {
   const result = [];
+  let started = false;
 
   for (let i = 0; i < lines.length; i++)
   {
     const s = lines[i].text;
+    // what is between quotes is a name or a text: no link, no `:`
+    const masked = s.replace(/"[^"]*"/g, "\"\"");
     let close = null;
     let m;
 
@@ -244,13 +296,13 @@ function familyLines(lines)
     }
 
     // a line with a link opens no note: `Note --> [Server]` names an element
-    const link = /--|\.\.|[-.][>\\/]|[<\\/]-/.test(s);
+    const link = /--|\.\./.test(masked) || hasArrow(masked);
 
-    if (!link && /^(?:\/\s*)?(?:floating\s+)?[hr]?note\b(?!\s*")[^:]*$/i.test(s))
+    if (!link && /^(?:\/\s*)?(?:floating\s+)?[hr]?note\b(?!\s*")[^:]*$/i.test(masked))
     {
       close = /^end\s*[hr]?note\b/i;
     }
-    else if (!link && /^ref\s+over\b[^:]*$/i.test(s))
+    else if (!link && /^ref\s+over\b[^:]*$/i.test(masked))
     {
       close = /^end\s*ref\b/i;
     }
@@ -263,7 +315,7 @@ function familyLines(lines)
 
     if (close != null)
     {
-      result.push(s);
+      result.push(masked);
 
       while (i + 1 < lines.length && !close.test(lines[i + 1].text))
       {
@@ -273,15 +325,20 @@ function familyLines(lines)
       continue;
     }
 
-    if (/^(#[^:]+)?:/.test(s) && !isActor(s))
+    started = started || /^start$/i.test(s);
+
+    if (/^(#[^:]+)?:/.test(s) && (started || !isActor(s)))
     {
       result.push(":");
+      i = actionEnd(lines, i);
+      continue;
+    }
 
-      while (!/[;|<>/\]}]\s*$/.test(lines[i].text) && i + 1 < lines.length)
-      {
-        i++;
-      }
-
+    // its numbers may have any signs between them (`1(*)2`); one with a link
+    // is an element of that name
+    if (/^autonumber(?:\s+(?:stop|resume|inc)\b|\s+\d|\s*$)/i.test(s))
+    {
+      result.push("autonumber");
       continue;
     }
 
@@ -289,13 +346,20 @@ function familyLines(lines)
 
     if (free != null)
     {
-      result.push(free[1] != null ? free[1] : free[0].exec(s)[0]);
+      result.push(free[1] != null ? free[1] : (free[0].exec(masked) || [masked])[0]);
+
+      if (/^repeat\s*:/i.test(s))
+      {
+        // the action a loop starts with, over several lines as any other
+        i = actionEnd(lines, i);
+      }
+
       continue;
     }
 
     const colon = messageColon(s);
 
-    result.push((colon > 0 && /[-.][>\\/]|[<\\/]-/.test(s.substring(0, colon)) ? s.substring(0, colon) : s)
+    result.push((colon > 0 && hasArrow(s.substring(0, colon)) ? s.substring(0, colon) : s)
       .replace(/"[^"]*"/g, "\"\""));
   }
 
@@ -600,8 +664,8 @@ function label(s)
 
 // `autonumber 1.1.1 5`: the start, whose parts may have any signs between them,
 // and the step. Both are kept short, as every message repeats the number.
-const AUTONUMBER_START = /^\d{1,9}(?:[^\p{L}\p{N}\s"]{1,3}\d{1,9}){0,9}$/u;
-const AUTONUMBER_STEP = /^\d{1,9}$/;
+const AUTONUMBER_START = /^\d{1,12}(?:[^\p{L}\p{N}\s"]{1,3}\d{1,12}){0,9}$/u;
+const AUTONUMBER_STEP = /^\d{1,12}$/;
 
 /**
  * Parses the lines of a PlantUML sequence diagram into the model of
@@ -808,10 +872,15 @@ function parseSequence(lines, partial)
       {
         // one part up, the ones after it back to 1: the part before the last,
         // or the one a letter names (A is the first)
-        const part = /^[a-z]$/i.test(words[1] || "") ? 2 * (words[1].toLowerCase().charCodeAt(0) - 97) :
-          Math.max(0, number.length - 3);
+        const name = words.slice(1).join(" ");
+        const part = (name === "") ? Math.max(0, number.length - 3) :
+          (/^[a-z]$/i.test(name) ? 2 * (name.toLowerCase().charCodeAt(0) - 97) : number.length);
 
-        if (part < number.length)
+        if (part >= number.length)
+        {
+          ignored.add("an `autonumber inc` that names no part of the number");
+        }
+        else
         {
           number = number.map(function(n, i) { return (i === part) ? n + 1 : (i > part && i % 2 === 0 ? 1 : n); });
         }
@@ -820,6 +889,12 @@ function parseSequence(lines, partial)
       }
 
       numbered = true;
+
+      // the format may stand where the step does
+      if (words[1] != null && !words[0].startsWith('"') && !words[1].startsWith('"') && !AUTONUMBER_STEP.test(words[1]))
+      {
+        ignored.add("the step of an autonumber line (it isn't a number it can count by)");
+      }
 
       if (/^resume$/i.test(words[0]))
       {

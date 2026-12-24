@@ -607,14 +607,20 @@ test("an autonumber line that isn't a number, or a very long one, stays out of t
   assert.equal(parts.type, "sequence", parts.error);
   assert.doesNotMatch(parts.xml, /NaN|undefined|null/);
 
-  for (const start of ["9".repeat(4000), "foo", "off 5", "0 0", "1e9", "-5 -5", "__proto__"])
+  for (const start of ["9".repeat(4000), "1 " + "9".repeat(4000), "foo", "off 5", "0 0", "1e9", "-5 -5", "__proto__"])
   {
     const result = await convertSource("mermaid", "sequenceDiagram\n autonumber " + start + "\n A->>B: x\n A->>B: y");
 
     assert.equal(result.type, "sequence", start.slice(0, 20) + ": " + result.error);
     assert.equal(wellFormedError(result.xml), null, start.slice(0, 20));
-    assert.doesNotMatch(result.xml, /NaN|undefined|null/, start.slice(0, 20));
+    assert.doesNotMatch(result.xml, /NaN|undefined|null|Infinity/, start.slice(0, 20));
     assert.ok(result.xml.length < 20000, start.slice(0, 20));
+
+    if (start !== "0 0")
+    {
+      // a warning says why the line changes nothing
+      assert.match(result.warnings.join("\n"), /autonumber/, start.slice(0, 20));
+    }
   }
 });
 
@@ -649,28 +655,38 @@ function lines(count, line)
   return Array.from({ length: count }, function(_, i) { return line(i); }).join("\n") + "\n";
 }
 
+function links(count, link)
+{
+  return Array.from({ length: count }, function(_, i) { return link(i); });
+}
+
 [
   ["fifteen thousand separate boxes", 15000, { mermaid: "flowchart TD\n" + lines(15000, function(i) { return "n" + i; }) }],
   ["fifteen thousand separate boxes in a subgraph", 15001,
     { mermaid: "flowchart TD\nsubgraph g\n" + lines(15000, function(i) { return "n" + i; }) + "end\n" }],
   ["a CSV flow of eleven thousand boxes after one", 11001,
     { csv: "# label: %id%\n# identity: id\n# layout: verticalflow\n# connect: {\"from\":\"to\",\"to\":\"id\"}\nid,to\na,\n" +
-      lines(11000, function(i) { return "b" + i + ",a"; }) }],
+      lines(11000, function(i) { return "b" + i + ",a"; }) },
+    links(11000, function(i) { return "b" + i + ">a"; })],
   ["fifteen thousand tables without columns", 15000,
     { mermaid: "erDiagram\n" + lines(15000, function(i) { return "T" + i; }) }],
   ["six thousand separate tables", 6000,
     { mermaid: "erDiagram\n" + lines(6000, function(i) { return "T" + i + "{\nint a\n}"; }) }],
   ["six thousand tables with two relations", 6000,
-    { mermaid: "erDiagram\n" + lines(6000, function(i) { return "T" + i + "{\nint a\n}"; }) + "T0||--o{T1:x\nT5||--o{T900:y\n" }],
+    { mermaid: "erDiagram\n" + lines(6000, function(i) { return "T" + i + "{\nint a\n}"; }) + "T0||--o{T1:x\nT5||--o{T900:y\n" },
+    ["T0>T1", "T5>T900"]],
   ["ten thousand tables in pairs", 10000,
-    { mermaid: "erDiagram\n" + lines(5000, function(i) { return "A" + i + "||--o{B" + i + ":x"; }) }],
+    { mermaid: "erDiagram\n" + lines(5000, function(i) { return "A" + i + "||--o{B" + i + ":x"; }) },
+    links(5000, function(i) { return "A" + i + ">B" + i; })],
   ["six thousand tables related to one", 6001,
-    { mermaid: "erDiagram\n" + lines(6000, function(i) { return "A||--o{B" + i + ":x"; }) }],
+    { mermaid: "erDiagram\n" + lines(6000, function(i) { return "A||--o{B" + i + ":x"; }) },
+    links(6000, function(i) { return "A>B" + i; })],
   ["a hundred and fifty tables with one relation", 150,
-    { mermaid: "erDiagram\n" + lines(150, function(i) { return "T" + i + "{\n" + "int id\n".repeat(1 + i * 7 % 5) + "}"; }) + "T0||--o{T1:x\n" }]
+    { mermaid: "erDiagram\n" + lines(150, function(i) { return "T" + i + "{\n" + "int id\n".repeat(1 + i * 7 % 5) + "}"; }) + "T0||--o{T1:x\n" },
+    ["T0.id>T1"]]
 ].forEach(function(sample)
 {
-  test(sample[0] + " convert in seconds, each at a place of its own", function()
+  test(sample[0] + " convert in seconds, each at a place of its own, with every link", function()
   {
     const [result] = createDiagramsAlone([sample[2]], 20000);
 
@@ -681,6 +697,18 @@ function lines(count, line)
 
     assert.equal(boxes.length, sample[1]);
     assert.equal(new Set(boxes).size, boxes.length);
+
+    // every link is there, from its box to the other
+    const found = (result.xml.match(/<mxCell [^>]*\bedge="1"[^>]*>/g) || []).map(function(c)
+    {
+      return (/ source="([^"]*)"/.exec(c) || [])[1] + ">" + (/ target="([^"]*)"/.exec(c) || [])[1];
+    });
+
+    const expected = sample[3] || [];
+    const unique = new Set(found);
+
+    assert.equal(found.length, expected.length);
+    assert.deepEqual(expected.filter(function(l) { return !unique.has(l); }).slice(0, 5), []);
   });
 });
 

@@ -6,7 +6,7 @@
 // is wrong and how to fix it; what the conversion leaves out is listed in
 // `warnings`. Headless and deterministic: Worker, Node and browser.
 
-import { syntaxError, plainLabel, unquote, cssToStyle, splitStatements, listText, shorten, longStatement } from "./common.js";
+import { syntaxError, plainLabel, unquote, cssToStyle, splitStatements, listText, shorten, longStatement, MAX_GAP } from "./common.js";
 
 /** The Mermaid types this module converts (the first word of the header, lowercased). */
 export const SERVER_TYPES = ["flowchart", "graph", "flowchart-elk", "erdiagram", "sequencediagram"];
@@ -164,7 +164,8 @@ function scanLines(text, quoteFrom, stray)
 
       if (braces > 0)
       {
-        joins.push({ at: cur.length, added: 1 });
+        // in front of a full gap, the space adds nothing to what it counts
+        joins.push({ at: cur.length, added: fullGapAt(text, i + 1) ? 0 : 1 });
         cur += ", ";
         continue;
       }
@@ -208,6 +209,23 @@ function scanLines(text, quoteFrom, stray)
   out.push({ text: cur, line: start, joins: joins });
 
   return { lines: out, open: quote ? opened : -1 };
+}
+
+// A gap that counts as MAX_GAP already, whatever is written before it
+const FULL_GAP = new RegExp("[^\\S\\r\\n]{" + MAX_GAP + "}", "y");
+
+/**
+ * Whether the text has a gap of MAX_GAP or more at `at`.
+ *
+ * @param {string} text
+ * @param {number} at
+ * @returns {boolean}
+ */
+function fullGapAt(text, at)
+{
+  FULL_GAP.lastIndex = at;
+
+  return FULL_GAP.test(text);
 }
 
 // The selectors of draw.io's ELK layout in a Mermaid config, as
@@ -336,8 +354,9 @@ export function readHeader(text, options)
     return { error: "The Mermaid diagram is empty: it has no header such as `flowchart TD` or `sequenceDiagram`." };
   }
 
-  const first = lines[k].text.trim();
-  const m = /^([A-Za-z0-9-]+)\s*(.*)$/.exec(first);
+  let header = lines[k];
+  let m = /^([A-Za-z0-9-]+)\s*(.*)$/.exec(header.text.trim());
+  const first = header.text.trim();
   const keyword = m != null ? m[1] : first;
   const type = keyword.toLowerCase();
 
@@ -351,17 +370,24 @@ export function readHeader(text, options)
 
   // in a sequence diagram a `"` in a message or note is text; elsewhere a
   // quoted label may run over several lines
-  const at = lines[k].line;
-  const body = type === "sequencediagram" ? lines.slice(k + 1) :
-    logicalLines(source, at + 1, options != null && options.partial === true).filter(function(l)
-    {
-      return l.line > at;
-    });
+  const at = header.line;
+  // a flowchart may start on the header's line (`graph LR; A["one`), so a
+  // label may start there too
+  const inHeader = type === "graph" || type.startsWith("flowchart");
+  const read = type === "sequencediagram" ? lines :
+    logicalLines(source, inHeader ? at : at + 1, options != null && options.partial === true);
+  const body = read.filter(function(l) { return l.line > at; });
+
+  if (inHeader)
+  {
+    header = read.find(function(l) { return l.line === at; }) || header;
+    m = /^([A-Za-z0-9-]+)\s*(.*)$/.exec(header.text.trim());
+  }
 
   const rest = m != null ? m[2] : "";
 
   return { type: type, keyword: keyword, rest: rest,
-    joins: joinsFrom(lines[k].joins, lines[k].text.trimEnd().length - rest.length), line: at, title: title,
+    joins: joinsFrom(header.joins, header.text.trimEnd().length - rest.length), line: at, title: title,
     titleSource: titleSource, elk: elk, themed: themed, body: body };
 }
 
@@ -1728,8 +1754,36 @@ const CSS_COLORS = /^(aqua|aquamarine|azure|beige|bisque|black|blue|brown|coral|
 
 const PARTICIPANT_KINDS = /^(participant|actor|boundary|control|entity|database|collections|queue)$/;
 
-// Text Mermaid reads as Markdown in a sequence diagram: a Markdown string, "`…`"
-const MARKDOWN_STRING = /^\s*"`[\s\S]*`"\s*$/;
+// Text Mermaid reads as Markdown in a sequence diagram: one Markdown string, "`…`"
+const MARKDOWN_STRING = /^\s*"`(?:[^`]|`(?!"))*`"\s*$/;
+
+// Text that starts as a Markdown string and has more quotes after it
+const MORE_THAN_ONE = /^\s*"`(?:[^`]|`(?!"))*`"[^"]*"/;
+
+// The emphasis of Markdown, its marks right at the text they stand around. In
+// `[^…]` each stops at the next mark, so a long line is read once. A `_`
+// between two letters or digits is part of a name.
+const STARS = /(?<!\*)\*([^\s*](?:[^*]*[^\s*])?)\*(?!\*)/g;
+const TWO_STARS = /\*\*([^\s*](?:[^*]*[^\s*])?)\*\*/g;
+const UNDERSCORES = /(?<![\p{L}\p{N}_])(_{1,3})([^\s_](?:(?:[^_]|(?<=[\p{L}\p{N}])_(?=[\p{L}\p{N}]))*[^\s_])?)\1(?![\p{L}\p{N}_])/gu;
+
+/**
+ * The text of a Markdown string without its emphasis marks. What is in a code
+ * span (`` `__init__` ``) or escaped (`\*`) keeps them.
+ *
+ * @param {string} text
+ * @returns {string}
+ */
+function withoutEmphasis(text)
+{
+  const hide = function(s) { return s.replace(/\*/g, "\u0001").replace(/_/g, "\u0002"); };
+  const s = text.replace(/[\u0001\u0002]/g, " ")
+    .replace(/`[^`]*`|\\([*_])/g, function(all, mark) { return hide(mark != null ? mark : all); })
+    .replace(STARS, "$1").replace(TWO_STARS, "$1").replace(STARS, "$1")
+    .replace(UNDERSCORES, "$2").replace(UNDERSCORES, "$2");
+
+  return s.replace(/\u0001/g, "*").replace(/\u0002/g, "_");
+}
 
 /**
  * The text of a sequence diagram's message, note, participant, block, box or
@@ -1743,10 +1797,15 @@ const MARKDOWN_STRING = /^\s*"`[\s\S]*`"\s*$/;
  */
 function sequenceText(text, quoted)
 {
-  const markdown = MARKDOWN_STRING.test(text);
+  const s = MARKDOWN_STRING.test(text) ? withoutEmphasis(unquote(text)) :
+    (quoted && !MORE_THAN_ONE.test(text) ? unquote(text) : text);
 
-  return plainLabel(quoted || markdown ? unquote(text) : text, { markdown: markdown });
+  return plainLabel(s, { markdown: false });
 }
+
+// autonumber [start [step]] | off, and a comment
+const AUTONUMBER = /^autonumber(?:\s+(off)|\s+(\d+(?:\.\d+)?|\.\d+)(?:\s+(\d+(?:\.\d+)?|\.\d+))?)?\s*(?:(?:;|#|%%).*)?$/;
+const MAX_NUMBER = 1e12;
 
 /**
  * Parses a Mermaid sequence diagram into the sequence model of sequence.js.
@@ -1825,15 +1884,33 @@ export function parseSequence(head)
     }
 
     // autonumber [start [step]] | off: from this line on
-    if ((m = /^autonumber\b(?:\s+(\d+(?:\.\d+)?|\.\d+)(?:\s+(\d+(?:\.\d+)?|\.\d+))?)?/.exec(s)) != null)
+    if (/^autonumber\b/.test(s))
     {
-      numbered = !/\boff\b/.test(s);
+      m = AUTONUMBER.exec(s);
 
-      if (m[1] != null)
+      if (m == null)
       {
-        // Mermaid passes over a 0: the number or step before it stays
-        number = Number(m[1]) || number;
-        step = (m[2] != null) ? Number(m[2]) || step : 1;
+        warnings.push("Line " + st.line + ": `" + shorten(s, 60) + "` changes nothing: `autonumber` takes a start and a step, both " +
+          "numbers, or `off`.");
+        continue;
+      }
+
+      numbered = m[1] == null;
+
+      if (m[2] != null)
+      {
+        // Mermaid passes over a 0: the number or step before it stays, as it
+        // does for one too large to count with
+        const large = [m[2], m[3]].filter(function(n) { return Number(n) > MAX_NUMBER; });
+
+        number = (Number(m[2]) <= MAX_NUMBER) ? Number(m[2]) || number : number;
+        step = (m[3] == null) ? 1 : ((Number(m[3]) <= MAX_NUMBER) ? Number(m[3]) || step : step);
+
+        if (large.length > 0)
+        {
+          warnings.push("Line " + st.line + ": " + large.map(function(n) { return "`" + shorten(n, 20) + "`"; }).join(" and ") +
+            " of `autonumber` is too large to count with, so the number or step before it stays.");
+        }
       }
 
       continue;
