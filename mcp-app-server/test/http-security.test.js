@@ -275,6 +275,7 @@ function startServer(env)
         {
           port: Number(match[1]),
           output,
+          logged: function(pattern) { return logged(child, output, pattern); },
           stop: function()
           {
             return new Promise(function(done)
@@ -292,6 +293,46 @@ function startServer(env)
       clearTimeout(timer);
       reject(Object.assign(new Error("server exited with " + code + ":\n" + output.stderr), { code, output }));
     });
+  });
+}
+
+/**
+ * Resolves once the server's log has a line that matches. An answer can arrive
+ * before the log line written ahead of it, since the two come through
+ * different pipes. Rejects with the whole log if none comes within 30 seconds
+ * or the server's output ends.
+ */
+function logged(child, output, pattern)
+{
+  return new Promise(function(resolve, reject)
+  {
+    const timer = setTimeout(fail, 30000);
+
+    function finish(settle, value)
+    {
+      clearTimeout(timer);
+      child.stdout.off("data", check);
+      child.stdout.off("end", fail);
+      settle(value);
+    }
+
+    function fail()
+    {
+      finish(reject, new Error("no line in the server's log matches " + pattern + ":\n" + output.stdout));
+    }
+
+    // startServer's own listener comes first, so the chunk is in output already
+    function check()
+    {
+      if (pattern.test(output.stdout))
+      {
+        finish(resolve);
+      }
+    }
+
+    child.stdout.on("data", check);
+    child.stdout.on("end", fail);
+    check();
   });
 }
 
@@ -402,7 +443,7 @@ describe("src/index.js without a token (the default)", function()
 
     assert.equal(refused.status, 403);
     assert.match(JSON.parse(refused.body).error.message, /Origin http:\/\/evil\.example:3001 is not allowed/);
-    assert.match(server.output.stdout, /\[origin\] 403 POST \/mcp: Origin http:\/\/evil\.example:3001 is not allowed/);
+    await server.logged(/\[origin\] 403 POST \/mcp: Origin http:\/\/evil\.example:3001 is not allowed/);
   });
 
   test("refuses a Host ALLOWED_HOSTS doesn't list, as a rebound name sends", async function()
@@ -502,9 +543,13 @@ describe("src/index.js with AUTH_TOKEN_FILE", function()
     assert.equal(res.body, "ok");
   });
 
-  test("never writes the token to its output", function()
+  test("never writes the token to its output", async function()
   {
-    assert.match(server.output.stdout, /\[auth\] 401 POST \/mcp from .*: wrong token/);
+    await server.logged(/\[auth\] 401 POST \/mcp from .*: wrong token/);
+
+    // the line of one last request: all the log of those before it is read by then
+    assert.equal((await post(server.port, { Origin: "http://last.example" })).status, 403);
+    await server.logged(/\[origin\] 403 POST \/mcp: Origin http:\/\/last\.example is not allowed/);
     assert.ok(!server.output.stdout.includes(TOKEN));
     assert.ok(!server.output.stderr.includes(TOKEN));
   });
