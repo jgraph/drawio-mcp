@@ -448,10 +448,10 @@ Add the printed TXT record on the **apex** of `draw.io` (record name `@` in Clou
 gh workflow run publish-mcp-registry.yml --ref main   # -f dry_run=true checks without publishing
 ```
 
-It checks the versions, npm's `mcpName` and `server.json` before it publishes. It reads the key from the repository secret `MCP_REGISTRY_PRIVATE_KEY`, set once from the key file:
+It checks the versions, npm's `mcpName` and `server.json` before it publishes. It reads the key from the secret `MCP_REGISTRY_PRIVATE_KEY` of the GitHub environment `mcp-registry`. Set both up once: create the environment (Settings > Environments) with its deployment branches limited to `main`, then store the key there, not as a repository secret:
 
 ```bash
-gh secret set MCP_REGISTRY_PRIVATE_KEY --repo jgraph/drawio-mcp < ~/.drawio-mcp-registry-key.pem
+gh secret set MCP_REGISTRY_PRIVATE_KEY --env mcp-registry --repo jgraph/drawio-mcp < ~/.drawio-mcp-registry-key.pem
 ```
 
 By hand instead, from this directory:

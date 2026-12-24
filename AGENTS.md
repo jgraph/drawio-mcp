@@ -75,10 +75,10 @@ The release workflows need these secrets; an admin of the repository creates the
 |---|---|---|
 | `CLOUDFLARE_ACCOUNT_ID` | environments `staging` and `production` | ID of the Cloudflare account JGraph Ltd |
 | `CLOUDFLARE_API_TOKEN` | environments `staging` and `production`, a token of its own in each | Account-owned API token with the Workers role Editor on that environment's Worker only (`drawio-mcp-app-staging`, `drawio-mcp-app`); production's also with Zone > Workers Routes > Write on `draw.io` |
-| `MCP_REGISTRY_PRIVATE_KEY` | repository | The whole PEM file of the registry's DNS key (`mcp-app-server/README.md`, "Publishing to the MCP Registry") |
+| `MCP_REGISTRY_PRIVATE_KEY` | environment `mcp-registry` | The whole PEM file of the registry's DNS key (`mcp-app-server/README.md`, "Publishing to the MCP Registry") |
 | `DOCKERHUB_USER`, `DOCKERHUB_TOKEN` | repository (set) | Docker Hub account that can push to `jgraph` |
 
-Both environments allow deployments from `main` only; `production` has alderg as its only required reviewer, with "Prevent self-review" off. The npm release needs no secret.
+All three environments allow deployments from `main` only; `production` has alderg as its only required reviewer, with "Prevent self-review" off. The npm release needs no secret.
 
 ## Tests
 

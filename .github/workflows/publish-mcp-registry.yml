@@ -7,10 +7,15 @@ name: Publish to MCP Registry
 # the same cycle. The registry takes each version once, so everything that can
 # be checked is checked before the login.
 #
-# One-time setup: the repository secret MCP_REGISTRY_PRIVATE_KEY, holding the
-# whole PEM file of the Ed25519 key whose public half is in the TXT record of
-# draw.io, for example
-#   gh secret set MCP_REGISTRY_PRIVATE_KEY --repo jgraph/drawio-mcp < ~/.drawio-mcp-registry-key.pem
+# One-time setup, by an admin of the repository (Settings > Environments):
+#
+# - Environment `mcp-registry`: deployment branches limited to `main`, no
+#   reviewers. Set it up before the first run: GitHub creates an environment
+#   a job names but the repository lacks, without that limit.
+# - In it, as an environment secret (not a repository secret),
+#   MCP_REGISTRY_PRIVATE_KEY: the whole PEM file of the Ed25519 key whose
+#   public half is in the TXT record of draw.io, for example
+#   gh secret set MCP_REGISTRY_PRIVATE_KEY --env mcp-registry --repo jgraph/drawio-mcp < ~/.drawio-mcp-registry-key.pem
 
 on:
   workflow_dispatch:
@@ -38,6 +43,8 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    environment:
+      name: mcp-registry
 
     defaults:
       run:
@@ -120,7 +127,7 @@ jobs:
           PRIVATE_KEY: ${{ secrets.MCP_REGISTRY_PRIVATE_KEY }}
         run: |
           if [ -z "$PRIVATE_KEY" ]; then
-            echo "::error::The repository secret MCP_REGISTRY_PRIVATE_KEY is missing."
+            echo "::error::The environment 'mcp-registry' lacks the secret MCP_REGISTRY_PRIVATE_KEY."
             exit 1
           fi
 

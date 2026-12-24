@@ -135,6 +135,33 @@ test("only the production job deploys to production, in the environment producti
   assert.doesNotMatch(readJob(DEPLOY, "check"), /secrets\./);
 });
 
+test("the release workflows read their secrets only in jobs of an environment", function()
+{
+  assert.match(readJob(REGISTRY, "publish"), /\n {4}environment:\n {6}name: mcp-registry\n/);
+
+  [DEPLOY, REGISTRY].forEach(function(workflow)
+  {
+    const [head, jobs] = workflow.split(/^jobs:\n/m);
+
+    assert.doesNotMatch(head, /\$\{\{[^}]*\bsecrets\b/);
+
+    jobs.match(/^ {2}[\w-]+(?=:\n)/gm).forEach(function(name)
+    {
+      const job = readJob(workflow, name.trim());
+
+      assert.ok(!/\$\{\{[^}]*\bsecrets\b/.test(job) || /^ {4}environment:\n {6}name: \S+\n/m.test(job),
+        name.trim() + " reads a secret without an environment");
+    });
+  });
+
+  // the setup the workflow and the README describe puts the key there too
+  [REGISTRY, readFileSync(path.join(ROOT, "mcp-app-server/README.md"), "utf8")].forEach(function(text)
+  {
+    assert.deepEqual(text.match(/gh secret set MCP_REGISTRY_PRIVATE_KEY.*(?= <)/g),
+      ["gh secret set MCP_REGISTRY_PRIVATE_KEY --env mcp-registry --repo jgraph/drawio-mcp"]);
+  });
+});
+
 test("a production run goes on only while alderg is the environment's one required reviewer",
   { skip: spawnSync("jq", ["--version"]).status !== 0 && "needs jq" }, function()
 {
