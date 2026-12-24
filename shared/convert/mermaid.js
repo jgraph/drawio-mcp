@@ -240,8 +240,8 @@ function readConfig(text)
  * @param {string} text
  * @param {{partial?: boolean}} [options] - partial: the text is still
  *   streaming in, so a quote open at its end is a label still being written
- * @returns {{type: string, keyword: string, rest: string, joins: Array<{at: number, added: number}>, line: number, title: string, elk: boolean, themed: boolean,
- *   body: Array<{text: string, line: number}>}|{error: string}}
+ * @returns {{type: string, keyword: string, rest: string, joins: Array<{at: number, added: number}>, line: number, title: string,
+ *   titleSource: string, elk: boolean, themed: boolean, body: Array<{text: string, line: number}>}|{error: string}}
  */
 export function readHeader(text, options)
 {
@@ -250,6 +250,7 @@ export function readHeader(text, options)
   const lines = logicalLines(source, Infinity, false);
   let k = 0;
   let title = "";
+  let titleSource = "";
   let elk = false;
   let themed = false;
 
@@ -303,7 +304,8 @@ export function readHeader(text, options)
 
         if (m != null && /^\S/.test(t))
         {
-          title = plainLabel(unquote(m[1]));
+          titleSource = m[1];
+          title = plainLabel(unquote(titleSource));
         }
         else if (/^config\s*:/.test(t))
         {
@@ -359,8 +361,8 @@ export function readHeader(text, options)
   const rest = m != null ? m[2] : "";
 
   return { type: type, keyword: keyword, rest: rest,
-    joins: joinsFrom(lines[k].joins, lines[k].text.trimEnd().length - rest.length), line: at, title: title, elk: elk, themed: themed,
-    body: body };
+    joins: joinsFrom(lines[k].joins, lines[k].text.trimEnd().length - rest.length), line: at, title: title,
+    titleSource: titleSource, elk: elk, themed: themed, body: body };
 }
 
 /**
@@ -1726,6 +1728,26 @@ const CSS_COLORS = /^(aqua|aquamarine|azure|beige|bisque|black|blue|brown|coral|
 
 const PARTICIPANT_KINDS = /^(participant|actor|boundary|control|entity|database|collections|queue)$/;
 
+// Text Mermaid reads as Markdown in a sequence diagram: a Markdown string, "`…`"
+const MARKDOWN_STRING = /^\s*"`[\s\S]*`"\s*$/;
+
+/**
+ * The text of a sequence diagram's message, note, participant, block, box or
+ * title. Mermaid draws `*` and `_` there as written (`SELECT *, COUNT(*)`,
+ * `__init__()`), outside a Markdown string, whose quotes and backticks it
+ * leaves out.
+ *
+ * @param {string} text - as in the source
+ * @param {boolean} [quoted] - whether quotes around other text are left out too
+ * @returns {string}
+ */
+function sequenceText(text, quoted)
+{
+  const markdown = MARKDOWN_STRING.test(text);
+
+  return plainLabel(quoted || markdown ? unquote(text) : text, { markdown: markdown });
+}
+
 /**
  * Parses a Mermaid sequence diagram into the sequence model of sequence.js.
  *
@@ -1741,7 +1763,7 @@ export function parseSequence(head)
   const blocks = [];
   const boxes = [];
   let box = null;
-  let title = head.title;
+  let title = sequenceText(head.titleSource, true);
   // autonumber: the next message's number, and whether it is shown
   let number = 1;
   let step = 1;
@@ -1798,7 +1820,7 @@ export function parseSequence(head)
 
     if ((m = /^title\s*:?\s*(.*)$/.exec(s)) != null)
     {
-      title = plainLabel(m[1]);
+      title = sequenceText(m[1]);
       continue;
     }
 
@@ -1841,10 +1863,10 @@ export function parseSequence(head)
 
       if (as != null)
       {
-        label = plainLabel(unquote(as[2]));
+        label = sequenceText(as[2], true);
       }
 
-      const p = participant(unquote(id), label != null ? label : plainLabel(unquote(id)), kind, st.line);
+      const p = participant(unquote(id), label != null ? label : sequenceText(id, true), kind, st.line);
 
       if (m[1] != null)
       {
@@ -1867,7 +1889,7 @@ export function parseSequence(head)
       const c = /^(rgba?\([^)]*\)|hsla?\([^)]*\)|#[0-9a-f]{3,8}\b|transparent\b|[a-z]+(?=\s|$))\s*(.*)$/i.exec(rest);
       const isColor = c != null && (/^(rgb|hsl|#|transparent)/i.test(c[1]) || CSS_COLORS.test(c[1]));
 
-      box = { color: isColor ? (c[1].toLowerCase() === "transparent" ? "" : c[1]) : "", label: plainLabel(isColor ? c[2] : rest),
+      box = { color: isColor ? (c[1].toLowerCase() === "transparent" ? "" : c[1]) : "", label: sequenceText(isColor ? c[2] : rest),
         members: [], line: st.line };
       boxes.push(box);
       continue;
@@ -1898,7 +1920,7 @@ export function parseSequence(head)
         }
       });
 
-      events.push({ type: "note", side: m[1].toLowerCase().split(" ")[0], ids: ids, text: plainLabel(m[3]), line: st.line });
+      events.push({ type: "note", side: m[1].toLowerCase().split(" ")[0], ids: ids, text: sequenceText(m[3]), line: st.line });
       continue;
     }
 
@@ -1907,7 +1929,7 @@ export function parseSequence(head)
       const b = { kind: m[1], line: st.line, raw: st.raw };
 
       blocks.push(b);
-      events.push({ type: "start", kind: m[1], label: m[1] === "rect" ? "" : plainLabel(m[2]),
+      events.push({ type: "start", kind: m[1], label: m[1] === "rect" ? "" : sequenceText(m[2]),
         color: m[1] === "rect" ? m[2].trim() : "", line: st.line });
       continue;
     }
@@ -1920,7 +1942,7 @@ export function parseSequence(head)
           "put it between `alt …` and its `end`.") };
       }
 
-      events.push({ type: "else", label: plainLabel(m[2]), line: st.line });
+      events.push({ type: "else", label: sequenceText(m[2]), line: st.line });
       continue;
     }
 
@@ -1986,7 +2008,7 @@ export function parseSequence(head)
       }
 
       events.push({
-        type: "message", from: from, to: to, label: plainLabel(m[5] != null ? m[5] : ""),
+        type: "message", from: from, to: to, label: sequenceText(m[5] != null ? m[5] : ""),
         dotted: arrow.indexOf("--") >= 0,
         head: /x$/.test(arrow) ? "cross" : (/\)$/.test(arrow) ? "async" : (/>>$/.test(arrow) ? "block" : "none")),
         both: arrow.startsWith("<<"), number: numbered ? number : null,
