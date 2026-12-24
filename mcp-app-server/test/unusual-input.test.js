@@ -1281,6 +1281,51 @@ test("a PlantUML message from a participant called Scale, Hide or Show is drawn,
   assert.ok(elapsed < 5000, "took " + elapsed + " ms");
 });
 
+test("a PlantUML message from a participant whose name is or starts with a command word is drawn, the commands are not", async function()
+{
+  for (const name of ["Showcase", "Scaler", "Hideout", "Newpage", "Newpages", "Skinparam", "Skinparams", "Allowmixing", "Captions",
+    "Mainframes", "Scale.Unit", "Legend.Api", "Title.Page", "Showbox", "Show_1", "Scale\u00e9", "showcase", "newpage", "skinparam"])
+  {
+    for (const arrow of [" -> ", "->", " --> ", "-->", " <- ", "<-", " ->> ", " -[#red]> ", "-[#red]>"])
+    {
+      const line = name + arrow + "Api : get";
+      const result = await convertSource("plantuml", "@startuml\n" + line + "\nApi --> " + name + " : ok\n@enduml");
+
+      assert.equal(result.type, "sequence", line + ": " + result.error);
+      assert.match(result.xml, /value="get"/, line);
+      assert.ok(result.xml.indexOf("value=\"" + name + "\"") >= 0, line);
+      assert.equal(result.stats.nodes, 2, line);
+      assert.equal(result.stats.edges, 2, line);
+      assert.deepEqual(result.warnings, [], line);
+    }
+  }
+
+  // the commands stay out of the drawing, named in the warning
+  for (const command of ["newpage", "newpage Second part", "newpage A -> B : no", "newpage - Login", "skinparam monochrome true",
+    "skinparam ArrowColor #red", "skinparam sequence {\n  ArrowColor red\n}", "skinparam sequenceArrow<<a-b>> red", "allowmixing",
+    "caption Figure 1 -> 2", "mainframe sd login", "scale 1.5", "hide footbox", "show footbox", "legend\nShowcase -> Api : no\nend legend"])
+  {
+    const result = await convertSource("plantuml", "@startuml\n" + command + "\nA -> B : yes\n@enduml");
+
+    assert.equal(result.type, "sequence", command + ": " + result.error);
+    assert.equal(result.stats.nodes, 2, command);
+    assert.equal(result.stats.edges, 1, command);
+    assert.match(result.warnings.join(" "), new RegExp("Not drawn: " + /^\w+/.exec(command)[0]), command);
+  }
+
+  // a name without end is read at once
+  const start = Date.now();
+
+  for (const run of ["a", ".", ".a", "o.", "x", "a-", "-a", "o->", "_"])
+  {
+    await convertSource("plantuml", "@startuml\nA -> B : yes\nShow" + run.repeat(20000) + " b c\nTitle" + run.repeat(20000) + "\n@enduml");
+  }
+
+  const elapsed = Date.now() - start;
+
+  assert.ok(elapsed < 5000, "took " + elapsed + " ms");
+});
+
 test("PlantUML lines with a long run of dashes and a Unicode line separator convert in seconds", function()
 {
   const inputs = [];
