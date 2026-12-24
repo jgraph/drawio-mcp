@@ -1809,8 +1809,9 @@ export function parseSequence(head)
 
       if (m[1] != null)
       {
+        // Mermaid passes over a 0: the number or step before it stays
         number = Number(m[1]) || number;
-        step = Number(m[2]) || 1;
+        step = (m[2] != null) ? Number(m[2]) || step : 1;
       }
 
       continue;

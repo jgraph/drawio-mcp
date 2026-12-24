@@ -336,7 +336,7 @@ async function messageLabels(format, lines)
 
   assert.equal(r.type, "sequence", r.error);
 
-  return (r.xml.match(/value="(?:[\d.]+\. )?m\d"/g) || []).map(function(v) { return v.slice(7, -1); });
+  return (r.xml.match(/value="(?:[\d.;/-]+\. )?m\d"/g) || []).map(function(v) { return v.slice(7, -1); });
 }
 
 test("a Mermaid autonumber takes its start and step, and counts from its line on", async function()
@@ -346,6 +346,14 @@ test("a Mermaid autonumber takes its start and step, and counts from its line on
   assert.deepEqual(await messageLabels("mermaid", ["sequenceDiagram", " A->>B: m1", " autonumber", " B-->>A: m2",
     " autonumber 1", " A->>B: m3", " autonumber 1.5 0.1", " B-->>A: m4", " A->>B: m5"]),
     ["m1", "2. m2", "1. m3", "1.5. m4", "1.6. m5"]);
+});
+
+test("a Mermaid autonumber passes over a start or step of 0", async function()
+{
+  // the numbers Mermaid 11 and 13 draw
+  assert.deepEqual(await messageLabels("mermaid", ["sequenceDiagram", " autonumber 10 5", " A->>B: m1",
+    " autonumber 30 0", " A->>B: m2", " A->>B: m3", " autonumber 0 2", " A->>B: m4", " A->>B: m5", " autonumber 0",
+    " A->>B: m6", " A->>B: m7"]), ["10. m1", "30. m2", "35. m3", "40. m4", "42. m5", "44. m6", "45. m7"]);
 });
 
 // ── PlantUML ──
@@ -379,6 +387,19 @@ test("a PlantUML autonumber stops, resumes and restarts from its line on", async
     ["m1", "1. m2", "2. m3", "m4", "3. m5", "4. m6", "14. m7", "40. m8", "42. m9"]);
   assert.deepEqual(await messageLabels("plantuml", ["@startuml", "autonumber 5 3", "A -> B : m1", "autonumber",
     "A -> B : m2", "A -> B : m3", "autonumber stop", "A -> B : m4", "@enduml"]), ["5. m1", "1. m2", "2. m3", "m4"]);
+});
+
+test("a PlantUML autonumber counts in parts, and inc raises one of them", async function()
+{
+  // the numbers PlantUML itself gives these lines
+  assert.deepEqual(await messageLabels("plantuml", ["@startuml", "autonumber 1.1.1", "A -> B : m1", "A -> B : m2",
+    "autonumber inc A", "A -> B : m3", "autonumber inc B", "A -> B : m4", "autonumber inc", "A -> B : m5",
+    "autonumber 2;3 4", "A -> B : m6", "A -> B : m7", "autonumber 1-2/3", "A -> B : m8", "@enduml"]),
+    ["1.1.1. m1", "1.1.2. m2", "2.1.1. m3", "2.2.1. m4", "2.3.1. m5", "2;3. m6", "2;7. m7", "1-2/3. m8"]);
+  assert.deepEqual(await messageLabels("plantuml", ["@startuml", "autonumber 5 3", "A -> B : m1", "autonumber inc",
+    "A -> B : m2", "autonumber stop", "autonumber inc A", "A -> B : m3", "autonumber resume", "A -> B : m4",
+    "autonumber 5 0", "A -> B : m5", "A -> B : m6", "@enduml"]),
+    ["5. m1", "9. m2", "m3", "13. m4", "5. m5", "5. m6"]);
 });
 
 test("a PlantUML activity diagram becomes a flowchart with lanes, decisions and fork bars", async function()

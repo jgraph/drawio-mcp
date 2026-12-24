@@ -598,6 +598,11 @@ function label(s)
 
 // ─── Sequence diagrams ──────────────────────────────────────────────────────
 
+// `autonumber 1.1.1 5`: the start, whose parts may have any signs between them,
+// and the step. Both are kept short, as every message repeats the number.
+const AUTONUMBER_START = /^\d{1,9}(?:[^\p{L}\p{N}\s"]{1,3}\d{1,9}){0,9}$/u;
+const AUTONUMBER_STEP = /^\d{1,9}$/;
+
 /**
  * Parses the lines of a PlantUML sequence diagram into the model of
  * sequence.js.
@@ -628,8 +633,9 @@ function parseSequence(lines, partial)
 
   let box = null;
   let title = "";
-  // autonumber: the next message's number, and whether it is shown
-  let number = 1;
+  // autonumber: the next message's number, its parts and what stands between
+  // them (`1.1.1`: digits at the even places), and whether it is shown
+  let number = [1];
   let step = 1;
   let numbered = false;
   let autoactivate = false;
@@ -639,14 +645,14 @@ function parseSequence(lines, partial)
   // the number of the message written next, null while they are off
   function nextNumber()
   {
-    const n = number;
-
     if (!numbered)
     {
       return null;
     }
 
-    number += step;
+    const n = number.join("");
+
+    number[number.length - 1] += step;
 
     return n;
   }
@@ -798,17 +804,38 @@ function parseSequence(lines, partial)
         continue;
       }
 
+      if (/^inc$/i.test(words[0]))
+      {
+        // one part up, the ones after it back to 1: the part before the last,
+        // or the one a letter names (A is the first)
+        const part = /^[a-z]$/i.test(words[1] || "") ? 2 * (words[1].toLowerCase().charCodeAt(0) - 97) :
+          Math.max(0, number.length - 3);
+
+        if (part < number.length)
+        {
+          number = number.map(function(n, i) { return (i === part) ? n + 1 : (i > part && i % 2 === 0 ? 1 : n); });
+        }
+
+        continue;
+      }
+
       numbered = true;
 
       if (/^resume$/i.test(words[0]))
       {
         // on from the last number, by the same step unless it names another
-        step = /^\d+$/.test(words[1] || "") ? Number(words[1]) : step;
+        step = AUTONUMBER_STEP.test(words[1] || "") ? Number(words[1]) : step;
       }
       else
       {
-        number = /^\d+$/.test(words[0]) ? Number(words[0]) : 1;
-        step = /^\d+$/.test(words[1] || "") ? Number(words[1]) : 1;
+        number = AUTONUMBER_START.test(words[0]) ?
+          words[0].split(/(\d+)/).slice(1, -1).map(function(n, i) { return (i % 2 === 0) ? Number(n) : n; }) : [1];
+        step = AUTONUMBER_STEP.test(words[1] || "") ? Number(words[1]) : 1;
+
+        if (words[0] !== "" && !words[0].startsWith('"') && !AUTONUMBER_START.test(words[0]))
+        {
+          ignored.add("the start of an autonumber line (it counts from 1)");
+        }
       }
 
       if (/"/.test(m[1]))

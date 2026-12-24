@@ -579,6 +579,45 @@ test("Mermaid labels of thousands of line breaks convert in seconds", function()
   });
 });
 
+test("an autonumber line that isn't a number, or a very long one, stays out of the messages", async function()
+{
+  const long = "1.".repeat(20000) + "1";
+  const first = [long, "9".repeat(5000), "foo", "__proto__", "-5", "1..", "1<b>2", "1\"2"];
+
+  for (const start of first)
+  {
+    const result = await convertSource("plantuml", "@startuml\nautonumber " + start + "\nA -> B : x\nA -> B : y\n@enduml");
+
+    assert.equal(result.type, "sequence", start.slice(0, 20) + ": " + result.error);
+    assert.equal(wellFormedError(result.xml), null, start.slice(0, 20));
+    assert.match(result.xml, /value="1\. x"[\s\S]*value="2\. y"/, start.slice(0, 20));
+    assert.match(result.warnings.join("\n"), /the start of an autonumber line/, start.slice(0, 20));
+  }
+
+  // signs that XML and HTML read, between the parts
+  const signs = await convertSource("plantuml", "@startuml\nautonumber 1<2&3\nA -> B : x\n@enduml");
+
+  assert.equal(wellFormedError(signs.xml), null);
+  assert.match(signs.xml, /value="1&amp;lt;2&amp;amp;3\. x"/);
+
+  // parts that aren't there, and a line before any number
+  const parts = await convertSource("plantuml", "@startuml\nautonumber inc\nautonumber inc Z\nautonumber resume\n" +
+    "A -> B : x\nautonumber inc é\nA -> B : y\n@enduml");
+
+  assert.equal(parts.type, "sequence", parts.error);
+  assert.doesNotMatch(parts.xml, /NaN|undefined|null/);
+
+  for (const start of ["9".repeat(4000), "foo", "off 5", "0 0", "1e9", "-5 -5", "__proto__"])
+  {
+    const result = await convertSource("mermaid", "sequenceDiagram\n autonumber " + start + "\n A->>B: x\n A->>B: y");
+
+    assert.equal(result.type, "sequence", start.slice(0, 20) + ": " + result.error);
+    assert.equal(wellFormedError(result.xml), null, start.slice(0, 20));
+    assert.doesNotMatch(result.xml, /NaN|undefined|null/, start.slice(0, 20));
+    assert.ok(result.xml.length < 20000, start.slice(0, 20));
+  }
+});
+
 test("thousands of lines between the same two shapes, or of dividers, convert in seconds", function()
 {
   const results = createDiagramsAlone(
