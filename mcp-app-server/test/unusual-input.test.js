@@ -547,6 +547,155 @@ test("a PlantUML element named like a line with a text keeps its family", async 
   }
 });
 
+test("a PlantUML link from an element named like a title or a partition tells the family", async function()
+{
+  for (const name of ["Title", "Caption", "Header", "Footer", "Mainframe", "Partition"])
+  {
+    for (const link of [" <|-- Book", " --|> Base", " \"1\" *-- \"n\" Item", " }o--o{ User"])
+    {
+      const result = await convertSource("plantuml", "@startuml\n" + name + link + "\n@enduml");
+
+      assert.equal(result.error, undefined, name + link);
+      assert.equal(result.type, "class", name + link);
+    }
+
+    // a long name, a color or activation marks after the arrow
+    for (const link of [" -> \"Web server\" : x", " -[#red]> S ++ #005500 : x", " ->> S #red : x", " <- S"])
+    {
+      const result = await convertSource("plantuml", "@startuml\n" + name + link + "\nS -> T : y\n@enduml");
+
+      assert.equal(result.type, "sequence", name + link + ": " + result.error);
+      assert.equal(result.stats.edges, 2, name + link);
+    }
+
+    // the messages are drawn, both to and from the participant of that name
+    const result = await convertSource("plantuml", "@startuml\n" + name + " -> Server : GET\nServer --> " + name + " : 200\n@enduml");
+
+    assert.equal(result.type, "sequence", name + ": " + result.error);
+    assert.equal(result.stats.nodes, 2, name);
+    assert.equal(result.stats.edges, 2, name);
+    assert.deepEqual(result.warnings, [], name);
+  }
+
+  // a dash or an arrow later in the text makes no link of a title
+  for (const text of ["title - Login -> home", "title Login -> home", "header -- v2 --", "caption: -> next",
+    "title - see o-- it", "title x-ray o-- x", "title ... or o-- x", "title .NET -- the o-- link", "title -> see o-- x",
+    "left header - see --|> x"])
+  {
+    const result = await convertSource("plantuml", "@startuml\n" + text + "\nA -> B : x\n@enduml");
+
+    assert.equal(result.type, "sequence", text + ": " + result.error);
+    assert.equal(result.stats.nodes, 2, text);
+    assert.equal(result.stats.edges, 1, text);
+  }
+});
+
+test("a PlantUML link from a dotted name that starts with a group word tells the family", async function()
+{
+  for (const name of ["Group.User", "Loop.Item", "Box.Lid", "Alt-Key", "Return.Slip"])
+  {
+    for (const link of [" <|-- Group.Admin", " *-- Item", " }o--o{ User"])
+    {
+      const result = await convertSource("plantuml", "@startuml\n" + name + link + "\n@enduml");
+
+      assert.equal(result.fallback, true, name + link + ": " + result.type + " " + result.error);
+      assert.equal(result.type, "class", name + link);
+    }
+  }
+
+  // a dash apart from the word starts its text
+  const result = await convertSource("plantuml", "@startuml\nloop - 10 times o-- x\nA -> B : x\nend\n@enduml");
+
+  assert.equal(result.type, "sequence", result.error);
+  assert.equal(result.stats.edges, 1);
+});
+
+test("a PlantUML title or partition of a dash and one word stays a text", async function()
+{
+  for (const word of ["title", "caption", "header", "footer", "mainframe", "left header", "partition"])
+  {
+    for (const text of [" - (draft)", " -- (internal)", " .. (v2)", " - [draft]", " .NET", " - Login : (draft)"])
+    {
+      const line = word + text;
+      const activity = await convertSource("plantuml", "@startuml\n" + line + (word === "partition" ? "\n:x;" : "\nstart\n:x;") +
+        "\nstop\n@enduml");
+
+      assert.equal(activity.type, "activity", line + ": " + activity.error);
+      assert.notEqual(activity.fallback, true, line);
+
+      if (word !== "partition")
+      {
+        const result = await convertSource("plantuml", "@startuml\n" + line + "\nA -> B : x\n@enduml");
+
+        assert.equal(result.type, "sequence", line + ": " + result.error);
+        assert.equal(result.stats.nodes, 2, line);
+        assert.equal(result.stats.edges, 1, line);
+      }
+    }
+  }
+});
+
+test("PlantUML lines that start like a link and don't end as one are read in seconds", async function()
+{
+  const start = Date.now();
+
+  for (const word of ["title", "partition", "group", "Header"])
+  {
+    for (const part of ["-", ".", "-a", "- ", "\"", "o", "|", "{", "(", "[", "-[", ":", "--++", "-- a ", " "])
+    {
+      await convertSource("plantuml", "@startuml\n" + word + " --" + part.repeat(Math.floor(60000 / part.length)) + " a b\nA -> B : x\n@enduml");
+    }
+  }
+
+  assert.ok(Date.now() - start < 10000, (Date.now() - start) + " ms");
+});
+
+test("PlantUML gaps joined by the comments between them are read in seconds", function()
+{
+  const gap = "/'x'/        ".repeat(3000);
+  const inputs = ["title " + gap + "... Loading", "caption " + gap + "... Loading", "foo " + gap + "bar", "participant A " + gap + "as " + gap + "B x",
+    "activate A" + gap + "x", "== a" + gap + "b ==", "... a" + gap + "b ...", "ref over A" + gap + "b : x"].map(function(line)
+  {
+    return { plantuml: "@startuml\nA -> B : x\n" + line + "\n@enduml" };
+  });
+
+  // each line on its own takes a second or more where its gap stays as wide as it is
+  createDiagramsAlone(inputs, 5000).forEach(function(result, i)
+  {
+    assert.equal(result.isError, false, inputs[i].plantuml.substring(0, 40) + ": " + result.text.substring(0, 300));
+  });
+});
+
+test("PlantUML names that differ only in a gap with a comment in it stay two", async function()
+{
+  const wide = " ".repeat(6);
+  const result = await convertSource("plantuml", "@startuml\n" +
+    "\"A" + wide + "/' x '/" + wide + "B\" -> \"A" + wide + "/' x '/" + wide + " B\" : x\n@enduml");
+
+  assert.equal(result.error, undefined);
+  assert.equal(result.stats.nodes, 2);
+});
+
+test("a PlantUML relation with crow's feet from an entity named like a group goes to the viewer", async function()
+{
+  for (const name of ["Group", "Box", "Loop", "Title", "Partition"])
+  {
+    for (const link of ["}o--o{", "|o--o{", "}o--||", "|o--||", "||--o{", "}|--o{", "<|--", "*--", "o--"])
+    {
+      const line = name + " " + link + " User";
+      const result = await convertSource("plantuml", "@startuml\nentity " + name + " {\n}\nentity User {\n}\n" + line + "\n@enduml");
+
+      assert.equal(result.fallback, true, line + ": " + result.type + " " + result.error);
+      assert.equal(result.type, "class", line);
+    }
+
+    // also from one of its fields
+    const field = await convertSource("plantuml", "@startuml\nentity " + name + " {\n}\nentity User {\n}\n" + name + "::id }o--|| User::id\n@enduml");
+
+    assert.equal(field.type, "class", name + "::id: " + field.error);
+  }
+});
+
 test("Mermaid labels of thousands of line breaks convert in seconds", function()
 {
   const breaks = "\n".repeat(4900);
@@ -607,14 +756,20 @@ test("an autonumber line that isn't a number, or a very long one, stays out of t
   assert.equal(parts.type, "sequence", parts.error);
   assert.doesNotMatch(parts.xml, /NaN|undefined|null/);
 
-  for (const start of ["9".repeat(4000), "foo", "off 5", "0 0", "1e9", "-5 -5", "__proto__"])
+  for (const start of ["9".repeat(4000), "1 " + "9".repeat(4000), "foo", "off 5", "0 0", "1e9", "-5 -5", "__proto__"])
   {
     const result = await convertSource("mermaid", "sequenceDiagram\n autonumber " + start + "\n A->>B: x\n A->>B: y");
 
     assert.equal(result.type, "sequence", start.slice(0, 20) + ": " + result.error);
     assert.equal(wellFormedError(result.xml), null, start.slice(0, 20));
-    assert.doesNotMatch(result.xml, /NaN|undefined|null/, start.slice(0, 20));
+    assert.doesNotMatch(result.xml, /NaN|undefined|null|Infinity/, start.slice(0, 20));
     assert.ok(result.xml.length < 20000, start.slice(0, 20));
+
+    if (start !== "0 0")
+    {
+      // a warning says why the line changes nothing
+      assert.match(result.warnings.join("\n"), /autonumber/, start.slice(0, 20));
+    }
   }
 });
 
@@ -649,28 +804,38 @@ function lines(count, line)
   return Array.from({ length: count }, function(_, i) { return line(i); }).join("\n") + "\n";
 }
 
+function links(count, link)
+{
+  return Array.from({ length: count }, function(_, i) { return link(i); });
+}
+
 [
   ["fifteen thousand separate boxes", 15000, { mermaid: "flowchart TD\n" + lines(15000, function(i) { return "n" + i; }) }],
   ["fifteen thousand separate boxes in a subgraph", 15001,
     { mermaid: "flowchart TD\nsubgraph g\n" + lines(15000, function(i) { return "n" + i; }) + "end\n" }],
   ["a CSV flow of eleven thousand boxes after one", 11001,
     { csv: "# label: %id%\n# identity: id\n# layout: verticalflow\n# connect: {\"from\":\"to\",\"to\":\"id\"}\nid,to\na,\n" +
-      lines(11000, function(i) { return "b" + i + ",a"; }) }],
+      lines(11000, function(i) { return "b" + i + ",a"; }) },
+    links(11000, function(i) { return "b" + i + ">a"; })],
   ["fifteen thousand tables without columns", 15000,
     { mermaid: "erDiagram\n" + lines(15000, function(i) { return "T" + i; }) }],
   ["six thousand separate tables", 6000,
     { mermaid: "erDiagram\n" + lines(6000, function(i) { return "T" + i + "{\nint a\n}"; }) }],
   ["six thousand tables with two relations", 6000,
-    { mermaid: "erDiagram\n" + lines(6000, function(i) { return "T" + i + "{\nint a\n}"; }) + "T0||--o{T1:x\nT5||--o{T900:y\n" }],
+    { mermaid: "erDiagram\n" + lines(6000, function(i) { return "T" + i + "{\nint a\n}"; }) + "T0||--o{T1:x\nT5||--o{T900:y\n" },
+    ["T0>T1", "T5>T900"]],
   ["ten thousand tables in pairs", 10000,
-    { mermaid: "erDiagram\n" + lines(5000, function(i) { return "A" + i + "||--o{B" + i + ":x"; }) }],
+    { mermaid: "erDiagram\n" + lines(5000, function(i) { return "A" + i + "||--o{B" + i + ":x"; }) },
+    links(5000, function(i) { return "A" + i + ">B" + i; })],
   ["six thousand tables related to one", 6001,
-    { mermaid: "erDiagram\n" + lines(6000, function(i) { return "A||--o{B" + i + ":x"; }) }],
+    { mermaid: "erDiagram\n" + lines(6000, function(i) { return "A||--o{B" + i + ":x"; }) },
+    links(6000, function(i) { return "A>B" + i; })],
   ["a hundred and fifty tables with one relation", 150,
-    { mermaid: "erDiagram\n" + lines(150, function(i) { return "T" + i + "{\n" + "int id\n".repeat(1 + i * 7 % 5) + "}"; }) + "T0||--o{T1:x\n" }]
+    { mermaid: "erDiagram\n" + lines(150, function(i) { return "T" + i + "{\n" + "int id\n".repeat(1 + i * 7 % 5) + "}"; }) + "T0||--o{T1:x\n" },
+    ["T0.id>T1"]]
 ].forEach(function(sample)
 {
-  test(sample[0] + " convert in seconds, each at a place of its own", function()
+  test(sample[0] + " convert in seconds, each at a place of its own, with every link", function()
   {
     const [result] = createDiagramsAlone([sample[2]], 20000);
 
@@ -681,6 +846,18 @@ function lines(count, line)
 
     assert.equal(boxes.length, sample[1]);
     assert.equal(new Set(boxes).size, boxes.length);
+
+    // every link is there, from its box to the other
+    const found = (result.xml.match(/<mxCell [^>]*\bedge="1"[^>]*>/g) || []).map(function(c)
+    {
+      return (/ source="([^"]*)"/.exec(c) || [])[1] + ">" + (/ target="([^"]*)"/.exec(c) || [])[1];
+    });
+
+    const expected = sample[3] || [];
+    const unique = new Set(found);
+
+    assert.equal(found.length, expected.length);
+    assert.deepEqual(expected.filter(function(l) { return !unique.has(l); }).slice(0, 5), []);
   });
 });
 
@@ -961,4 +1138,77 @@ test("generated diagrams with broken parents, odd values and cuts come back at o
       assert.deepEqual(cellsInRings(result.xml), [], label);
     }
   });
+});
+
+test("a PlantUML entity diagram whose relations have a bar or crow's feet at both ends goes to the viewer", async function()
+{
+  for (const name of ["Team", "Group", "Repeat"])
+  {
+    for (const link of ["||--|{", "}|..|{", "}|--||", "||..||", "||-up-|{", "}|-[#red]-||", "|o..o|"])
+    {
+      const line = name + " " + link + " User";
+      const result = await convertSource("plantuml", "@startuml\nentity " + name + " {\n}\nentity User {\n}\n" + line + "\n@enduml");
+
+      assert.equal(result.fallback, true, line + ": " + result.type + " " + result.error);
+      assert.equal(result.type, "class", line);
+    }
+  }
+
+  // a divider, a message to a lifeline's edge and text with such marks stay a sequence
+  const result = await convertSource("plantuml", "@startuml\ntitle A ||--|{ B\nentity A\nA -> B : x ||--|{ y\n||45||\n== }|--|| ==\nB ->] : z\nA ->x B : y\n@enduml");
+
+  assert.equal(result.type, "sequence", result.error);
+});
+
+test("a PlantUML partition line of any length is read as quickly as any other, its color kept", async function()
+{
+  const start = Date.now();
+  const long = await convertSource("plantuml", "@startuml\nstart\npartition " + "&#".repeat(40000) + " a b\n:x;\n}\nstop\n@enduml");
+  const elapsed = Date.now() - start;
+
+  assert.ok(elapsed < 3000, "took " + elapsed + " ms");
+  assert.equal(long.type, "activity", long.error);
+
+  for (const line of ["partition \"In put\" #LightBlue {", "partition #LightBlue \"In put\" {", "partition In put #LightBlue{"])
+  {
+    const result = await convertSource("plantuml", "@startuml\nstart\n" + line + "\n:x;\n}\nstop\n@enduml");
+
+    assert.match(result.xml, /value="In put"[^>]*fillColor=#ADD8E6/, line);
+  }
+});
+
+test("PlantUML lines with a long run of dashes and a Unicode line separator convert in seconds", function()
+{
+  const inputs = [];
+
+  ["title", "header", "A"].forEach(function(name)
+  {
+    ["\u2028", "\u2029"].forEach(function(separator)
+    {
+      inputs.push({ plantuml: "@startuml\n" + name + " -> B : ok " + "-".repeat(20000) + "y" + separator + "z\n@enduml" });
+    });
+  });
+
+  createDiagramsAlone(inputs, 20000).forEach(function(result)
+  {
+    assert.equal(result.isError, false, result.text.substring(0, 300));
+    assert.equal(wellFormedError(result.xml), null);
+    assert.match(result.xml, /value="ok -+y z"/);
+  });
+});
+
+test("a Unicode line separator in a PlantUML title, message or note reads as a space", async function()
+{
+  for (const separator of ["\u2028", "\u2029"])
+  {
+    const result = await convertSource("plantuml", "@startuml\ntitle One" + separator + "two\nA -> B : three" + separator +
+      "four\nnote left : five" + separator + "six\n@enduml");
+
+    assert.equal(result.type, "sequence", result.error);
+    assert.deepEqual(result.warnings, []);
+    ["One two", "three four", "five six"].forEach(function(text)
+    {
+      assert.ok(result.xml.indexOf("value=\"" + text + "\"") >= 0, "no label " + text);
+    });
+  }
 });

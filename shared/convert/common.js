@@ -38,7 +38,7 @@ export function shorten(s, max)
 // statement may have. A converter matches a statement as a whole, so what it
 // does with one can grow faster than its length; nothing a diagram shows
 // needs more.
-const MAX_GAP = 8;
+export const MAX_GAP = 8;
 const MAX_STATEMENT = 5000;
 
 /**

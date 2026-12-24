@@ -23,6 +23,7 @@ import { describeTool as describeSemanticTool, describeSchema as describeSemanti
 import { readList as readSemanticList, typeName as semanticTypeName, fieldText as semanticFieldText } from "../../shared/semantic/spec.js";
 import { convertSource, serverConverts, typeName, FORMATS as CONVERT_FORMATS } from "../../shared/convert/index.js";
 import { describeSelection, fitSelection } from "../../shared/selection.js";
+import { createRouteChoice } from "../../shared/route-choice.js";
 import { wellFormedError } from "../../shared/xml-check.js";
 import pkg from "../package.json" with { type: "json" };
 
@@ -1066,6 +1067,9 @@ ${sourceArgument.toString()}
 // get_editor_selection describes them (shared/selection.js)
 ${describeSelection.toString()}
 ${fitSelection.toString()}
+
+// The choice between two routings of the libavoid pass (shared/route-choice.js)
+${createRouteChoice.toString()}
 
 // Table rows (rows="PK id|…") and role styles (role=step, …) expanded into
 // draw.io cells and styles, as the server does (shared/diagram-shorthand.js),
@@ -6648,21 +6652,14 @@ function libavoidRoutesEdge(style)
 }
 
 /**
- * Whether a single candidate pin sits off its side's middle.
+ * Whether a connection point sits off its side's middle.
  *
- * @param {Array<{x:number,y:number}>} pins
+ * @param {{x:number,y:number}|null} pin
  * @returns {boolean}
  */
-function libavoidOffMidPin(pins)
+function libavoidOffMidPin(pin)
 {
-  if (pins == null || pins.length != 1)
-  {
-    return false;
-  }
-
-  var p = pins[0];
-
-  return (p.y == 0 || p.y == 1) ? p.x != 0.5 : p.y != 0.5;
+  return pin != null && ((pin.y == 0 || pin.y == 1) ? pin.x != 0.5 : pin.y != 0.5);
 }
 
 /**
@@ -6821,7 +6818,8 @@ function libavoidFacingPins(sb, tb, vertices, sid, tid)
 // side and the label box in absolute model coordinates, placed relative to
 // the vertex bounds b. The core then routes around the label and ends edges
 // on that side at its far edge, where draw.io ends them. null for other
-// vertices, and with a viewer from before labelPerimeter.
+// vertices, for a label box out of the core's range, and with a viewer from
+// before labelPerimeter.
 function libavoidOutsideLabel(graph, cell, b)
 {
   var view = graph.view;
@@ -6842,11 +6840,20 @@ function libavoidOutsideLabel(graph, cell, b)
   var bb = state.text.boundingBox;
   var sc = view.scale;
 
-  return { side: (side == mxConstants.DIRECTION_SOUTH) ? 'S' :
+  var label = { side: (side == mxConstants.DIRECTION_SOUTH) ? 'S' :
     ((side == mxConstants.DIRECTION_NORTH) ? 'N' :
     ((side == mxConstants.DIRECTION_EAST) ? 'E' : 'W')),
     x: b.x + (bb.x - state.x) / sc, y: b.y + (bb.y - state.y) / sc,
     w: bb.width / sc, h: bb.height / sc };
+
+  // The core grows the shape over the label, but checks only the shape itself
+  // against its range (AvoidRouting.maxCoordinate). Written so that NaN fails.
+  var inRange = [label.x, label.y, label.w, label.h].every(function(value)
+  {
+    return Math.abs(value) <= 1e9;
+  });
+
+  return inRange ? label : null;
 }
 
 function routeWithLibavoid(graph, Avoid)
@@ -6857,7 +6864,7 @@ function routeWithLibavoid(graph, Avoid)
   // Extract obstacles + edges in absolute model coordinates.
   var vertices = [];
   var edges = [];
-  var edgeCells = {};
+  var edgeCells = Object.create(null);
 
   for (id in model.cells)
   {
@@ -6911,7 +6918,7 @@ function routeWithLibavoid(graph, Avoid)
 
   // Floating ends use the sides that face the other end (see
   // libavoidFacingPins); needs every vertex's bounds, so after the loop
-  var boundsById = {};
+  var boundsById = Object.create(null);
 
   for (var i = 0; i < vertices.length; i++)
   {
@@ -6941,36 +6948,188 @@ function routeWithLibavoid(graph, Avoid)
     }
   }
 
-  var routes = AvoidRouting.computeRoutes(Avoid, vertices, edges,
-    { nudgeShapeSegments: true });
-  var edgeById = {};
+  // What the author wrote: every attempt below starts from it
+  var written = Object.create(null);
 
-  for (var i = 0; i < edges.length; i++)
+  for (id in edgeCells)
   {
-    edgeById[edges[i].id] = edges[i];
+    written[id] = { style: model.getStyle(edgeCells[id]) || '', geometry: model.getGeometry(edgeCells[id]) };
   }
 
-  var routedIds = Object.keys(routes);
-  if (routedIds.length === 0) return false;
+  var choice = createRouteChoice();
+  var routed = 0;
+  var touched = false;
+  var drawnPins;
+  var firstRouted = [];
 
-  // Write the routes back. We keep orthogonalEdgeStyle (libavoid is already
-  // orthogonal) so the segments stay draggable in the draw.io editor, and tag
-  // each edge with libavoidRouting=1 (plus the editor's paired rounded/
-  // orthogonalLoop/jettySize defaults) so that if the diagram is opened in the
-  // full editor and a shape is later moved, the edge re-routes live via libavoid
-  // instead of reverting to the basic router. The flag is inert in this inline
-  // viewer (no libavoid extension) — the baked waypoints render as-is, so there
-  // is no shift on open. We leave the endpoints FLOATING — every route meets a
-  // shape at a side midpoint, which is where a floating orthogonal endpoint
-  // connects anyway. The helper's waypoints are absolute; convert to the edge's
-  // parent frame.
+  // Routes the edges and writes the routes, with the connection points in
+  // pins for the ends the author left open, or with the candidates above for
+  // null. Returns what the view then shows (libavoidScene), or null, with
+  // nothing written, where the pins cost an edge the route it has without.
+  function draw(pins)
+  {
+    var solve = [];
+    var pinned = Object.create(null);
+
+    drawnPins = undefined;
+
+    for (var i = 0; i < edges.length; i++)
+    {
+      var e = edges[i];
+      var own = (pins != null) ? pins[e.id] : null;
+
+      pinned[e.id] = e;
+
+      if (own != null)
+      {
+        pinned[e.id] = Object.assign({}, e);
+
+        if (own.source != null)
+        {
+          pinned[e.id].sourceConstraint = own.source;
+          pinned[e.id].sourcePoints = null;
+        }
+
+        if (own.target != null)
+        {
+          pinned[e.id].targetConstraint = own.target;
+          pinned[e.id].targetPoints = null;
+        }
+      }
+
+      solve.push(pinned[e.id]);
+    }
+
+    var routes = AvoidRouting.computeRoutes(Avoid, vertices, solve,
+      { nudgeShapeSegments: true });
+
+    if (pins == null)
+    {
+      firstRouted = Object.keys(routes);
+    }
+    else if (firstRouted.some(function(id) { return !Object.prototype.hasOwnProperty.call(routes, id); }))
+    {
+      return null; // an edge would lose its route
+    }
+
+    // With points of its own a straight line gets two waypoints, so that its
+    // ends stay floating and still meet the shapes at these points
+    for (var id in pins)
+    {
+      var e = pinned[id];
+      var from = e.sourceConstraint || (e.sourcePoints || [])[0], to = e.targetConstraint || (e.targetPoints || [])[0];
+
+      if (Object.prototype.hasOwnProperty.call(routes, id) && routes[id].length == 0 && from != null && to != null &&
+        boundsById[e.source].frame == null && boundsById[e.target].frame == null)
+      {
+        routes[id] = choice.straight(boundsById[e.source], from, boundsById[e.target], to,
+          { source: pins[id].source == null && e.sourcePoints == null, target: pins[id].target == null && e.targetPoints == null });
+      }
+    }
+
+    routed = Object.keys(routes).length;
+
+    if (routed > 0 || touched)
+    {
+      touched = true;
+      writeLibavoidRoutes(graph, edgeCells, written, routes, function(id, source)
+      {
+        // The one connection point an open end has in this attempt
+        var e = pinned[id];
+        var own = (pins != null && pins[id] != null) ? pins[id][source ? 'source' : 'target'] : null;
+        var points = source ? e.sourcePoints : e.targetPoints;
+
+        return (own != null) ? own : ((points != null && points.length == 1) ? points[0] : null);
+      });
+    }
+
+    drawnPins = pins;
+
+    if (edges.length > choice.maxEdges)
+    {
+      return null;
+    }
+
+    try
+    {
+      return libavoidScene(graph);
+    }
+    catch (e)
+    {
+      // Not measured, so nothing to choose between: the routes above stay
+      return null;
+    }
+  }
+
+  // Whether an end can get another point: the rows of a table keep their left
+  // and right middle, and the points of a turned or flipped shape turn with
+  // it, so they aren't the ones on the sides of its box
+  function isOpen(id, points)
+  {
+    return points != null && boundsById[id] != null && boundsById[id].frame == null &&
+      !libavoidIsTableRow(graph, model.getCell(id));
+  }
+
+  var kept = choice.choose(edges.map(function(e)
+  {
+    return { id: e.id, source: e.source, target: e.target,
+      openSource: isOpen(e.source, e.sourcePoints), openTarget: isOpen(e.target, e.targetPoints) };
+  }), draw);
+
+  if (drawnPins !== kept.pins)
+  {
+    draw(kept.pins);
+  }
+
+  if (routed == 0)
+  {
+    return false;
+  }
+
+  console.log('[libavoid] routed ' + routed + ' edge(s)' + ((kept.pins != null) ?
+    ', each with a connection point of its own' : ''));
+  return true;
+}
+
+/**
+ * Writes the routes of routeWithLibavoid into the graph, starting from what
+ * the author wrote, and draws them. We keep orthogonalEdgeStyle (libavoid is
+ * already orthogonal) so the segments stay draggable in the draw.io editor, and
+ * tag each edge with libavoidRouting=1 (plus the editor's paired rounded/
+ * orthogonalLoop/jettySize defaults) so that if the diagram is opened in the
+ * full editor and a shape is later moved, the edge re-routes live via libavoid
+ * instead of reverting to the basic router. The flag is inert in this inline
+ * viewer (no libavoid extension) — the baked waypoints render as-is, so there
+ * is no shift on open. We leave the endpoints FLOATING: a floating orthogonal
+ * end connects where its first segment meets the shape, which is where the
+ * route starts. The helper's waypoints are absolute; convert to the edge's
+ * parent frame.
+ *
+ * @param {Graph} graph
+ * @param {Object} edgeCells - the edges by id
+ * @param {Object} written - { style, geometry } of each before the pass
+ * @param {Object} routes - waypoints by edge id; an edge without gets back what the author wrote
+ * @param {function(string, boolean): Object|null} pinOf - the connection point of an open end
+ */
+function writeLibavoidRoutes(graph, edgeCells, written, routes, pinOf)
+{
+  var model = graph.getModel();
+
   model.beginUpdate();
   try
   {
-    for (var i = 0; i < routedIds.length; i++)
+    for (var id in edgeCells)
     {
-      var edge = edgeCells[routedIds[i]];
-      var wpsAbs = routes[routedIds[i]];
+      var edge = edgeCells[id];
+      var wpsAbs = Object.prototype.hasOwnProperty.call(routes, id) ? routes[id] : null;
+
+      if (wpsAbs == null)
+      {
+        model.setGeometry(edge, written[id].geometry);
+        model.setStyle(edge, written[id].style);
+        continue;
+      }
+
       var off = getAbsoluteParentOffset(graph, edge);
 
       var wps = [];
@@ -6979,12 +7138,12 @@ function routeWithLibavoid(graph, Avoid)
         wps.push(new mxPoint(wpsAbs[k].x - off.x, wpsAbs[k].y - off.y));
       }
 
-      var geo = model.getGeometry(edge);
+      var geo = written[id].geometry;
       geo = (geo != null) ? geo.clone() : new mxGeometry();
       geo.points = wps;
       model.setGeometry(edge, geo);
 
-      var style = model.getStyle(edge) || '';
+      var style = written[id].style;
       style = mxUtils.setStyle(style, mxConstants.STYLE_EDGE, 'orthogonalEdgeStyle');
       style = mxUtils.setStyle(style, 'rounded', '0');
       style = mxUtils.setStyle(style, 'curved', null);
@@ -7002,20 +7161,23 @@ function routeWithLibavoid(graph, Avoid)
       // would then connect centre to centre; when it leaves or enters off a
       // side's middle (aligned on the overlap of two shapes, see
       // libavoidFacingPins), its pins become the edge's connection points
-      var pe = edgeById[routedIds[i]];
-
-      if (wps.length == 0 && pe != null && (libavoidOffMidPin(pe.sourcePoints) || libavoidOffMidPin(pe.targetPoints)))
+      if (wps.length == 0)
       {
-        if (pe.sourcePoints != null && pe.sourcePoints.length == 1)
-        {
-          style = mxUtils.setStyle(style, 'exitX', pe.sourcePoints[0].x);
-          style = mxUtils.setStyle(style, 'exitY', pe.sourcePoints[0].y);
-        }
+        var from = pinOf(id, true), to = pinOf(id, false);
 
-        if (pe.targetPoints != null && pe.targetPoints.length == 1)
+        if (libavoidOffMidPin(from) || libavoidOffMidPin(to))
         {
-          style = mxUtils.setStyle(style, 'entryX', pe.targetPoints[0].x);
-          style = mxUtils.setStyle(style, 'entryY', pe.targetPoints[0].y);
+          if (from != null)
+          {
+            style = mxUtils.setStyle(style, 'exitX', from.x);
+            style = mxUtils.setStyle(style, 'exitY', from.y);
+          }
+
+          if (to != null)
+          {
+            style = mxUtils.setStyle(style, 'entryX', to.x);
+            style = mxUtils.setStyle(style, 'entryY', to.y);
+          }
         }
       }
 
@@ -7028,8 +7190,105 @@ function routeWithLibavoid(graph, Avoid)
   }
 
   graph.view.validate();
-  console.log('[libavoid] routed ' + routedIds.length + ' edge(s)');
-  return true;
+}
+
+/**
+ * The lines, shapes and labels the view shows, in model units, for the choice
+ * between two routings (shared/route-choice.js describes the format).
+ *
+ * @param {Graph} graph
+ * @returns {{lines: Array, boxes: Array, issues: number}}
+ */
+function libavoidScene(graph)
+{
+  var model = graph.getModel();
+  var view = graph.view;
+  var s = view.scale || 1;
+  var tr = view.translate;
+  var scene = { lines: [], boxes: [], issues: edgeLayoutIssues(graph).length };
+
+  function box(r)
+  {
+    return { x: r.x / s - tr.x, y: r.y / s - tr.y, w: r.width / s, h: r.height / s };
+  }
+
+  function labelBox(state)
+  {
+    return (state != null && state.text != null && state.text.boundingBox != null &&
+      graph.getLabel(state.cell) != '') ? box(state.text.boundingBox) : null;
+  }
+
+  function vertexChildren(cell)
+  {
+    var n = 0;
+
+    for (var i = 0; i < model.getChildCount(cell); i++)
+    {
+      if (model.isVertex(model.getChildAt(cell, i))) n++;
+    }
+
+    return n;
+  }
+
+  for (var id in model.cells)
+  {
+    var cell = model.cells[id];
+    var state = view.getState(cell);
+
+    if (state == null || !graph.isCellVisible(cell))
+    {
+      continue;
+    }
+
+    if (model.isEdge(cell))
+    {
+      if (state.absolutePoints == null)
+      {
+        continue;
+      }
+
+      var source = model.getTerminal(cell, true), target = model.getTerminal(cell, false);
+      var labels = [labelBox(state)];
+
+      for (var i = 0; i < model.getChildCount(cell); i++)
+      {
+        labels.push(labelBox(view.getState(model.getChildAt(cell, i))));
+      }
+
+      scene.lines.push({ id: id, source: (source != null) ? source.id : null, target: (target != null) ? target.id : null,
+        points: state.absolutePoints.filter(function(p) { return p != null; }).map(function(p)
+        {
+          return { x: p.x / s - tr.x, y: p.y / s - tr.y };
+        }),
+        labels: labels.filter(function(label) { return label != null; }) });
+    }
+    else if (model.isVertex(cell) && !model.isEdge(model.getParent(cell)))
+    {
+      var style = state.style;
+      var b = box(mxUtils.getBoundingBox(state, Number(style.rotation) || 0) || state);
+      var label = labelBox(state);
+
+      b.id = id;
+      b.container = vertexChildren(cell) > 0;
+      b.text = style.shape == 'text' || (mxUtils.getValue(style, 'fillColor', 'none') == 'none' &&
+        mxUtils.getValue(style, 'strokeColor', 'none') == 'none' && style.shape != 'image' &&
+        String(style.shape || '').indexOf('mxgraph.') != 0);
+      b.inset = (style.shape == 'rhombus') ? 0.25 : (/ellipse|cloud/i.test(style.shape + ' ' + style.perimeter) ? 0.15 : 0);
+      b.parents = [];
+
+      for (var p = model.getParent(cell); p != null; p = model.getParent(p))
+      {
+        b.parents.push(p.id);
+      }
+
+      // A label inside its shape is part of it
+      b.label = (label != null && (b.container || b.text || label.x >= b.x + b.w - 2 || label.x + label.w <= b.x + 2 ||
+        label.y >= b.y + b.h - 2 || label.y + label.h <= b.y + 2)) ? label : null;
+      scene.boxes.push(b);
+    }
+  }
+
+  return scene;
 }
 
 /**

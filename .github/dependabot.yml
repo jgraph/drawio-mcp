@@ -11,9 +11,10 @@
 # than one pull request per package. Dependabot checks each npm folder on its
 # own, so a fix needed in two folders may come as one pull request per folder.
 #
-# No workflow runs the tests on pull requests: run `npm test` in
-# mcp-app-server/ and mcp-tool-server/ before merging one. Merging releases
-# nothing by itself (see "Release Cycle" in AGENTS.md).
+# test.yml runs the tests of mcp-app-server/, mcp-tool-server/ and
+# shape-search/ on each one; bench/ has none there. Read the diff, lock files
+# too, before merging (see "Pull Requests" in AGENTS.md). Merging deploys no
+# server and publishes no package by itself (see "Release Cycle" there).
 #
 # Notes:
 # - open-pull-requests-limit: 0 switches version updates off; security

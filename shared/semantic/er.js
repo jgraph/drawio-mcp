@@ -947,7 +947,7 @@ function gridGeometry(tables, relations, titleWidth)
 
   for (const cols of options)
   {
-    const grid = { cols: cols, gutter: 100, gap: 40, maxJog: maxJog, rowHeight: tables[0].rowHeight };
+    const grid = { cols: cols, gutter: 100, gap: 40, maxJog: maxJog, rowHeight: tables[0].rowHeight, sizesOnly: true };
     const quality = function(g)
     {
       const lines = g.routes.map(function(r) { return r.points; });
