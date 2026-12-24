@@ -1240,6 +1240,47 @@ test("a PlantUML message from a participant called Legend or Header is drawn, a 
   assert.ok(elapsed < 5000, "took " + elapsed + " ms");
 });
 
+test("a PlantUML message from a participant called Scale, Hide or Show is drawn, a scale, hide or show command is not", async function()
+{
+  for (const name of ["Scale", "Hide", "Show", "scale", "hide", "show"])
+  {
+    for (const arrow of [" -> ", "->", " --> ", "-->", " <- ", "<-", " ->> ", " -[#red]> ", "-[#red]>"])
+    {
+      const line = name + arrow + "Api : get";
+      const result = await convertSource("plantuml", "@startuml\n" + line + "\nApi --> " + name + " : ok\n@enduml");
+
+      assert.equal(result.type, "sequence", line + ": " + result.error);
+      assert.match(result.xml, /value="get"/, line);
+      assert.equal(result.stats.edges, 2, line);
+      assert.deepEqual(result.warnings, [], line);
+    }
+  }
+
+  // the commands stay out of the drawing, named in the warning
+  for (const command of ["scale 1.5", "scale .5", "scale 2/3", "scale 200 width", "scale 200*100", "scale max 1024*768", "hide footbox",
+    "hide unlinked", "hide <<internal-only>>", "hide *.x", "hide $tag-x", "show footbox", "show <<a>> stereotype", "Hide Footbox"])
+  {
+    const result = await convertSource("plantuml", "@startuml\n" + command + "\nA -> B : yes\n@enduml");
+
+    assert.equal(result.type, "sequence", command + ": " + result.error);
+    assert.equal(result.stats.nodes, 2, command);
+    assert.equal(result.stats.edges, 1, command);
+    assert.match(result.warnings.join(" "), new RegExp("Not drawn: " + command.split(" ")[0].toLowerCase()), command);
+  }
+
+  // marks without end after the word are read at once
+  const start = Date.now();
+
+  for (const run of ["-", "-a", "-[", "->", "*", ".", "\"\""])
+  {
+    await convertSource("plantuml", "@startuml\nA -> B : yes\nScale" + run.repeat(20000) + "\nhide " + run.repeat(20000) + "\n@enduml");
+  }
+
+  const elapsed = Date.now() - start;
+
+  assert.ok(elapsed < 5000, "took " + elapsed + " ms");
+});
+
 test("PlantUML lines with a long run of dashes and a Unicode line separator convert in seconds", function()
 {
   const inputs = [];

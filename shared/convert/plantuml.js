@@ -62,7 +62,7 @@ const PARTITION_LINE = new RegExp("^partition(?=\\s)" + MARKED_LINK_NEXT, "i");
 // A message of a sequence diagram from a participant named like a setting
 // (`Header -> Server : GET`, `Legend->Server`), not a title, header, … whose
 // text starts with a dash (`title - Login`)
-const SETTING_LINK = new RegExp("^(?:title|caption|header|footer|legend|mainframe)(?=" + MARKED_LINK + ")", "i");
+const SETTING_LINK = new RegExp("^(?:title|caption|header|footer|legend|mainframe|scale|hide|show)(?=" + MARKED_LINK + ")", "i");
 
 // Lines only a sequence diagram has
 const SEQUENCE_LINE = new RegExp("^\\s*(" + PARTICIPANT_KINDS.join("|") + ")\\s+\\S|^\\s*(activate|deactivate|destroy|create|autonumber|autoactivate|" +
