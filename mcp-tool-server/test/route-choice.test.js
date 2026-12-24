@@ -2,7 +2,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { routeXml } from "../src/libavoid-pass.js";
+import { createScene } from "../src/route-scene.js";
 import { ROUTING_CORE } from "../src/cdn-cache.js";
+import { transformPages } from "../../shared/mx-xml.js";
+import { blockWidth } from "../../shared/semantic/text-width.js";
 import { wellFormedError } from "../../shared/xml-check.js";
 
 // The pass routes a page twice, as before and with a connection point of its
@@ -37,6 +40,20 @@ function cellOf(xml, id)
   const start = xml.indexOf('<mxCell id="' + id + '"');
 
   return xml.substring(start, xml.indexOf("</mxCell>", start));
+}
+
+// The cells of a graph by id, which the headless model doesn't keep
+function cellsOf(graph)
+{
+  const cells = Object.create(null);
+
+  (function add(cell)
+  {
+    cells[cell.id] = cell;
+    cell.children.forEach(add);
+  })(graph.getModel().root);
+
+  return cells;
 }
 
 // The waypoints of an edge as [x, y] pairs, none for an edge without
@@ -204,4 +221,27 @@ test("generated pages: every edge between two shapes is routed", async function(
       }
     });
   }
+});
+
+test("the label of an edge stays on one line with whiteSpace=wrap: it has no width to wrap at", function()
+{
+  function labelOf(style)
+  {
+    let graph = null;
+
+    // Run outside of transformPages, which leaves a page whose transform throws as it is
+    transformPages(model([vertex("a", 0, 0, 120, 60), vertex("b", 500, 0, 120, 60),
+      edge("e", "a", "b", style, "sends request to")]), function(g) { graph = g; });
+
+    const scene = createScene(graph, [{ id: "a", x: 0, y: 0, w: 120, h: 60 }, { id: "b", x: 500, y: 0, w: 120, h: 60 }],
+      cellsOf(graph), blockWidth);
+
+    return scene([{ id: "e", source: "a", target: "b" }], { e: [] }).lines[0].labels[0];
+  }
+
+  const plain = labelOf(""), wrapped = labelOf("whiteSpace=wrap;");
+
+  assert.ok(Math.abs(plain.h - 13.2) < 0.01, "one row of 11 px text: " + plain.h);
+  assert.equal(wrapped.h, plain.h, "as high as without wrap");
+  assert.ok(Math.abs(wrapped.w - plain.w) < 1, "as wide as without wrap: " + wrapped.w + " and " + plain.w);
 });

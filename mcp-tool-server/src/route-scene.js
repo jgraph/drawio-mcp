@@ -27,7 +27,8 @@ function overlap(a, b)
 }
 
 // The size of a label, its lines wrapped between words at `width` where the
-// style wraps them
+// style wraps them. Without a width, as for the label of an edge, nothing
+// wraps, as in mxText.
 function sizeOf(label, style, width, blockWidth)
 {
   var size = number(style.fontSize, 12);
@@ -41,7 +42,7 @@ function sizeOf(label, style, width, blockWidth)
 
     rows++;
 
-    (style.whiteSpace === "wrap" ? text.split(/\s+/) : [text]).forEach(function(word)
+    (style.whiteSpace === "wrap" && width > 0 ? text.split(/\s+/) : [text]).forEach(function(word)
     {
       var w = blockWidth(word, size, bold);
 

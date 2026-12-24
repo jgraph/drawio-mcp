@@ -6960,10 +6960,12 @@ function routeWithLibavoid(graph, Avoid)
   var routed = 0;
   var touched = false;
   var drawnPins;
+  var firstRouted = [];
 
   // Routes the edges and writes the routes, with the connection points in
   // pins for the ends the author left open, or with the candidates above for
-  // null. Returns what the view then shows (libavoidScene).
+  // null. Returns what the view then shows (libavoidScene), or null, with
+  // nothing written, where the pins cost an edge the route it has without.
   function draw(pins)
   {
     var solve = [];
@@ -7000,6 +7002,15 @@ function routeWithLibavoid(graph, Avoid)
 
     var routes = AvoidRouting.computeRoutes(Avoid, vertices, solve,
       { nudgeShapeSegments: true });
+
+    if (pins == null)
+    {
+      firstRouted = Object.keys(routes);
+    }
+    else if (firstRouted.some(function(id) { return !Object.prototype.hasOwnProperty.call(routes, id); }))
+    {
+      return null; // an edge would lose its route
+    }
 
     // With points of its own a straight line gets two waypoints, so that its
     // ends stay floating and still meet the shapes at these points

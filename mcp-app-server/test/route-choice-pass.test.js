@@ -1,0 +1,170 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createRouteChoice } from "../../shared/route-choice.js";
+import { MxGeometry, MxPoint } from "../../shared/mx-model.js";
+import { transformPages } from "../../shared/mx-xml.js";
+
+// How the viewer's routing pass (routeWithLibavoid) uses the choice between
+// two routings, without a browser: the pass and the code that writes the
+// routes are taken from the source of the template and run on the headless
+// model, with a stand-in for the router that says which routes it finds. The
+// real router and view are in route-choice-browser.test.js.
+
+const source = readFileSync(new URL("../src/shared.js", import.meta.url), "utf-8");
+
+function extract(name)
+{
+  const m = source.match(new RegExp("\\nfunction " + name + "\\([^)]*\\)\\n\\{\\n[\\s\\S]*?\\n\\}\\n"));
+
+  assert.ok(m, name + " not found in src/shared.js");
+
+  return m[0];
+}
+
+function setStyle(style, key, value)
+{
+  const kept = style.split(";").filter(function(part) { return part !== "" && part.split("=")[0] !== key; });
+
+  return kept.concat(value == null ? [] : [key + "=" + value]).join(";") + ";";
+}
+
+const SIDES = [{ x: 0.5, y: 0, dir: 1 }, { x: 0.5, y: 1, dir: 2 }, { x: 0, y: 0.5, dir: 4 }, { x: 1, y: 0.5, dir: 8 }];
+
+function boundsOf(graph, cell)
+{
+  const geo = graph.getModel().getGeometry(cell);
+
+  return (geo == null) ? null : { x: geo.x, y: geo.y, w: geo.width, h: geo.height };
+}
+
+// The cells of a graph by id, which the headless model doesn't keep
+function cellsOf(graph)
+{
+  const cells = Object.create(null);
+
+  (function add(cell)
+  {
+    cells[cell.id] = cell;
+    cell.children.forEach(add);
+  })(graph.getModel().root);
+
+  return cells;
+}
+
+// Every line from the right side of its source to the left side of its target
+function sceneOf(graph)
+{
+  const model = graph.getModel();
+  const scene = { lines: [], boxes: [], issues: 0 };
+
+  Object.values(model.cells).forEach(function(cell)
+  {
+    if (cell.edge)
+    {
+      const s = boundsOf(graph, model.getTerminal(cell, true)), t = boundsOf(graph, model.getTerminal(cell, false));
+
+      scene.lines.push({ id: cell.id, source: model.getTerminal(cell, true).id, target: model.getTerminal(cell, false).id,
+        points: [{ x: s.x + s.w, y: s.y + s.h / 2 }].concat(model.getGeometry(cell).points || [],
+          [{ x: t.x, y: t.y + t.h / 2 }]), labels: [] });
+    }
+    else if (cell.vertex)
+    {
+      scene.boxes.push(Object.assign({ id: cell.id, parents: [], container: false, text: false, inset: 0, label: null },
+        boundsOf(graph, cell)));
+    }
+  });
+
+  return scene;
+}
+
+// Runs the pass with the routes computeRoutes gives and returns each edge's
+// style and waypoints as the view then has them
+function run(xml, computeRoutes)
+{
+  const names = ["mxGeometry", "mxPoint", "mxConstants", "mxUtils", "AvoidRouting", "createRouteChoice", "getAbsoluteModelBounds",
+    "getAbsoluteParentOffset", "libavoidShapeFrame", "libavoidOutsideLabel", "libavoidRoutesEdge", "libavoidFixedConstraint",
+    "libavoidJettyFor", "libavoidIsTableRow", "libavoidFacingPins", "libavoidScene", "LIBAVOID_SIDE_MIDPOINTS", "console"];
+  const none = function() { return null; };
+  const pass = new Function(...names, extract("libavoidOffMidPin") + extract("writeLibavoidRoutes") +
+    extract("routeWithLibavoid") + "return routeWithLibavoid;");
+  const edges = {};
+
+  let graph = null;
+
+  // Run outside of transformPages, which leaves a page whose transform throws as it is
+  transformPages(xml, function(g) { graph = g; });
+
+  const model = graph.getModel();
+
+  model.cells = cellsOf(graph);
+  model.getCell = function(id) { return model.cells[id]; };
+  graph.view = { validate: function() {} };
+  pass(MxGeometry, MxPoint, { STYLE_EDGE: "edgeStyle" }, { setStyle: setStyle },
+    { computeRoutes: computeRoutes }, createRouteChoice, boundsOf, function() { return { x: 0, y: 0 }; }, none, none,
+    function() { return true; }, none, none, function() { return false; },
+    function() { return { source: SIDES, target: SIDES }; }, sceneOf, SIDES, { log: function() {} })(graph, {});
+
+  Object.values(model.cells).forEach(function(cell)
+  {
+    if (cell.edge)
+    {
+      edges[cell.id] = { style: model.getStyle(cell), points: (model.getGeometry(cell).points || []).length };
+    }
+  });
+
+  return edges;
+}
+
+function box(id, x, y)
+{
+  return '<mxCell id="' + id + '" value="" style="html=1;" vertex="1" parent="1"><mxGeometry x="' + x + '" y="' + y +
+    '" width="100" height="40" as="geometry"/></mxCell>';
+}
+
+function edge(id, from, to)
+{
+  return '<mxCell id="' + id + '" value="" style="edgeStyle=orthogonalEdgeStyle;" edge="1" parent="1" source="' + from +
+    '" target="' + to + '"><mxGeometry relative="1" as="geometry"/></mxCell>';
+}
+
+const TWO = '<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>' + box("a", 0, 0) + box("b", 300, 100) +
+  box("c", 0, 300) + box("d", 300, 400) + edge("ab", "a", "b") + edge("cd", "c", "d") + "</root></mxGraphModel>";
+
+// Two bends half way between the shapes
+const BENT = { ab: [{ x: 200, y: 20 }, { x: 200, y: 120 }], cd: [{ x: 200, y: 320 }, { x: 200, y: 420 }] };
+
+function isPinned(edges)
+{
+  return edges.some(function(e) { return e.sourceConstraint != null || e.targetConstraint != null; });
+}
+
+test("an attempt in which an edge loses its route is not taken, however short the author's line is", function()
+{
+  let attempts = 0;
+  const edges = run(TWO, function(Avoid, vertices, solve)
+  {
+    attempts += isPinned(solve) ? 1 : 0;
+
+    return isPinned(solve) ? { ab: BENT.ab } : { ab: BENT.ab, cd: BENT.cd };
+  });
+
+  assert.ok(attempts > 0, "tried with points of its own");
+
+  ["ab", "cd"].forEach(function(id)
+  {
+    assert.match(edges[id].style, /libavoidRouting=1/, id + " is routed");
+    assert.equal(edges[id].points, 2, id + " has its waypoints");
+  });
+});
+
+test("an edge without a route today doesn't keep the others from a better attempt", function()
+{
+  const edges = run(TWO, function(Avoid, vertices, solve)
+  {
+    return isPinned(solve) ? { ab: [{ x: 200, y: 70 }] } : { ab: BENT.ab };
+  });
+
+  assert.equal(edges.ab.points, 1, "the attempt with fewer bends is taken");
+  assert.doesNotMatch(edges.cd.style, /libavoidRouting/, "stays as the author wrote it");
+});
