@@ -7,7 +7,7 @@
 // the line and how to fix it; what has no place in the drawing (skinparam,
 // the preprocessor, headers and footers) is listed as a warning.
 
-import { syntaxError, plainLabel, unquote, cssColor, listText } from "./common.js";
+import { shortenGaps, syntaxError, plainLabel, unquote, cssColor, listText } from "./common.js";
 
 const ERR = "PlantUML";
 
@@ -46,16 +46,23 @@ const LINK = "\\s*(?:\"[^\"]*\"\\s*)?[<|*#{}+^\\\\/]*[ox]?[-.]+(?:[a-z]+[-.]+|\\
   "\\s*(?:$|[:#]|<<|(?:\\+\\+|--|\\*\\*|!!)+\\s*(?:$|[:#]))";
 const LINK_NEXT = "(?!" + LINK + ")";
 
+// A link with a mark at one of its ends (`<|--`, `->`, `}o--o{`). After a
+// setting or a partition only such a link makes the word a name: a plain dash
+// starts its text (`title - (draft)`, `header -- v2`).
+const MARKED_LINK = "(?=\\s*(?:\"[^\"]*\"\\s*)?(?:[<|*#{}+^\\\\/ox]|[-.]+(?:[a-z]+[-.]+|\\[[^\\]]*\\][-.]*)?" +
+  "(?:[>|*#{}+^\\\\/]|[ox](?=[\\s{|])|[()0@]+\\s)))" + LINK;
+const MARKED_LINK_NEXT = "(?!" + MARKED_LINK + ")";
+
 // Lines only an activity diagram has
 const ACTIVITY_LINE = /^\s*(#\S+)?:|^\s*(start|stop|detach|kill)\s*$|^\s*(if|while|elseif)\s*\(|^\s*repeat\b|^\s*fork\b|^\s*split\b|^\s*switch\s*\(|^\s*\|[^|]*\|[^|]*$|^\s*(endif|endwhile|end fork|end split|end merge|endswitch)\b/i;
 
 // A partition of an activity diagram, not a link from an element of that name
-const PARTITION_LINE = new RegExp("^partition(?=\\s)" + LINK_NEXT, "i");
+const PARTITION_LINE = new RegExp("^partition(?=\\s)" + MARKED_LINK_NEXT, "i");
 
 // A message of a sequence diagram from a participant named like a setting
 // (`Header -> Server : GET`), not a title, header, … whose text starts with
 // a dash (`title - Login`)
-const SETTING_LINK = new RegExp("^(?:title|caption|header|footer|mainframe)(?=\\s)(?=" + LINK + ")", "i");
+const SETTING_LINK = new RegExp("^(?:title|caption|header|footer|mainframe)(?=\\s)(?=" + MARKED_LINK + ")", "i");
 
 // Lines only a sequence diagram has
 const SEQUENCE_LINE = new RegExp("^\\s*(" + PARTICIPANT_KINDS.join("|") + ")\\s+\\S|^\\s*(activate|deactivate|destroy|create|autonumber|autoactivate|" +
@@ -76,7 +83,9 @@ const ARROW = /^(.*?)\s*((?:(?<=^|\s|\[|\?)[ox])?(?:<<|<|\\\\|\\|\/\/|\/)?-+(?:\
  */
 function readBlock(text, partial)
 {
-  const raw = String(text || "").split(/\r\n|\r|\n/);
+  // a Unicode line separator ends no line here, but `.` in an expression stops
+  // at it: as a space, a line is matched to its end at the first try
+  const raw = String(text || "").replace(/[\u2028\u2029]/g, " ").split(/\r\n|\r|\n/);
   let start = -1;
   let keyword = "";
 
@@ -155,6 +164,12 @@ function readBlock(text, partial)
       "end it with a line `@end" + keyword + "`.") };
   }
 
+  // the gaps on both sides of a comment are one now, which can be as wide as
+  // the text is long: all lines at once, so that different gaps stay different
+  const texts = shortenGaps(lines.map(function(l) { return l.text; }).join("\n")).split("\n");
+
+  lines.forEach(function(l, i) { l.text = texts[i]; });
+
   return { keyword: keyword, lines: lines.filter(function(l) { return l.text !== ""; }) };
 }
 
@@ -208,7 +223,7 @@ function familyOf(block)
 // lane, a group, a divider, …
 const FREE_TEXT =
 [
-  [new RegExp("^(?:(?:left|right|center)\\s+)?(?:title|caption|header|footer|mainframe)(?=[\\s:])" + LINK_NEXT, "i"), "title"],
+  [new RegExp("^(?:(?:left|right|center)\\s+)?(?:title|caption|header|footer|mainframe)(?=[\\s:])" + MARKED_LINK_NEXT, "i"), "title"],
   [/^(?:\/\s*)?(?:floating\s+)?[hr]?note\s+(?:left|right|top|bottom|over|across|on\s+link)\b[^:]*:/i, null],
   [/^ref\s+over\b[^:]*:/i, null],
   [/^(?:if|elseif|while|switch|case)\s*\(/i, null],
@@ -220,7 +235,8 @@ const FREE_TEXT =
   [/^\.\.\./, "..."],
   // the label of an arrow in an activity diagram: `-[#blue]-> done;`
   [/^-+(?:\[[^\]]*\]-*)?>(?=.*;$)/, null],
-  [new RegExp("^(?:alt|else|opt|loop|par|break|critical|group|return|box)\\b" + LINK_NEXT, "i"), null]
+  // right before a `.` or `-` the word is part of a name (`Group.User <|-- Admin`)
+  [new RegExp("^(?:alt|else|opt|loop|par|break|critical|group|return|box)\\b(?![-.])" + LINK_NEXT, "i"), null]
 ];
 
 /**
