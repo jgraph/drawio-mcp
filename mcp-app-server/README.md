@@ -493,3 +493,7 @@ For **Node.js**, this happens at startup (bundles read from `node_modules` via `
 - The MCP Apps sandbox uses `sandbox="allow-scripts"` but **not** `allow-same-origin`, so Blob URL module imports fail silently. That's why the ESM export statement is stripped and a plain `var` alias is created.
 - `app.openLink()` must be used instead of `<a target="_blank">` since the sandbox doesn't have `allow-popups`.
 - `GraphViewer.processElements()` requires the container to have a nonzero `offsetWidth`, hence the `min-width: 200px` on `#diagram-container`.
+
+## License
+
+[GNU Affero General Public License, version 3](../LICENSE) (`AGPL-3.0-only`). The Docker image carries the text in `/app/LICENSE`.

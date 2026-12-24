@@ -15455,8 +15455,10 @@ export function convertedNote(format, conversion, postLayout, elk)
 
 // The line PlantUML starts with (@startuml, @startmindmap, @startgantt, …)
 // and the one it ends with.
-var PLANTUML_START = /^\s*@start[a-z]+\b/im;
-var PLANTUML_END = /^\s*@end[a-z]+\b/im;
+// spaces of the line itself only: \s would read on over empty lines, from
+// each of them again
+var PLANTUML_START = /^[^\S\r\n\u2028\u2029]*@start[a-z]+\b/im;
+var PLANTUML_END = /^[^\S\r\n\u2028\u2029]*@end[a-z]+\b/im;
 
 /**
  * Whether the text is PlantUML: it has an @start… line. Mermaid and draw.io

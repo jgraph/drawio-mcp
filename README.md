@@ -342,3 +342,7 @@ npm start
 - [Mermaid.js Documentation](https://mermaid.js.org/intro/)
 - [MCP Specification](https://modelcontextprotocol.io/)
 - [MCP Apps Extension](https://modelcontextprotocol.io/docs/extensions/apps)
+
+## License
+
+[GNU Affero General Public License, version 3](LICENSE) (`AGPL-3.0-only`).

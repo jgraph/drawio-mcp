@@ -1,7 +1,8 @@
 {
   "name": "@drawio/mcp-app",
-  "version": "1.16.0",
+  "version": "1.16.1",
   "description": "Draw.io MCP App server - renders interactive diagrams inline in AI chat interfaces",
+  "license": "AGPL-3.0-only",
   "type": "module",
   "main": "src/index.js",
   "bin": {

@@ -558,6 +558,39 @@ test("with autoactivate on, a PlantUML message from or to the diagram's edge act
     /_activation/);
 });
 
+test("a PlantUML note on a message from or to the diagram's edge stands at its participant, never at a lifeline for the edge", async function()
+{
+  async function convert(lines)
+  {
+    const r = await convertSource("plantuml", ["@startuml"].concat(lines, "@enduml").join("\n"));
+
+    assert.equal(r.error, undefined, lines.join(" / "));
+
+    return r;
+  }
+
+  for (const lines of [["autoactivate on", "A ->] : request", "return done"], ["[-> A : request"], ["A ->] : request"],
+    ["[<- A : request"], ["]-> A : request"]])
+  {
+    for (const side of ["left", "right"])
+    {
+      const name = lines.concat(side).join(" / ");
+      const r = await convert(lines.concat("note " + side + " : text"));
+
+      assert.equal(r.stats.nodes, 1, name);
+      assert.equal(r.xml, (await convert(lines.concat("note " + side + " of A : text"))).xml, name);
+    }
+  }
+
+  // over several lines alike; between two participants the side still counts
+  assert.equal((await convert(["[-> A : a", "note left", "text", "end note"])).stats.nodes, 1);
+  assert.equal((await convert(["A -> B : a", "note right : text"])).xml, (await convert(["A -> B : a", "note right of B : text"])).xml);
+
+  // from edge to edge: the first participant, as for a note before any message
+  assert.equal((await convert(["B -> A : a", "[->] : b", "note right : text"])).xml,
+    (await convert(["B -> A : a", "[->] : b", "note right of B : text"])).xml);
+});
+
 test("a PlantUML message with both `--` and `++` for one participant keeps its activations and return's caller in step", async function()
 {
   async function convert(lines)

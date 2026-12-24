@@ -69,10 +69,11 @@ jobs:
         run: npm ci
 
       # The tool server's XML parser parity test compares the shared readers
-      # with jsdom's XML parser, which it loads from shape-search; without it
-      # the test is skipped.
+      # with jsdom's XML parser, which it loads from shape-search. jsdom needs
+      # Node 22, so the test runs there, where DRAWIO_PARITY_REQUIRED fails the
+      # job if jsdom doesn't load, and is skipped on Node 18.
       - name: Install jsdom for the XML parser parity test
-        if: matrix.package == 'mcp-tool-server'
+        if: matrix.package == 'mcp-tool-server' && matrix.node == '22'
         working-directory: shape-search
         run: npm ci
 
@@ -82,6 +83,7 @@ jobs:
         run: npm test
         env:
           DRAWIO_TEST_BROWSER: ${{ matrix.browser }}
+          DRAWIO_PARITY_REQUIRED: ${{ matrix.package == 'mcp-tool-server' && matrix.node == '22' && '1' || '' }}
 
   windows-package:
     name: Installed @drawio/mcp (Windows, Node 22)

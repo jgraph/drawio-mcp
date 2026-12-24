@@ -375,3 +375,7 @@ The `open_drawio_xml` description carries the condensed XML rules from [`shared/
 - [draw.io Desktop](https://github.com/jgraph/drawio-desktop) - Desktop application
 - [drawio-mcp on GitHub](https://github.com/jgraph/drawio-mcp) - Full repository with all four approaches
 - [MCP Specification](https://modelcontextprotocol.io/)
+
+## License
+
+[GNU Affero General Public License, version 3](https://github.com/jgraph/drawio-mcp/blob/main/LICENSE) (`AGPL-3.0-only`). The bundled `libavoid-js` in `vendor/libavoid` is LGPL-2.1-or-later.
