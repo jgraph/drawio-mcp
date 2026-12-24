@@ -590,6 +590,51 @@ test("a PlantUML link from an element named like a title or a partition tells th
   }
 });
 
+test("a PlantUML link from a dotted name that starts with a group word tells the family", async function()
+{
+  for (const name of ["Group.User", "Loop.Item", "Box.Lid", "Alt-Key", "Return.Slip"])
+  {
+    for (const link of [" <|-- Group.Admin", " *-- Item", " }o--o{ User"])
+    {
+      const result = await convertSource("plantuml", "@startuml\n" + name + link + "\n@enduml");
+
+      assert.equal(result.fallback, true, name + link + ": " + result.type + " " + result.error);
+      assert.equal(result.type, "class", name + link);
+    }
+  }
+
+  // a dash apart from the word starts its text
+  const result = await convertSource("plantuml", "@startuml\nloop - 10 times o-- x\nA -> B : x\nend\n@enduml");
+
+  assert.equal(result.type, "sequence", result.error);
+  assert.equal(result.stats.edges, 1);
+});
+
+test("a PlantUML title or partition of a dash and one word stays a text", async function()
+{
+  for (const word of ["title", "caption", "header", "footer", "mainframe", "left header", "partition"])
+  {
+    for (const text of [" - (draft)", " -- (internal)", " .. (v2)", " - [draft]", " .NET", " - Login : (draft)"])
+    {
+      const line = word + text;
+      const activity = await convertSource("plantuml", "@startuml\n" + line + (word === "partition" ? "\n:x;" : "\nstart\n:x;") +
+        "\nstop\n@enduml");
+
+      assert.equal(activity.type, "activity", line + ": " + activity.error);
+      assert.notEqual(activity.fallback, true, line);
+
+      if (word !== "partition")
+      {
+        const result = await convertSource("plantuml", "@startuml\n" + line + "\nA -> B : x\n@enduml");
+
+        assert.equal(result.type, "sequence", line + ": " + result.error);
+        assert.equal(result.stats.nodes, 2, line);
+        assert.equal(result.stats.edges, 1, line);
+      }
+    }
+  }
+});
+
 test("PlantUML lines that start like a link and don't end as one are read in seconds", async function()
 {
   const start = Date.now();
