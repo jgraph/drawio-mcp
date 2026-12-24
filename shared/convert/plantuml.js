@@ -598,6 +598,11 @@ function label(s)
 
 // ─── Sequence diagrams ──────────────────────────────────────────────────────
 
+// `autonumber 1.1.1 5`: the start, whose parts may have any signs between them,
+// and the step. Both are kept short, as every message repeats the number.
+const AUTONUMBER_START = /^\d{1,9}(?:[^\p{L}\p{N}\s"]{1,3}\d{1,9}){0,9}$/u;
+const AUTONUMBER_STEP = /^\d{1,9}$/;
+
 /**
  * Parses the lines of a PlantUML sequence diagram into the model of
  * sequence.js.
@@ -628,12 +633,29 @@ function parseSequence(lines, partial)
 
   let box = null;
   let title = "";
-  let autonumber = false;
-  let autonumberStart = null;
-  let autonumberStep = null;
+  // autonumber: the next message's number, its parts and what stands between
+  // them (`1.1.1`: digits at the even places), and whether it is shown
+  let number = [1];
+  let step = 1;
+  let numbered = false;
   let autoactivate = false;
   let pendingCreate = null;
   let lastMessage = null;
+
+  // the number of the message written next, null while they are off
+  function nextNumber()
+  {
+    if (!numbered)
+    {
+      return null;
+    }
+
+    const n = number.join("");
+
+    number[number.length - 1] += step;
+
+    return n;
+  }
 
   function participant(id, text, kind, color)
   {
@@ -778,25 +800,41 @@ function parseSequence(lines, partial)
 
       if (/^stop$/i.test(words[0]))
       {
-        autonumber = false;
+        numbered = false;
         continue;
       }
+
+      if (/^inc$/i.test(words[0]))
+      {
+        // one part up, the ones after it back to 1: the part before the last,
+        // or the one a letter names (A is the first)
+        const part = /^[a-z]$/i.test(words[1] || "") ? 2 * (words[1].toLowerCase().charCodeAt(0) - 97) :
+          Math.max(0, number.length - 3);
+
+        if (part < number.length)
+        {
+          number = number.map(function(n, i) { return (i === part) ? n + 1 : (i > part && i % 2 === 0 ? 1 : n); });
+        }
+
+        continue;
+      }
+
+      numbered = true;
 
       if (/^resume$/i.test(words[0]))
       {
-        autonumber = true;
-        continue;
+        // on from the last number, by the same step unless it names another
+        step = AUTONUMBER_STEP.test(words[1] || "") ? Number(words[1]) : step;
       }
-
-      autonumber = true;
-
-      if (/^\d+$/.test(words[0] || ""))
+      else
       {
-        autonumberStart = Number(words[0]);
+        number = AUTONUMBER_START.test(words[0]) ?
+          words[0].split(/(\d+)/).slice(1, -1).map(function(n, i) { return (i % 2 === 0) ? Number(n) : n; }) : [1];
+        step = AUTONUMBER_STEP.test(words[1] || "") ? Number(words[1]) : 1;
 
-        if (/^\d+$/.test(words[1] || ""))
+        if (words[0] !== "" && !words[0].startsWith('"') && !AUTONUMBER_START.test(words[0]))
         {
-          autonumberStep = Number(words[1]);
+          ignored.add("the start of an autonumber line (it counts from 1)");
         }
       }
 
@@ -891,7 +929,7 @@ function parseSequence(lines, partial)
       const to = call.out ? call.id : call.caller;
 
       events.push({ type: "message", from: from, to: to, label: label(m[1]), dotted: true, head: "open",
-        both: false, activate: false, deactivate: !call.out, line: st.line });
+        both: false, number: nextNumber(), activate: false, deactivate: !call.out, line: st.line });
 
       if (call.out)
       {
@@ -1132,7 +1170,7 @@ function parseSequence(lines, partial)
       }
 
       events.push({ type: "message", from: msg.from, to: msg.to, label: msg.label, dotted: msg.dotted, head: msg.head,
-        both: msg.both, start: msg.start, color: msg.color, bold: msg.bold,
+        both: msg.both, start: msg.start, color: msg.color, bold: msg.bold, number: nextNumber(),
         activate: msg.activate && callee === msg.to && !restart,
         deactivate: msg.deactivate && replier === msg.from && !restart, line: st.line });
 
@@ -1197,8 +1235,7 @@ function parseSequence(lines, partial)
   const messages = events.filter(function(e) { return e.type === "message"; }).length;
 
   return {
-    model: { title: title, participants: participants, events: events, boxes: boxes, autonumber: autonumber,
-      autonumberStart: autonumberStart, autonumberStep: autonumberStep },
+    model: { title: title, participants: participants, events: events, boxes: boxes },
     warnings: ignoredWarning(ignored).concat(warnings),
     stats: { nodes: participants.length, edges: messages, groups: boxes.length }
   };

@@ -111,8 +111,8 @@ function blockTree(events)
  * The sequence model as draw.io XML.
  *
  * @param {{title: string, participants: Array<{id: string, label: string, kind: string}>,
- *   events: Array<object>, boxes: Array<{label: string, color: string, members: string[]}>,
- *   autonumber: boolean}} model
+ *   events: Array<object>, boxes: Array<{label: string, color: string, members: string[]}>}} model
+ *   - a message event with a `number` shows it before its label
  * @returns {{xml: string, warnings: string[], stats: object}}
  */
 export function sequenceToXml(model)
@@ -122,9 +122,6 @@ export function sequenceToXml(model)
   const index = new Map(ps.map(function(p, i) { return [p.id, i]; }));
   const ids = new IdPool();
   const pid = new Map(ps.map(function(p) { return [p.id, ids.take(p.id)]; }));
-  // autonumber: from 1 by 1, or as PlantUML's `autonumber 10 5` says
-  const step = (model.autonumberStep > 0) ? model.autonumberStep : 1;
-  let number = ((model.autonumberStart != null) ? model.autonumberStart : 1) - step;
   // the edges of the diagram, for PlantUML's messages from and to outside
   // (`[->`, `->]`): one column left of the first lifeline and right of the last
   const LEFT_EDGE = -1;
@@ -140,7 +137,7 @@ export function sequenceToXml(model)
   {
     if (e.type === "message")
     {
-      e.text = model.autonumber ? (number += step) + ". " + e.label : e.label;
+      e.text = (e.number != null) ? e.number + ". " + e.label : e.label;
     }
   });
 

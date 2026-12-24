@@ -275,6 +275,80 @@ test("a stray quote in Mermaid text doesn't swallow the lines after it", async f
   assert.match(cell(label.xml, "A"), /value="line one&lt;br&gt;line two"/);
 });
 
+test("asterisks and underscores in a Mermaid sequence diagram stay as written, outside a Markdown string", async function()
+{
+  const r = await convertSource("mermaid", ["sequenceDiagram", " title The __main__ module", " participant __init__",
+    " participant DB as orders__daily__v2", " box Grey __core__", " participant C", " end",
+    " __init__->>DB: SELECT *, COUNT(*) FROM orders", " DB->>C: run(*args, **kwargs) or **kw**", " Note over C: self.__init__()",
+    " alt a *b* c", " C->>DB: \"`**bold** text`\"", " else __other__", " C->>DB: ok", " end"].join("\n"));
+
+  for (const text of ["The __main__ module", "__init__", "orders__daily__v2", "__core__", "SELECT *, COUNT(*) FROM orders",
+    "run(*args, **kwargs) or **kw**", "self.__init__()", "a *b* c", "__other__"])
+  {
+    assert.ok(r.xml.includes(text), text + " is not in the diagram");
+  }
+
+  const front = await convertSource("mermaid", "---\ntitle: The __main__ module\n---\nsequenceDiagram\n A->>B: hi");
+
+  assert.ok(front.xml.includes("The __main__ module"));
+
+  // a Markdown string is read as Markdown
+  assert.ok(r.xml.includes("bold text") && !r.xml.includes("**bold**"));
+
+  // a flowchart's and PlantUML's emphasis is still read
+  const flowchart = await convertSource("mermaid", "flowchart TD\n A[\"`**bold** text`\"] --> B");
+  const plant = await convertSource("plantuml", "@startuml\nA -> B: a **bold** and __underlined__ word\n@enduml");
+
+  assert.match(cell(flowchart.xml, "A"), /value="bold text"/);
+  assert.ok(plant.xml.includes("a bold and underlined word"));
+});
+
+test("a Markdown string in a Mermaid sequence diagram is drawn without its quotes and backticks", async function()
+{
+  const r = await convertSource("mermaid", ["sequenceDiagram", " title \"`**one** title`\"", " participant A as \"`**two** alias`\"",
+    " box Aqua \"`**three** box`\"", " participant B", " end", " A->>B: \"`**four** message`\" ", " Note over B: \"`**five** note`\"",
+    " alt \"`**six** alt`\"", " A->>B: say \"hi\"", " else \"`**seven** else`\"", " A->>B: `tick` only", " end"].join("\n"));
+
+  for (const text of ["one title", "two alias", "three box", "four message", "five note", "six alt", "seven else"])
+  {
+    assert.ok(r.xml.includes(text), text + " is not in the diagram");
+  }
+
+  assert.doesNotMatch(r.xml, /&quot;`|`&quot;|\*\*/);
+
+  // quotes and backticks that make no Markdown string are text
+  assert.match(r.xml, /say &quot;hi&quot;/);
+  assert.match(r.xml, /`tick` only/);
+});
+
+test("unusual asterisks, underscores and Markdown strings in a Mermaid sequence diagram stay text", { timeout: 60000 }, async function()
+{
+  const texts = ["*", "**", "****", "__", "____", "**open", "__open", "\"`", "`\"", "\"`\"", "\"`**open", "**a**\"`", "__proto__", "*<b>x</b>*"];
+  const r = await convertSource("mermaid", ["sequenceDiagram", " participant __proto__", " participant constructor as __constructor__"]
+    .concat(texts.map(function(t) { return " __proto__->>constructor: [" + t + "]"; }), " A->>B: \"``\"").join("\n"));
+
+  assert.equal(r.error, undefined);
+  assert.ok(r.xml.includes("__constructor__"));
+
+  for (const t of texts)
+  {
+    const text = t.replace(/<\/?b>/g, "").replace(/"/g, "&quot;");
+
+    assert.ok(r.xml.includes("[" + text + "]"), t + " is not in the diagram");
+  }
+
+  const start = Date.now();
+
+  for (const unit of ["*", "_", "`\" ", "\"`", "**a", "__a"])
+  {
+    const long = await convertSource("mermaid", "sequenceDiagram\n A->>B: \"`" + unit.repeat(Math.floor(4500 / unit.length)) + "x");
+
+    assert.equal(long.error, undefined);
+  }
+
+  assert.ok(Date.now() - start < 20000);
+});
+
 test("the properties of a Mermaid link with an id don't draw a node", async function()
 {
   const r = await convertSource("mermaid", "flowchart LR\n A e1@-->|go| B\n B e2@~~~ C\n" +
@@ -327,6 +401,35 @@ test("only the Font Awesome prefixes Mermaid draws are left out of a Mermaid lab
   assert.match(r.warnings.join("\n"), /left out of the labels of B and C\./);
 });
 
+/**
+ * The message labels of a sequence diagram, in the order of the source.
+ */
+async function messageLabels(format, lines)
+{
+  const r = await convertSource(format, lines.join("\n"));
+
+  assert.equal(r.type, "sequence", r.error);
+
+  return (r.xml.match(/value="(?:[\d.;/-]+\. )?m\d"/g) || []).map(function(v) { return v.slice(7, -1); });
+}
+
+test("a Mermaid autonumber takes its start and step, and counts from its line on", async function()
+{
+  assert.deepEqual(await messageLabels("mermaid", ["sequenceDiagram", " autonumber 10 5", " A->>B: m1", " B-->>A: m2",
+    " autonumber off", " A->>B: m3", " autonumber", " B-->>A: m4"]), ["10. m1", "15. m2", "m3", "25. m4"]);
+  assert.deepEqual(await messageLabels("mermaid", ["sequenceDiagram", " A->>B: m1", " autonumber", " B-->>A: m2",
+    " autonumber 1", " A->>B: m3", " autonumber 1.5 0.1", " B-->>A: m4", " A->>B: m5"]),
+    ["m1", "2. m2", "1. m3", "1.5. m4", "1.6. m5"]);
+});
+
+test("a Mermaid autonumber passes over a start or step of 0", async function()
+{
+  // the numbers Mermaid 11 and 13 draw
+  assert.deepEqual(await messageLabels("mermaid", ["sequenceDiagram", " autonumber 10 5", " A->>B: m1",
+    " autonumber 30 0", " A->>B: m2", " A->>B: m3", " autonumber 0 2", " A->>B: m4", " A->>B: m5", " autonumber 0",
+    " A->>B: m6", " A->>B: m7"]), ["10. m1", "30. m2", "35. m3", "40. m4", "42. m5", "44. m6", "45. m7"]);
+});
+
 // ── PlantUML ──
 
 test("a PlantUML sequence diagram keeps its participants, boxes, numbers, groups and notes", async function()
@@ -348,6 +451,29 @@ test("a PlantUML sequence diagram keeps its participants, boxes, numbers, groups
   assert.match(r.xml, /value="Later"/);
   assert.match(r.xml, /value="a note" style="shape=note;/);
   assert.match(cell(r.xml, "W_activation"), /parent="W"/);
+});
+
+test("a PlantUML autonumber stops, resumes and restarts from its line on", async function()
+{
+  assert.deepEqual(await messageLabels("plantuml", ["@startuml", "A -> B : m1", "autonumber", "A -> B ++ : m2",
+    "return m3", "autonumber stop", "A -> B : m4", "autonumber resume", "A -> B : m5", "autonumber resume 10",
+    "A -> B : m6", "A -> B : m7", "autonumber 40 2", "A -> B : m8", "A -> B : m9", "@enduml"]),
+    ["m1", "1. m2", "2. m3", "m4", "3. m5", "4. m6", "14. m7", "40. m8", "42. m9"]);
+  assert.deepEqual(await messageLabels("plantuml", ["@startuml", "autonumber 5 3", "A -> B : m1", "autonumber",
+    "A -> B : m2", "A -> B : m3", "autonumber stop", "A -> B : m4", "@enduml"]), ["5. m1", "1. m2", "2. m3", "m4"]);
+});
+
+test("a PlantUML autonumber counts in parts, and inc raises one of them", async function()
+{
+  // the numbers PlantUML itself gives these lines
+  assert.deepEqual(await messageLabels("plantuml", ["@startuml", "autonumber 1.1.1", "A -> B : m1", "A -> B : m2",
+    "autonumber inc A", "A -> B : m3", "autonumber inc B", "A -> B : m4", "autonumber inc", "A -> B : m5",
+    "autonumber 2;3 4", "A -> B : m6", "A -> B : m7", "autonumber 1-2/3", "A -> B : m8", "@enduml"]),
+    ["1.1.1. m1", "1.1.2. m2", "2.1.1. m3", "2.2.1. m4", "2.3.1. m5", "2;3. m6", "2;7. m7", "1-2/3. m8"]);
+  assert.deepEqual(await messageLabels("plantuml", ["@startuml", "autonumber 5 3", "A -> B : m1", "autonumber inc",
+    "A -> B : m2", "autonumber stop", "autonumber inc A", "A -> B : m3", "autonumber resume", "A -> B : m4",
+    "autonumber 5 0", "A -> B : m5", "A -> B : m6", "@enduml"]),
+    ["5. m1", "9. m2", "m3", "13. m4", "5. m5", "5. m6"]);
 });
 
 test("a PlantUML activity diagram becomes a flowchart with lanes, decisions and fork bars", async function()
