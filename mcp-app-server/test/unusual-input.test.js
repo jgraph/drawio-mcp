@@ -1148,3 +1148,39 @@ test("a PlantUML partition line of any length is read as quickly as any other, i
     assert.match(result.xml, /value="In put"[^>]*fillColor=#ADD8E6/, line);
   }
 });
+
+test("PlantUML lines with a long run of dashes and a Unicode line separator convert in seconds", function()
+{
+  const inputs = [];
+
+  ["title", "header", "A"].forEach(function(name)
+  {
+    ["\u2028", "\u2029"].forEach(function(separator)
+    {
+      inputs.push({ plantuml: "@startuml\n" + name + " -> B : ok " + "-".repeat(20000) + "y" + separator + "z\n@enduml" });
+    });
+  });
+
+  createDiagramsAlone(inputs, 20000).forEach(function(result)
+  {
+    assert.equal(result.isError, false, result.text.substring(0, 300));
+    assert.equal(wellFormedError(result.xml), null);
+    assert.match(result.xml, /value="ok -+y z"/);
+  });
+});
+
+test("a Unicode line separator in a PlantUML title, message or note reads as a space", async function()
+{
+  for (const separator of ["\u2028", "\u2029"])
+  {
+    const result = await convertSource("plantuml", "@startuml\ntitle One" + separator + "two\nA -> B : three" + separator +
+      "four\nnote left : five" + separator + "six\n@enduml");
+
+    assert.equal(result.type, "sequence", result.error);
+    assert.deepEqual(result.warnings, []);
+    ["One two", "three four", "five six"].forEach(function(text)
+    {
+      assert.ok(result.xml.indexOf("value=\"" + text + "\"") >= 0, "no label " + text);
+    });
+  }
+});

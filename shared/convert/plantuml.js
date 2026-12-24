@@ -83,7 +83,9 @@ const ARROW = /^(.*?)\s*((?:(?<=^|\s|\[|\?)[ox])?(?:<<|<|\\\\|\\|\/\/|\/)?-+(?:\
  */
 function readBlock(text, partial)
 {
-  const raw = String(text || "").split(/\r\n|\r|\n/);
+  // a Unicode line separator ends no line here, but `.` in an expression stops
+  // at it: as a space, a line is matched to its end at the first try
+  const raw = String(text || "").replace(/[\u2028\u2029]/g, " ").split(/\r\n|\r|\n/);
   let start = -1;
   let keyword = "";
 
