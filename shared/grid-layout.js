@@ -28,7 +28,7 @@
 import { transformPages } from "./mx-xml.js";
 import { MxGeometry, MxPoint } from "./mx-model.js";
 import { textWidth } from "./semantic/text-width.js";
-import { planLines, drawLines } from "./grid-lines.js";
+import { planLines, drawLines, Heap } from "./grid-lines.js";
 
 // What the chat shows a diagram in: the app server's card in an 800 px frame
 // on a screen 1000 px high, less the room the viewer keeps around a diagram
@@ -305,20 +305,6 @@ function buildItems(graph, useHints)
   return { items: items, order: order, roots: roots };
 }
 
-// The item an edge end belongs to at one level: the child of `level` (null
-// for the top) that is the end or contains it.
-function liftTo(item, level)
-{
-  let it = item;
-
-  while (it != null && it.parent !== level)
-  {
-    it = it.parent;
-  }
-
-  return it;
-}
-
 function itemOfCell(cell, items)
 {
   let c = cell;
@@ -533,7 +519,44 @@ function padding(item, ctx)
 
 // ─── Graph of one level ──────────────────────────────────────────
 
-function levelGraph(children, level, edges)
+// The edges by the level whose children they join, the innermost container
+// both ends are in (null for the page), with the child each end is or is in.
+// An edge between a container and something inside it joins no two.
+function edgesByLevel(edges)
+{
+  const levels = new Map();
+
+  for (const e of edges)
+  {
+    const childAt = new Map();
+
+    for (let it = e.from; it != null; it = it.parent)
+    {
+      childAt.set(it.parent, it);
+    }
+
+    let to = e.to;
+
+    while (to != null && !childAt.has(to.parent))
+    {
+      to = to.parent;
+    }
+
+    if (to != null && childAt.get(to.parent) !== to)
+    {
+      if (!levels.has(to.parent))
+      {
+        levels.set(to.parent, []);
+      }
+
+      levels.get(to.parent).push({ from: childAt.get(to.parent), to: to, label: e.labelW });
+    }
+  }
+
+  return levels;
+}
+
+function levelGraph(children, level, levels)
 {
   const index = new Map();
 
@@ -542,25 +565,22 @@ function levelGraph(children, level, edges)
   const links = [];
   const seen = new Set();
 
-  for (const e of edges)
+  for (const e of levels.get(level) || [])
   {
-    const a = liftTo(e.from, level);
-    const b = liftTo(e.to, level);
-
-    if (a == null || b == null || a === b || !index.has(a) || !index.has(b))
+    if (!index.has(e.from) || !index.has(e.to))
     {
       continue;
     }
 
-    const key = index.get(a) + ">" + index.get(b);
+    const from = index.get(e.from);
+    const to = index.get(e.to);
+    const key = from + ">" + to;
 
-    if (seen.has(key))
+    if (!seen.has(key))
     {
-      continue;
+      seen.add(key);
+      links.push({ from: from, to: to, label: e.label });
     }
-
-    seen.add(key);
-    links.push({ from: index.get(a), to: index.get(b), label: e.labelW });
   }
 
   return links;
@@ -634,30 +654,33 @@ function topoOrder(n, fwd)
 
   fwd.forEach(function(l) { indeg[l.to]++; out[l.from].push(l.to); });
 
-  const done = new Array(n).fill(false);
+  // The nodes whose predecessors are all in the order: the first one written
+  // comes next.
+  const ready = new Heap();
   const order = [];
 
-  while (order.length < n)
+  for (let v = 0; v < n; v++)
   {
-    let pick = -1;
-
-    for (let v = 0; v < n; v++)
+    if (indeg[v] === 0)
     {
-      if (!done[v] && indeg[v] === 0)
-      {
-        pick = v;
-        break;
-      }
+      ready.push(v, v);
     }
+  }
 
-    if (pick < 0)
-    {
-      break;
-    }
+  while (ready.keys.length > 0)
+  {
+    const pick = ready.pop();
 
-    done[pick] = true;
     order.push(pick);
-    out[pick].forEach(function(t) { indeg[t]--; });
+    out[pick].forEach(function(t)
+    {
+      indeg[t]--;
+
+      if (indeg[t] === 0)
+      {
+        ready.push(t, t);
+      }
+    });
   }
 
   return order;
@@ -746,20 +769,60 @@ function placeFlow(n, links, laneOf)
     taken.add(key(lane, sub, rank));
   }
 
+  // A cell once taken stays taken, so a search for a free one goes on where
+  // an earlier one ended: thousands of nodes beside each other would
+  // otherwise walk past all the ones before, each of them again.
+  const freeSubs = new Map();
+  const skips = new Map();
+
+  // The first free place at the start of a lane.
+  function freeSub(lane)
+  {
+    let sub = freeSubs.has(lane) ? freeSubs.get(lane) : 0;
+
+    while (taken.has(key(lane, sub, 0)))
+    {
+      sub++;
+    }
+
+    freeSubs.set(lane, sub);
+
+    return sub;
+  }
+
+  // The first free rank of a line from `rank` on. Every taken rank passed
+  // remembers the free one found behind it.
+  function freeRank(lane, sub, rank)
+  {
+    const line = lane + "/" + sub;
+    const passed = [];
+    let r = rank;
+
+    if (!skips.has(line))
+    {
+      skips.set(line, new Map());
+    }
+
+    const skip = skips.get(line);
+
+    while (taken.has(key(lane, sub, r)))
+    {
+      passed.push(r);
+      r = skip.has(r) ? skip.get(r) : r + 1;
+    }
+
+    passed.forEach(function(p) { skip.set(p, r); });
+
+    return r;
+  }
+
   for (const v of order)
   {
     const lane = laneOf[v];
 
     if (preds[v].length === 0)
     {
-      let sub = 0;
-
-      while (taken.has(key(lane, sub, 0)))
-      {
-        sub++;
-      }
-
-      put(v, lane, sub, 0);
+      put(v, lane, freeSub(lane), 0);
       continue;
     }
 
@@ -825,12 +888,7 @@ function placeFlow(n, links, laneOf)
       }
     }
 
-    while (taken.has(key(lane, sub, rank)))
-    {
-      rank++;
-    }
-
-    put(v, lane, sub, rank);
+    put(v, lane, sub, freeRank(lane, sub, rank));
   }
 
   // Nodes on a cycle without an entry (not reached by the order).
@@ -838,14 +896,7 @@ function placeFlow(n, links, laneOf)
   {
     if (pos[v] == null)
     {
-      let rank = 0;
-
-      while (taken.has(key(laneOf[v], 0, rank)))
-      {
-        rank++;
-      }
-
-      put(v, laneOf[v], 0, rank);
+      put(v, laneOf[v], 0, freeRank(laneOf[v], 0, 0));
     }
   }
 
@@ -942,19 +993,29 @@ function placeTiers(n, links)
 
 // ─── Grid geometry ───────────────────────────────────────────────
 
+// Every different value with its place among them, smallest first.
+function placesOf(values)
+{
+  const places = new Map();
+
+  Array.from(new Set(values)).sort(function(a, b) { return a - b; }).forEach(function(v, i) { places.set(v, i); });
+
+  return places;
+}
+
 // Places items in the cells they were given: `cells[i] = {col, row}` (any
 // numbers, only their order counts). Items in one cell stack. Rows are
 // centered when `centered` is set (tiers); otherwise columns line up.
 function gridGeometry(children, cells, gaps)
 {
-  const colValues = Array.from(new Set(cells.map(function(c) { return c.col; }))).sort(function(a, b) { return a - b; });
-  const rowValues = Array.from(new Set(cells.map(function(c) { return c.row; }))).sort(function(a, b) { return a - b; });
+  const colPlaces = placesOf(cells.map(function(c) { return c.col; }));
+  const rowPlaces = placesOf(cells.map(function(c) { return c.row; }));
   const grid = new Map();
 
   children.forEach(function(item, i)
   {
-    const c = colValues.indexOf(cells[i].col);
-    const r = rowValues.indexOf(cells[i].row);
+    const c = colPlaces.get(cells[i].col);
+    const r = rowPlaces.get(cells[i].row);
     const key = c + "/" + r;
 
     item.gc = c;
@@ -968,8 +1029,8 @@ function gridGeometry(children, cells, gaps)
     grid.get(key).items.push(item);
   });
 
-  const colW = new Array(colValues.length).fill(0);
-  const rowH = new Array(rowValues.length).fill(0);
+  const colW = new Array(colPlaces.size).fill(0);
+  const rowH = new Array(rowPlaces.size).fill(0);
 
   grid.forEach(function(cell)
   {
@@ -1086,10 +1147,10 @@ function stretchFrame(item, w, h)
 // runs straight across the gap.
 function gapsFor(children, cells, links, base)
 {
-  const colValues = Array.from(new Set(cells.map(function(c) { return c.col; }))).sort(function(a, b) { return a - b; });
-  const rowValues = Array.from(new Set(cells.map(function(c) { return c.row; }))).sort(function(a, b) { return a - b; });
-  const col = new Array(Math.max(0, colValues.length - 1)).fill(base.col);
-  const row = new Array(Math.max(0, rowValues.length - 1)).fill(base.row);
+  const colPlaces = placesOf(cells.map(function(c) { return c.col; }));
+  const rowPlaces = placesOf(cells.map(function(c) { return c.row; }));
+  const col = new Array(Math.max(0, colPlaces.size - 1)).fill(base.col);
+  const row = new Array(Math.max(0, rowPlaces.size - 1)).fill(base.row);
 
   for (const l of links)
   {
@@ -1100,8 +1161,8 @@ function gapsFor(children, cells, links, base)
 
     const a = cells[l.from];
     const b = cells[l.to];
-    const ca = colValues.indexOf(a.col);
-    const cb = colValues.indexOf(b.col);
+    const ca = colPlaces.get(a.col);
+    const cb = colPlaces.get(b.col);
 
     if (a.row === b.row && Math.abs(ca - cb) === 1)
     {
@@ -1111,8 +1172,8 @@ function gapsFor(children, cells, links, base)
     }
     else if (a.col === b.col)
     {
-      const ra = rowValues.indexOf(a.row);
-      const rb = rowValues.indexOf(b.row);
+      const ra = rowPlaces.get(a.row);
+      const rb = rowPlaces.get(b.row);
 
       if (Math.abs(ra - rb) === 1)
       {
@@ -1561,7 +1622,7 @@ function snakeCells(pos, bands, vertical)
 
 function arrange(level, children, ctx)
 {
-  const links = levelGraph(children, level, ctx.edges);
+  const links = levelGraph(children, level, ctx.levels);
   const sp = spacing(ctx);
   const base = { col: ctx.iconic ? sp.iconCol : sp.col, row: ctx.iconic ? sp.iconRow : sp.row,
     stack: ctx.iconic ? sp.iconStack : sp.stack };
@@ -1772,37 +1833,36 @@ function arrangeLanes(level, lanes, ctx)
     });
   }
 
+  // The nodes of every lane, and the places of its sub-columns in it.
+  const members = lanes.map(function() { return []; });
+
+  pos.forEach(function(p, i) { members[p.lane].push(i); });
+
+  const laneSubs = members.map(function(list) { return placesOf(list.map(function(i) { return pos[i].sub; })); });
+  const ranks = placesOf(pos.map(function(p) { return p.rank; }));
+
   function build(columns)
   {
     // Lanes as columns: sub-columns across, ranks down. As rows: swapped.
-    const rankValues = Array.from(new Set(pos.map(function(p) { return p.rank; }))).sort(function(a, b) { return a - b; });
-    const rankSize = new Array(rankValues.length).fill(0);
-    const laneSubs = lanes.map(function() { return []; });
+    const rankSize = new Array(ranks.size).fill(0);
 
     pos.forEach(function(p, i)
     {
-      const r = rankValues.indexOf(p.rank);
+      const r = ranks.get(p.rank);
       const it = nodes[i];
 
       rankSize[r] = Math.max(rankSize[r], columns ? it.occH : it.occW);
-
-      if (laneSubs[p.lane].indexOf(p.sub) < 0)
-      {
-        laneSubs[p.lane].push(p.sub);
-      }
     });
 
-    laneSubs.forEach(function(s) { s.sort(function(a, b) { return a - b; }); });
-
     // Gaps along the flow: wider where a labeled edge runs along it.
-    const rankGap = new Array(Math.max(0, rankValues.length - 1)).fill(columns ? sp.row : sp.col + 10);
+    const rankGap = new Array(Math.max(0, ranks.size - 1)).fill(columns ? sp.row : sp.col + 10);
 
     for (const l of links)
     {
       const a = pos[l.from];
       const b = pos[l.to];
-      const ra = rankValues.indexOf(a.rank);
-      const rb = rankValues.indexOf(b.rank);
+      const ra = ranks.get(a.rank);
+      const rb = ranks.get(b.rank);
 
       if (l.label > 0 && Math.abs(ra - rb) === 1 && a.lane === b.lane && a.sub === b.sub)
       {
@@ -1828,16 +1888,13 @@ function arrangeLanes(level, lanes, ctx)
     lanes.forEach(function(lane, li)
     {
       const subs = laneSubs[li];
-      const subSize = subs.map(function() { return 0; });
+      const subSize = new Array(subs.size).fill(0);
 
-      pos.forEach(function(p, i)
+      members[li].forEach(function(i)
       {
-        if (p.lane === li)
-        {
-          const s = subs.indexOf(p.sub);
+        const s = subs.get(pos[i].sub);
 
-          subSize[s] = Math.max(subSize[s], columns ? nodes[i].occW : nodes[i].occH);
-        }
+        subSize[s] = Math.max(subSize[s], columns ? nodes[i].occW : nodes[i].occH);
       });
 
       const fontSize = Number(lane.st.map.fontSize) || 12;
@@ -1861,7 +1918,7 @@ function arrangeLanes(level, lanes, ctx)
       across += size;
     });
 
-    return { columns: columns, lanes: out, along: along, across: across, rankValues: rankValues, rankAt: rankAt,
+    return { columns: columns, lanes: out, along: along, across: across, rankAt: rankAt,
       rankSize: rankSize, width: columns ? across : along + LANE_TITLE + 2 * pad,
       height: columns ? along + LANE_TITLE + 2 * pad : across };
   }
@@ -1912,16 +1969,11 @@ function arrangeLanes(level, lanes, ctx)
     lane.occH = lane.h;
     lane.placed = true;
 
-    pos.forEach(function(p, i)
+    members[li].forEach(function(i)
     {
-      if (p.lane !== li)
-      {
-        return;
-      }
-
       const it = nodes[i];
-      const s = l.subs.indexOf(p.sub);
-      const r = chosen.rankValues.indexOf(p.rank);
+      const s = l.subs.get(pos[i].sub);
+      const r = ranks.get(pos[i].rank);
 
       if (chosen.columns)
       {
@@ -3538,7 +3590,7 @@ function layoutPage(graph, options, stats)
 
   const hasDecision = tree.order.some(function(it) { return it.st.names.indexOf("rhombus") >= 0; });
   const hasLanes = tree.order.some(function(it) { return it.lane; });
-  const ctx = { edges: edges, frame: options.frame || FRAME, direction: options.direction || null,
+  const ctx = { edges: edges, levels: edgesByLevel(edges), frame: options.frame || FRAME, direction: options.direction || null,
     mode: options.mode || ((hasDecision || hasLanes) ? "flow" : "tiers"), iconic: icons * 2 > leaves,
     grid: options.hints === "page" ? "page" : "group" };
 
@@ -3556,7 +3608,8 @@ function layoutPage(graph, options, stats)
   {
     return it.children.length === 0 && isText(it.st) && !connected.has(it);
   });
-  const content = tree.roots.filter(function(it) { return floats.indexOf(it) < 0; });
+  const floating = new Set(floats);
+  const content = tree.roots.filter(function(it) { return !floating.has(it); });
 
   const lanes = content.filter(function(c) { return c.lane && c.children.length > 0; });
   // The first text is the heading, unless it says it is a note (`note=1`).

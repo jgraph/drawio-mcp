@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { semanticToXml, SUPPORTED_TYPES } from "../../shared/semantic/index.js";
 import { normalizeSpec } from "../../shared/semantic/spec.js";
 import { parseField, countCrossings, countOverlaps } from "../../shared/semantic/er.js";
+import { placeOnGrid, routeGrid } from "../../shared/semantic/grid.js";
 import { describeTool } from "../../shared/semantic/description.js";
 import { textWidth } from "../../shared/semantic/text-width.js";
 import { normalizeDiagram } from "../../shared/normalize-model.js";
@@ -533,6 +534,148 @@ test("crossings and collinear overlaps are counted between routes", function()
   assert.equal(countOverlaps([h, h2]), 1);
   assert.equal(countOverlaps([h, v]), 0);
   assert.equal(countOverlaps([fanA, fanB]), 0);
+});
+
+// The same numbers in every run (mulberry32).
+function seeded(seed)
+{
+  let state = seed;
+
+  return function(n)
+  {
+    state = (state + 0x6D2B79F5) | 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+
+    return Math.floor(((t ^ (t >>> 14)) >>> 0) / 4294967296 * n);
+  };
+}
+
+// What countCrossings and countOverlaps count, pair by pair.
+function countPairs(routes)
+{
+  const near = function(p, q) { return Math.abs(p.x - q.x) < 0.5 && Math.abs(p.y - q.y) < 0.5; };
+  const pieces = [];
+  const n = { crossings: 0, overlaps: 0 };
+
+  routes.forEach(function(points, k)
+  {
+    for (let i = 0; i + 1 < points.length; i++)
+    {
+      const a = points[i];
+      const b = points[i + 1];
+
+      pieces.push({ k: k, a: a, b: b, across: Math.abs(a.y - b.y) < 0.5, ends: [points[0], points[points.length - 1]],
+        x: [Math.min(a.x, b.x), Math.max(a.x, b.x)], y: [Math.min(a.y, b.y), Math.max(a.y, b.y)] });
+    }
+  });
+
+  pieces.forEach(function(s, i)
+  {
+    for (const t of pieces.slice(i + 1).filter(function(p) { return p.k !== s.k; }))
+    {
+      if (s.across !== t.across)
+      {
+        const h = s.across ? s : t;
+        const v = s.across ? t : s;
+
+        n.crossings += (v.a.x > h.x[0] + 0.5 && v.a.x < h.x[1] - 0.5 && h.a.y > v.y[0] + 0.5 && h.a.y < v.y[1] - 0.5) ? 1 : 0;
+        continue;
+      }
+
+      const along = s.across ? "x" : "y";
+      const at = s.across ? "y" : "x";
+      const fan = s.ends.some(function(p)
+      {
+        return t.ends.some(function(q) { return near(p, q); }) && [s, t].every(function(u) { return near(u.a, p) || near(u.b, p); });
+      });
+
+      n.overlaps += (!fan && Math.abs(s.a[at] - t.a[at]) < 1 &&
+        Math.min(s[along][1], t[along][1]) - Math.max(s[along][0], t[along][0]) > 1) ? 1 : 0;
+    }
+  });
+
+  return n;
+}
+
+test("crossings and overlaps are counted as pair by pair, few routes and hundreds", function()
+{
+  const random = seeded(1);
+
+  for (let run = 0; run < 300; run++)
+  {
+    const step = [0.25, 0.5, 1, 7][run % 4];
+    const at = function() { return random(run % 3 === 0 ? 40 : 200) * step; };
+    const routes = [];
+
+    // above and below the number from which they are counted by a sweep
+    for (let k = random(run % 10 === 0 ? 400 : 30); k >= 0; k--)
+    {
+      const points = [(routes.length > 0 && random(3) === 0) ? routes[random(routes.length)][0] : { x: at(), y: at() }];
+
+      for (let i = random(6); i > 0; i--)
+      {
+        const last = points[points.length - 1];
+
+        points.push(random(8) === 0 ? { x: at(), y: at() } : (i % 2 === 0) ? { x: at(), y: last.y + random(2) * 0.4 } : { x: last.x, y: at() });
+      }
+
+      routes.push(points);
+    }
+
+    assert.deepEqual({ crossings: countCrossings(routes), overlaps: countOverlaps(routes) }, countPairs(routes), "run " + run);
+  }
+});
+
+test("the search for a placement measures only the rows and columns a swap changes, with the same result", function()
+{
+  const random = seeded(2);
+  let known = 0;
+
+  for (let run = 0; run < 40; run++)
+  {
+    const cols = 2 + run % 3;
+    const boxes = Array.from({ length: cols + random(14) }, function() { return { w: 160 + 40 * random(3), h: 26 * (1 + random(6)) }; });
+    const links = Array.from({ length: run % 4 }, function()
+    {
+      return { a: random(boxes.length), b: random(boxes.length), ya: 13 + 26 * random(3), yb: 13 + 26 * random(3) };
+    });
+    const grid = { cols: cols, gutter: 100, gap: 40, maxJog: 9, rowHeight: 26 };
+    const cost = function(cellOf, rows, sizes)
+    {
+      const g = routeGrid(boxes, links, Object.assign({ cellOf: cellOf, rows: rows, sizes: sizes, fast: true }, grid));
+
+      return g.width + 1.3 * g.height + g.routes.length;
+    };
+    const placed = placeOnGrid(boxes, links, grid, function(cellOf, rows, sizes)
+    {
+      const c = cost(cellOf, rows, sizes);
+
+      if (sizes != null)
+      {
+        known++;
+        assert.equal(c, cost(cellOf, rows, null), "run " + run);
+      }
+
+      return c;
+    });
+
+    // no swap was passed over that would have made the diagram smaller
+    const at = placed.cellOf;
+    const cells = placed.rows * cols;
+
+    for (let p = 0; p < cells; p++)
+    {
+      for (let q = p + 1; q < cells; q++)
+      {
+        const swapped = at.map(function(c) { return c === p ? q : c === q ? p : c; });
+
+        assert.ok(cost(swapped, placed.rows, null) >= placed.score - 1e-6, "run " + run + ": " + p + ", " + q);
+      }
+    }
+  }
+
+  assert.ok(known > 1000, String(known));
 });
 
 test("text widths follow Helvetica", function()

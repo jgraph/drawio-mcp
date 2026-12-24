@@ -63,7 +63,8 @@ const OPPOSITE = { E: "W", W: "E", N: "S", S: "N" };
 
 // ─── Small things ────────────────────────────────────────────────
 
-function Heap()
+// Values by a number, the smallest first.
+export function Heap()
 {
   this.keys = [];
   this.values = [];

@@ -27,11 +27,14 @@ const REFINE_ALL_MAX = 10; // up to this many boxes, every start is refined
 // server or the viewer: a search stops once the swaps it tried, weighted by
 // what trying one costs, reach the limit, and keeps the best placement found
 // so far. Trying a swap by the link costs costs one unit per link, by the
-// routed result about one per pair of links (the crossings). Up to 16 tables
-// with the usual number of relations neither limit is reached; above, a
-// schema takes about a second at most.
+// routed result about one per pair of links (the crossings). With hardly any
+// relations the boxes set the limit instead: a round tries every pair of
+// them, and each try looks at every row. Up to 16 tables with the usual
+// number of relations no limit is reached, nor without relations up to about
+// 150; above, a schema takes about a second, one with hardly any relations a few.
 const LINK_WORK = 2e6;
 const ROUTE_WORK = 1e6;
+const BOX_WORK = 1.5e10;
 
 /**
  * The cost of a link between two cells.
@@ -69,18 +72,22 @@ function totalCost(cellOf, links, cols)
 // Steepest descent over swaps of two cells (a box with a box, or with an
 // empty cell). objective(cellOf) → lower is better. After maxTries swaps
 // tried, the best one found in the round so far is made and the search ends.
-function improve(cellOf, objective, cells, maxTries)
+// objective(cellOf, sizes) also gets the sizes of the rows and columns where
+// measure(cellOf, boxAt) → {swap, undo} knows them without measuring every
+// box again (swapSizes()).
+function improve(cellOf, objective, cells, maxTries, measure)
 {
   const n = cellOf.length;
   const boxAt = new Array(cells).fill(-1);
 
   cellOf.forEach(function(c, i) { boxAt[c] = i; });
 
-  let cost = objective(cellOf);
+  let cost = objective(cellOf, null);
   let tries = 0;
 
   for (let round = 0; round < 200 && tries < maxTries; round++)
   {
+    const measured = measure(cellOf, boxAt);
     let best = null;
 
     for (let p = 0; p < cells && tries < maxTries; p++)
@@ -95,6 +102,16 @@ function improve(cellOf, objective, cells, maxTries)
           continue;
         }
 
+        const sizes = measured.swap(p, q);
+
+        tries++;
+
+        // the same rows and columns, and no link moved: the cost stays
+        if (sizes === false)
+        {
+          continue;
+        }
+
         if (i >= 0)
         {
           cellOf[i] = q;
@@ -105,8 +122,9 @@ function improve(cellOf, objective, cells, maxTries)
           cellOf[j] = p;
         }
 
-        const c = objective(cellOf);
-        tries++;
+        const c = objective(cellOf, sizes);
+
+        measured.undo(p, q);
 
         if (i >= 0)
         {
@@ -277,6 +295,113 @@ function improveByLinks(cellOf, links, cols, cells, maxTries)
   return { cellOf: cellOf.slice(0, n), cost: cost };
 }
 
+// How high the rows and how wide the columns of the grid are, and how far
+// alignRows() moves each box down in its row.
+function gridSizes(boxes, links, grid)
+{
+  const cols = grid.cols;
+  const width = new Float64Array(cols);
+  const height = new Float64Array(grid.rows);
+  const shift = (grid.align === false) ? new Float64Array(boxes.length) : alignRows(boxes, links, grid);
+
+  for (let i = 0; i < boxes.length; i++)
+  {
+    const c = grid.cellOf[i] % cols;
+    const r = Math.floor(grid.cellOf[i] / cols);
+
+    width[c] = Math.max(width[c], boxes[i].w);
+    height[r] = Math.max(height[r], shift[i] + boxes[i].h);
+  }
+
+  return { width: width, height: height, shift: shift };
+}
+
+// For every cell the largest size of the others in its row or column.
+function largestOther(size, lineOf, lines)
+{
+  const first = new Float64Array(lines);
+  const second = new Float64Array(lines);
+
+  size.forEach(function(s, p)
+  {
+    const l = lineOf(p);
+
+    second[l] = Math.max(second[l], Math.min(s, first[l]));
+    first[l] = Math.max(first[l], s);
+  });
+
+  return size.map(function(s, p) { return s === first[lineOf(p)] ? second[lineOf(p)] : first[lineOf(p)]; });
+}
+
+// The sizes of the grid while improve() tries its swaps. In a schema with
+// many tables and few relations most swaps are of two boxes without links (or
+// an empty cell): they move no link, and only the two rows and columns they
+// are in can change, so those are measured alone. swap(p, q) → the sizes after
+// it, false where they stay as they are, null for a box with links: that one
+// is measured in full. undo(p, q) takes the change back.
+function swapSizes(boxes, links, grid)
+{
+  const cols = grid.cols;
+  const linked = new Array(boxes.length).fill(false);
+
+  for (const l of links)
+  {
+    linked[l.a] = true;
+    linked[l.b] = true;
+  }
+
+  return function(cellOf, boxAt)
+  {
+    const sizes = gridSizes(boxes, links, Object.assign({}, grid, { cellOf: cellOf }));
+    const rowOf = function(p) { return Math.floor(p / cols); };
+    const colOf = function(p) { return p % cols; };
+    const free = boxAt.map(function(i) { return i < 0 || !linked[i]; });
+    const h = Float64Array.from(boxAt, function(i) { return i < 0 ? 0 : sizes.shift[i] + boxes[i].h; });
+    const w = Float64Array.from(boxAt, function(i) { return i < 0 ? 0 : boxes[i].w; });
+    const restOfRow = largestOther(h, rowOf, grid.rows);
+    const restOfCol = largestOther(w, colOf, cols);
+
+    const swap = function(p, q)
+    {
+      if (!free[p] || !free[q])
+      {
+        return null;
+      }
+
+      const rp = rowOf(p);
+      const rq = rowOf(q);
+      const cp = colOf(p);
+      const cq = colOf(q);
+      const hp = (rp === rq) ? sizes.height[rp] : Math.max(restOfRow[p], h[q]);
+      const hq = (rp === rq) ? sizes.height[rq] : Math.max(restOfRow[q], h[p]);
+      const wp = (cp === cq) ? sizes.width[cp] : Math.max(restOfCol[p], w[q]);
+      const wq = (cp === cq) ? sizes.width[cq] : Math.max(restOfCol[q], w[p]);
+
+      if (hp === sizes.height[rp] && hq === sizes.height[rq] && wp === sizes.width[cp] && wq === sizes.width[cq])
+      {
+        return false;
+      }
+
+      sizes.height[rp] = hp;
+      sizes.height[rq] = hq;
+      sizes.width[cp] = wp;
+      sizes.width[cq] = wq;
+
+      return sizes;
+    };
+    const undo = function(p, q)
+    {
+      for (const c of [p, q])
+      {
+        sizes.height[rowOf(c)] = Math.max(restOfRow[c], h[c]);
+        sizes.width[colOf(c)] = Math.max(restOfCol[c], w[c]);
+      }
+    };
+
+    return { swap: swap, undo: undo };
+  };
+}
+
 function degrees(n, links)
 {
   const d = new Array(n).fill(0);
@@ -337,14 +462,18 @@ function bfsOrder(n, links)
 }
 
 /**
- * Places n boxes on a cols-wide grid: first by the cost of the links, then,
- * if given, by refine(cellOf, rows) (the routed result: crossings, lines on
- * one another), starting from the best placement of the first search.
+ * Places the boxes on a grid of grid.cols columns: first by the cost of the
+ * links, then, if given, by refine(cellOf, rows, sizes) (the routed result:
+ * crossings, lines on one another), starting from the best placement of the
+ * first search. boxes, links and grid are those of routeGrid(), which takes
+ * the sizes as grid.sizes.
  *
  * @returns {{cellOf: number[], cost: number, score: number, rows: number}}
  */
-export function placeOnGrid(n, links, cols, refine)
+export function placeOnGrid(boxes, links, grid, refine)
 {
+  const n = boxes.length;
+  const cols = grid.cols;
   const rows = Math.ceil(n / cols);
   const cells = rows * cols;
   const starts = [];
@@ -376,7 +505,7 @@ export function placeOnGrid(n, links, cols, refine)
   const byLinks = function(cellOf) { return totalCost(cellOf, links, cols); };
   const pairs = Math.max(1, links.length);
   const linkTries = Math.floor(LINK_WORK / pairs);
-  const routeTries = Math.floor(ROUTE_WORK / (pairs * pairs));
+  const routeTries = Math.floor(Math.min(ROUTE_WORK / (pairs * pairs), BOX_WORK / (n * n)));
   const found = starts.map(function(s) { return improveByLinks(s.slice(), links, cols, cells, linkTries); });
   let best = null;
 
@@ -400,7 +529,8 @@ export function placeOnGrid(n, links, cols, refine)
 
     for (const f of refineFrom)
     {
-      const r = improve(f.cellOf.slice(), function(cellOf) { return refine(cellOf, rows); }, cells, routeTries);
+      const r = improve(f.cellOf.slice(), function(cellOf, sizes) { return refine(cellOf, rows, sizes); }, cells, routeTries,
+        swapSizes(boxes, links, Object.assign({}, grid, { rows: rows })));
 
       if (refined == null || r.cost < refined.cost - 1e-9)
       {
@@ -523,33 +653,47 @@ function orderGutter(segs, maxBrute)
 // shifts already set (a second link between the same two boxes) or move a
 // box more than grid.maxShift down is left as it is. Returns the shift of
 // every box from the top of its grid row.
-function alignRows(boxes, links, colOf, rowOf, grid)
+function alignRows(boxes, links, grid)
 {
-  const n = boxes.length;
+  const colOf = function(i) { return grid.cellOf[i] % grid.cols; };
+  const rowOf = function(i) { return Math.floor(grid.cellOf[i] / grid.cols); };
+  const shift = new Float64Array(boxes.length);
   const maxShift = (grid.maxShift != null) ? grid.maxShift : 3 * (grid.rowHeight || 26);
-  // components of boxes whose relative heights are fixed: root and offset
-  const root = Array.from({ length: n }, function(_, i) { return i; });
-  const off = new Array(n).fill(0);
+  const joined = links.filter(function(l) { return rowOf(l.a) === rowOf(l.b) && Math.abs(colOf(l.a) - colOf(l.b)) === 1; });
+
+  // components of boxes whose relative heights are fixed: root and offset,
+  // and the highest and lowest box of each from its root
+  const root = new Map();
+  const off = new Map();
+  const low = new Map();
+  const high = new Map();
+
+  for (const l of joined)
+  {
+    for (const i of [l.a, l.b])
+    {
+      root.set(i, i);
+      off.set(i, 0);
+      low.set(i, 0);
+      high.set(i, 0);
+    }
+  }
+
   const find = function(i)
   {
     let d = 0;
 
-    while (root[i] !== i)
+    while (root.get(i) !== i)
     {
-      d += off[i];
-      i = root[i];
+      d += off.get(i);
+      i = root.get(i);
     }
 
     return { r: i, d: d };
   };
 
-  for (const l of links)
+  for (const l of joined)
   {
-    if (rowOf(l.a) !== rowOf(l.b) || Math.abs(colOf(l.a) - colOf(l.b)) !== 1)
-    {
-      continue;
-    }
-
     const fa = find(l.a);
     const fb = find(l.b);
     // wanted: y(b) - y(a) = ya - yb, y(i) = y(root) + d(i)
@@ -562,44 +706,26 @@ function alignRows(boxes, links, colOf, rowOf, grid)
 
     // attach b's component to a's: y(rb) = y(ra) + fa.d + want - fb.d
     const delta = fa.d + want - fb.d;
-    let lo = Infinity;
-    let hi = -Infinity;
-
-    for (let i = 0; i < n; i++)
-    {
-      const f = find(i);
-
-      if (f.r === fa.r || f.r === fb.r)
-      {
-        const y = (f.r === fa.r) ? f.d : delta + f.d;
-        lo = Math.min(lo, y);
-        hi = Math.max(hi, y);
-      }
-    }
+    const lo = Math.min(low.get(fa.r), delta + low.get(fb.r));
+    const hi = Math.max(high.get(fa.r), delta + high.get(fb.r));
 
     if (hi - lo > maxShift)
     {
       continue;
     }
 
-    root[fb.r] = fa.r;
-    off[fb.r] = delta;
+    root.set(fb.r, fa.r);
+    off.set(fb.r, delta);
+    low.set(fa.r, lo);
+    high.set(fa.r, hi);
   }
 
-  const shift = new Array(n).fill(0);
-  const low = new Map();
-
-  for (let i = 0; i < n; i++)
+  root.forEach(function(_, i)
   {
     const f = find(i);
-    shift[i] = f.d;
-    low.set(f.r, Math.min(low.has(f.r) ? low.get(f.r) : Infinity, f.d));
-  }
 
-  for (let i = 0; i < n; i++)
-  {
-    shift[i] -= low.get(find(i).r);
-  }
+    shift[i] = f.d - low.get(f.r);
+  });
 
   return shift;
 }
@@ -612,11 +738,13 @@ function alignRows(boxes, links, colOf, rowOf, grid)
  *   box indexes and the y of each end, from the box's top
  * @param {{cols: number, cellOf: number[], rows: number, gutter?: number,
  *   gap?: number, top?: number, left?: number, maxJog?: number, fast?: boolean,
- *   outer?: boolean, align?: boolean, rowHeight?: number, maxShift?: number}}
- *   grid - fast: try fewer track orders (while searching placements); outer:
- *   links within the first or last column run outside the grid; align: false
- *   keeps every box at the top of its grid row
- * @returns {{pos: Array<{x: number, y: number}>, routes: Array<{points:
+ *   outer?: boolean, align?: boolean, rowHeight?: number, maxShift?: number,
+ *   sizes?: ?object}}
+ *   grid - fast: try fewer track orders and leave out the boxes' positions
+ *   (while searching placements); outer: links within the first or last column
+ *   run outside the grid; align: false keeps every box at the top of its grid
+ *   row; sizes: those of gridSizes(), where they are known
+ * @returns {{pos: ?Array<{x: number, y: number}>, routes: Array<{points:
  *   Array<{x: number, y: number}>, sideA: string, sideB: string, dyB: number}>,
  *   width: number, height: number}}
  */
@@ -629,7 +757,7 @@ export function routeGrid(boxes, links, grid)
   const colOf = function(i) { return grid.cellOf[i] % cols; };
   const rowOf = function(i) { return Math.floor(grid.cellOf[i] / cols); };
   const gutterSegs = Array.from({ length: cols + 1 }, function() { return []; });
-  const gapLanes = Array.from({ length: rows + 1 }, function() { return []; });
+  const gapLanes = new Map(); // gap → its lanes, only the gaps that have some
   const plans = [];
 
   // 1. which gutters and gaps each link uses
@@ -695,7 +823,13 @@ export function routeGrid(boxes, links, grid)
       plan.lane = { k: k };
       gutterSegs[plan.gutterA].push(plan.segA);
       gutterSegs[plan.gutterB].push(plan.segB);
-      gapLanes[plan.gap].push(plan.lane);
+
+      if (!gapLanes.has(plan.gap))
+      {
+        gapLanes.set(plan.gap, []);
+      }
+
+      gapLanes.get(plan.gap).push(plan.lane);
     }
 
     plans.push(plan);
@@ -708,21 +842,16 @@ export function routeGrid(boxes, links, grid)
 
     return (g > 0 && g < cols) ? Math.max(minGutter, need) : need;
   });
-  const gapHeight = gapLanes.map(function(lanes, h)
-  {
-    const need = lanes.length > 0 ? 32 + (lanes.length - 1) * LANE : 0;
+  const gapHeight = new Float64Array(rows + 1).fill(minGap);
 
-    return (h > 0 && h < rows) ? Math.max(minGap, need) : need;
-  });
-  const colWidth = new Array(cols).fill(0);
-  const rowHeight = new Array(rows).fill(0);
-  const shift = (grid.align === false) ? new Array(boxes.length).fill(0) : alignRows(boxes, links, colOf, rowOf, grid);
+  gapHeight[0] = 0;
+  gapHeight[rows] = 0;
+  gapLanes.forEach(function(lanes, h) { gapHeight[h] = Math.max(gapHeight[h], 32 + (lanes.length - 1) * LANE); });
 
-  boxes.forEach(function(b, i)
-  {
-    colWidth[colOf(i)] = Math.max(colWidth[colOf(i)], b.w);
-    rowHeight[rowOf(i)] = Math.max(rowHeight[rowOf(i)], shift[i] + b.h);
-  });
+  const sizes = grid.sizes || gridSizes(boxes, links, grid);
+  const colWidth = sizes.width;
+  const rowHeight = sizes.height;
+  const shift = sizes.shift;
 
   const colX = [];
   let x = (grid.left || 0) + gutterWidth[0];
@@ -744,13 +873,15 @@ export function routeGrid(boxes, links, grid)
   }
 
   const height = y - (grid.top || 0);
-  const pos = boxes.map(function(b, i)
+  const posOf = function(i)
   {
-    return { x: colX[colOf(i)] + (colWidth[colOf(i)] - b.w) / 2, y: rowY[rowOf(i)] + shift[i] };
-  });
+    return { x: colX[colOf(i)] + (colWidth[colOf(i)] - boxes[i].w) / 2, y: rowY[rowOf(i)] + shift[i] };
+  };
   const port = function(i, side, dy)
   {
-    return { x: pos[i].x + (side === "EAST" ? boxes[i].w : 0), y: pos[i].y + dy };
+    const pos = posOf(i);
+
+    return { x: pos.x + (side === "EAST" ? boxes[i].w : 0), y: pos.y + dy };
   };
   // the left and right edge of each gutter
   const gutterSpan = function(g)
@@ -869,14 +1000,13 @@ export function routeGrid(boxes, links, grid)
     if (p.kind === "next" && Math.abs(p.pa.y - p.pb.y) <= maxJog)
     {
       p.straight = true;
-      gutterSegs[p.gutter] = gutterSegs[p.gutter].filter(function(s) { return s !== p.seg; });
     }
   }
 
   gutterSegs.forEach(function(segs, g)
   {
     const span = gutterSpan(g);
-    const ordered = orderGutter(segs, grid.fast ? 3 : 6);
+    const ordered = orderGutter(segs.filter(function(s) { return !plans[s.k].straight; }), grid.fast ? 3 : 6);
     const first = (span.lo + span.hi) / 2 - (ordered.length - 1) * TRACK / 2;
 
     ordered.forEach(function(s, i) { s.x = first + i * TRACK; });
@@ -907,6 +1037,8 @@ export function routeGrid(boxes, links, grid)
 
     return { points: points, sideA: p.sideA, sideB: p.sideB, dyA: p.offA, dyB: dyB };
   });
+
+  const pos = grid.fast ? null : boxes.map(function(_, i) { return posOf(i); });
 
   return { pos: pos, routes: routes, width: width, height: height };
 }

@@ -234,13 +234,14 @@ function readConfig(text)
 /**
  * The header of a Mermaid source: its type, title (frontmatter or a `title`
  * line), whether its config selects the ELK layout (`elk`) or carries a
- * theme or other config (`themed`), and the lines after it.
+ * theme or other config (`themed`), the text after the type on its line
+ * (`rest`, with its `joins` as in scanLines), and the lines after it.
  *
  * @param {string} text
  * @param {{partial?: boolean}} [options] - partial: the text is still
  *   streaming in, so a quote open at its end is a label still being written
- * @returns {{type: string, keyword: string, rest: string, line: number, title: string, titleSource: string,
- *   elk: boolean, themed: boolean, body: Array<{text: string, line: number}>}|{error: string}}
+ * @returns {{type: string, keyword: string, rest: string, joins: Array<{at: number, added: number}>, line: number, title: string,
+ *   titleSource: string, elk: boolean, themed: boolean, body: Array<{text: string, line: number}>}|{error: string}}
  */
 export function readHeader(text, options)
 {
@@ -357,8 +358,24 @@ export function readHeader(text, options)
       return l.line > at;
     });
 
-  return { type: type, keyword: keyword, rest: m != null ? m[2] : "", line: at, title: title, titleSource: titleSource,
-    elk: elk, themed: themed, body: body };
+  const rest = m != null ? m[2] : "";
+
+  return { type: type, keyword: keyword, rest: rest,
+    joins: joinsFrom(lines[k].joins, lines[k].text.trimEnd().length - rest.length), line: at, title: title,
+    titleSource: titleSource, elk: elk, themed: themed, body: body };
+}
+
+/**
+ * The joins of the part of a line that starts at `start`, counted from there.
+ *
+ * @param {Array<{at: number, added: number}>} joins
+ * @param {number} start
+ * @returns {Array<{at: number, added: number}>}
+ */
+function joinsFrom(joins, start)
+{
+  return joins.filter(function(j) { return j.at >= start; })
+    .map(function(j) { return { at: j.at - start, added: j.added }; });
 }
 
 /**
@@ -909,7 +926,9 @@ export function parseFlowchart(head)
 
     if (headDir[2].trim() !== "")
     {
-      extra.push({ text: headDir[2], line: head.line, raw: head.rest });
+      // up to its end, as `rest` has no space there
+      extra.push({ text: headDir[2], line: head.line, raw: head.rest,
+        joins: joinsFrom(head.joins, head.rest.length - headDir[2].length) });
     }
   }
   else if (head.rest.trim() !== "" && !head.rest.trim().startsWith(";"))
@@ -919,7 +938,7 @@ export function parseFlowchart(head)
   }
   else if (head.rest.trim().startsWith(";"))
   {
-    extra.push({ text: head.rest.trim().substring(1), line: head.line, raw: head.rest });
+    extra.push({ text: head.rest.substring(1), line: head.line, raw: head.rest, joins: joinsFrom(head.joins, 1) });
   }
 
   const list = statements(extra.concat(head.body));
