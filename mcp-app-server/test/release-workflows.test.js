@@ -162,7 +162,7 @@ test("the release workflows read their secrets only in jobs of an environment", 
   });
 });
 
-test("a production run goes on only while alderg is the environment's one required reviewer",
+test("a production run goes on only while alderg is the environment's one required reviewer, for admins too",
   { skip: spawnSync("jq", ["--version"]).status !== 0 && "needs jq" }, function()
 {
   const step = readStep(DEPLOY, "Check that production waits for approval");
@@ -176,9 +176,10 @@ test("a production run goes on only while alderg is the environment's one requir
     { REVIEWER: "alderg", ENVIRONMENT: JSON.stringify(environment) });
   }
 
-  function reviewedBy(reviewers)
+  function reviewedBy(reviewers, adminsBypass = false)
   {
-    return { protection_rules: [{ type: "branch_policy" }, { type: "required_reviewers", reviewers: reviewers }] };
+    return { can_admins_bypass: adminsBypass,
+      protection_rules: [{ type: "branch_policy" }, { type: "required_reviewers", reviewers: reviewers }] };
   }
 
   const alderg = { type: "User", reviewer: { login: "alderg" } };
@@ -195,6 +196,10 @@ test("a production run goes on only while alderg is the environment's one requir
     reviewedBy([{ type: "User", reviewer: { login: "someone" } }]),
     reviewedBy([{ type: "Team", reviewer: { slug: "alderg" } }]),
     reviewedBy([alderg, { type: "User", reviewer: { login: "someone" } }]),
+    reviewedBy([alderg], true),
+    reviewedBy([alderg], null),
+    reviewedBy([alderg], "false"),
+    { protection_rules: reviewedBy([alderg]).protection_rules },
   ].forEach(function(environment)
   {
     const result = check(environment);

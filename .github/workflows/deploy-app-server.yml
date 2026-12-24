@@ -11,8 +11,9 @@ name: Deploy App Server
 # - Environment `staging`: deployment branches limited to `main`, no reviewers.
 # - Environment `production`: deployment branches limited to `main`, required
 #   reviewer alderg and nobody else, "Prevent self-review" off (alderg also
-#   starts the runs). A run with `production` ticked fails before it deploys
-#   anything while this isn't set up.
+#   starts the runs), "Allow administrators to bypass configured protection
+#   rules" off. A run with `production` ticked fails before it deploys
+#   anything while the reviewer and the bypass aren't set up like this.
 # - In each of the two, as environment secrets (not repository secrets):
 #     CLOUDFLARE_ACCOUNT_ID  the ID of the account JGraph Ltd
 #     CLOUDFLARE_API_TOKEN   an account-owned API token of its own, with the
@@ -75,6 +76,11 @@ jobs:
 
           if [ "$reviewers" != "User:$REVIEWER" ]; then
             echo "::error::The environment 'production' needs $REVIEWER as its only required reviewer (now: ${reviewers:-none})."
+            exit 1
+          fi
+
+          if ! jq -e '.can_admins_bypass == false' <<< "$rules" > /dev/null; then
+            echo "::error::The environment 'production' needs \"Allow administrators to bypass configured protection rules\" off."
             exit 1
           fi
 
