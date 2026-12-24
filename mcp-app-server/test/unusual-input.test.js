@@ -590,6 +590,110 @@ test("a PlantUML link from an element named like a title or a partition tells th
   }
 });
 
+test("a PlantUML participant with hyphens in its name keeps its messages", async function()
+{
+  const names = ["Web-Service", "web-service-2", "Süd-Ost", "A-B", "Web-x", "x-ray", "End-User", "Loop-Back", "Group-Member", "Repeat-Service",
+    "Split-Service", "Note-Service", "Return-Desk", "Box-Office", "Create-Order", "Ref-Data", "Title-Service", "Header-Service",
+    "Legend-Service", "Show-Room", "Hide-Out", "Scale-Unit", "Skinparam-Service", "Newpage-Service", "Caption-Service"];
+  const messages =
+  [
+    // the line, the label, the sender is NAME, then whether it is dashed
+    ["NAME -> Api : GET a-b", "GET a-b", true, false],
+    ["NAME->Api: x", "x", true, false],
+    ["NAME-->Api: x", "x", true, true],
+    ["NAME --> Api ++ : x", "x", true, true],
+    ["NAME -[#red]> Api : x", "x", true, false],
+    ["NAME ->x Api : x", "x", true, false],
+    ["\"NAME\" -> Api : x", "x", true, false],
+    ["\"NAME\"-->Api : x", "x", true, true],
+    ["Api -> NAME : x", "x", false, false],
+    ["Api->NAME: x", "x", false, false],
+    ["Api --> NAME++ : x", "x", false, true],
+    ["Api -> NAME ++ #red : x", "x", false, false],
+    ["Api -> \"NAME\" : x", "x", false, false]
+  ];
+
+  for (const name of names)
+  {
+    for (const [line, label, sends, dashed] of messages)
+    {
+      const text = line.replace("NAME", name);
+
+      // alone, so that it also tells the family, and between declared participants
+      for (const before of ["", "participant " + name + "\nparticipant Api\n"])
+      {
+        const result = await convertSource("plantuml", "@startuml\n" + before + text + "\n@enduml");
+
+        assert.equal(result.type, "sequence", text + ": " + result.error);
+        assert.equal(result.stats.nodes, 2, text);
+        assert.equal(result.stats.edges, 1, text);
+        assert.deepEqual(result.warnings.filter(function(w) { return !/activation colors/.test(w); }), [], text);
+
+        const id = function(value)
+        {
+          return new RegExp("<mxCell id=\"([^\"]+)\" value=\"" + value + "\"[^>]*shape=umlLifeline").exec(result.xml)[1];
+        };
+        const edge = result.xml.match(/<mxCell [^>]*edge="1"[^>]*>/g).find(function(e) { return e.includes("value=\"" + label + "\""); });
+        const ends = [/source="([^"]+)"/.exec(edge)[1], /target="([^"]+)"/.exec(edge)[1]].map(function(end)
+        {
+          // an activation bar stands on its lifeline
+          const cell = new RegExp("<mxCell id=\"" + end + "\"[^>]*>").exec(result.xml)[0];
+
+          return /shape=umlLifeline/.test(cell) ? end : /parent="([^"]+)"/.exec(cell)[1];
+        });
+
+        assert.deepEqual(ends, sends ? [id(name), id("Api")] : [id("Api"), id(name)], text);
+        assert.equal(/dashed=1/.test(edge), dashed, text);
+      }
+    }
+  }
+});
+
+test("a dash next to a PlantUML name stays an arrow or a mark, and commands stay commands", async function()
+{
+  // [line, participants, messages, warnings]
+  for (const [line, nodes, edges, warnings] of [
+    ["A->B : x", 2, 1, 0], ["A-->B : x", 2, 1, 0], ["A<-B : x", 2, 1, 0], ["A-x B : x", 2, 1, 0], ["A-[#red]>B : x", 2, 1, 0],
+    ["A->B-- : x", 2, 1, 0], ["A->B--++ : x", 2, 1, 0], ["A -> B : a-b -> c", 2, 1, 0],
+    ["Web-Service-x B : x", 3, 1, 0], ["Web-Service-o B : x", 3, 1, 0], ["Web-Service-->x B : x", 3, 1, 0],
+    ["== Step-1 -> x ==", 2, 0, 0], ["==Step-1 -> x==", 2, 0, 0], ["...a-b -> c...", 2, 0, 0],
+    ["title a-b -> c", 2, 0, 0], ["header a-b -> c", 2, 0, 1], ["skinparam a-b -> c", 2, 0, 1], ["scale 2-1 -> c", 2, 0, 1],
+    ["hide a-b -> c", 2, 0, 1], ["newpage a-b", 2, 0, 1], ["!define a-b -> c", 2, 0, 1], ["!$a-b -> c", 2, 0, 1],
+    ["loop a-b -> c\nend", 2, 0, 0], ["note over A : a-b -> c", 2, 0, 0], ["note over A\na-b -> c\nend note", 2, 0, 0],
+    // no head, so no message
+    ["A-B : x", 2, 0, 1], ["Web-Service - B : x", 2, 0, 1]])
+  {
+    const result = await convertSource("plantuml", "@startuml\nB -> A : first\n" + line + "\n@enduml");
+
+    assert.equal(result.type, "sequence", line + ": " + result.error);
+    assert.equal(result.stats.nodes, nodes, line);
+    assert.equal(result.stats.edges, edges + 1, line);
+    assert.equal(result.warnings.length, warnings, line + ": " + result.warnings);
+  }
+
+  for (const line of ["A -> -B : x", "A -> B-C-- D : x"])
+  {
+    const result = await convertSource("plantuml", "@startuml\n" + line + "\n@enduml");
+
+    assert.match(result.error || "", /line 2/, line);
+  }
+});
+
+test("PlantUML lines of very many hyphens are read in seconds", function()
+{
+  // each a text a slow expression would read once per hyphen
+  const inputs = ["a-".repeat(45000) + "a -> B : x", "A -> " + "a-".repeat(45000) + "a : x", "a-".repeat(45000) + " b", "a-".repeat(45000) + "x B",
+    "A -> " + "a-".repeat(45000) + " b c", "a-a" + "-".repeat(90000) + " b", "\"a\"" + "-".repeat(90000) + " b"].map(function(line)
+  {
+    return { plantuml: "@startuml\nA -> B : x\n" + line + "\n@enduml" };
+  });
+
+  createDiagramsAlone(inputs, 20000).forEach(function(result, i)
+  {
+    assert.equal(typeof result.text, "string", inputs[i].plantuml.substring(0, 40));
+  });
+});
+
 test("a PlantUML link from a dotted name that starts with a group word tells the family", async function()
 {
   for (const name of ["Group.User", "Loop.Item", "Box.Lid", "Alt-Key", "Return.Slip"])
