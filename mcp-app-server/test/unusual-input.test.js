@@ -617,6 +617,11 @@ test("a PlantUML relation with crow's feet from an entity named like a group goe
       assert.equal(result.fallback, true, line + ": " + result.type + " " + result.error);
       assert.equal(result.type, "class", line);
     }
+
+    // also from one of its fields
+    const field = await convertSource("plantuml", "@startuml\nentity " + name + " {\n}\nentity User {\n}\n" + name + "::id }o--|| User::id\n@enduml");
+
+    assert.equal(field.type, "class", name + "::id: " + field.error);
   }
 });
 
@@ -1034,4 +1039,41 @@ test("generated diagrams with broken parents, odd values and cuts come back at o
       assert.deepEqual(cellsInRings(result.xml), [], label);
     }
   });
+});
+
+test("a PlantUML entity diagram whose relations have a bar or crow's feet at both ends goes to the viewer", async function()
+{
+  for (const name of ["Team", "Group", "Repeat"])
+  {
+    for (const link of ["||--|{", "}|..|{", "}|--||", "||..||", "||-up-|{", "}|-[#red]-||", "|o..o|"])
+    {
+      const line = name + " " + link + " User";
+      const result = await convertSource("plantuml", "@startuml\nentity " + name + " {\n}\nentity User {\n}\n" + line + "\n@enduml");
+
+      assert.equal(result.fallback, true, line + ": " + result.type + " " + result.error);
+      assert.equal(result.type, "class", line);
+    }
+  }
+
+  // a divider, a message to a lifeline's edge and text with such marks stay a sequence
+  const result = await convertSource("plantuml", "@startuml\ntitle A ||--|{ B\nentity A\nA -> B : x ||--|{ y\n||45||\n== }|--|| ==\nB ->] : z\nA ->x B : y\n@enduml");
+
+  assert.equal(result.type, "sequence", result.error);
+});
+
+test("a PlantUML partition line of any length is read as quickly as any other, its color kept", async function()
+{
+  const start = Date.now();
+  const long = await convertSource("plantuml", "@startuml\nstart\npartition " + "&#".repeat(40000) + " a b\n:x;\n}\nstop\n@enduml");
+  const elapsed = Date.now() - start;
+
+  assert.ok(elapsed < 3000, "took " + elapsed + " ms");
+  assert.equal(long.type, "activity", long.error);
+
+  for (const line of ["partition \"In put\" #LightBlue {", "partition #LightBlue \"In put\" {", "partition In put #LightBlue{"])
+  {
+    const result = await convertSource("plantuml", "@startuml\nstart\n" + line + "\n:x;\n}\nstop\n@enduml");
+
+    assert.match(result.xml, /value="In put"[^>]*fillColor=#ADD8E6/, line);
+  }
 });

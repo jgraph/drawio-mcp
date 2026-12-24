@@ -21,6 +21,8 @@ const OTHER_FAMILY =
 [
   [/^\s*(abstract\s+class|abstract|class|interface|enum|annotation|struct|protocol|exception|metaclass|stereotype)\s+\S/i, "class"],
   [/(<\|--|--\|>|\*--|--\*|o--|--o\b|<\|\.\.|\.\.\|>)/, "class"],
+  // an entity relation: crow's feet or a bar at one end (`}|..|{`, `||--||`)
+  [/(?:\}[|o]|\|[|o])(?:--|\.\.|-\[|-[a-z]+-)|(?:--|\.\.|\]-|-[a-z]+-)(?:[|o]\{|[|o]\|)/i, "class"],
   [/^\s*object\s+\S/i, "object"],
   [/^\s*(usecase|\(.+\)\s*(-|\.)|(?=.*\)\s*$).*?(-|\.)>?\s*\(.+\)\s*$)/i, "usecase"],
   [/^\s*(component|node|cloud|artifact|folder|frame|package|rectangle|card|storage|agent|file|stack|hexagon|port|portin|portout)\s+\S/i,
@@ -301,7 +303,8 @@ function familyLines(lines)
       continue;
     }
 
-    const free = FREE_TEXT.find(function(f) { return f[0].test(s); });
+    // a link from a field (`Group::id --> User::group_id`) holds no free text
+    const free = /^\w+::/.test(s) ? null : FREE_TEXT.find(function(f) { return f[0].test(s); });
 
     if (free != null)
     {
@@ -1883,7 +1886,7 @@ function parseActivity(lines, partial)
     }
 
     // partition Name { … }, also package, rectangle, card, group
-    if ((m = /^(partition|package|rectangle|card|group)\s+(?:(#\S+)\s+)?(".*?"|[^{]+?)\s*(?:(#\S+)\s*)?(?:\{\s*)?$/i.exec(s)) != null)
+    if ((m = /^(partition|package|rectangle|card|group)\s+(?:(#\S+)\s+)?(".*?"|[^{]+?)\s*(?:(#[^\s#{]+)\s*)?(?:\{\s*)?$/i.exec(s)) != null)
     {
       const id = "group_" + (groups.length + 1);
       const color = colorOf(m[2] || m[4] || "");
