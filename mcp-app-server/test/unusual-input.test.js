@@ -547,6 +547,84 @@ test("a PlantUML element named like a line with a text keeps its family", async 
   }
 });
 
+test("a PlantUML link from an element named like a title or a partition tells the family", async function()
+{
+  for (const name of ["Title", "Caption", "Header", "Footer", "Mainframe", "Partition"])
+  {
+    for (const link of [" <|-- Book", " --|> Base", " \"1\" *-- \"n\" Item", " }o--o{ User"])
+    {
+      const result = await convertSource("plantuml", "@startuml\n" + name + link + "\n@enduml");
+
+      assert.equal(result.error, undefined, name + link);
+      assert.equal(result.type, "class", name + link);
+    }
+
+    // a long name, a color or activation marks after the arrow
+    for (const link of [" -> \"Web server\" : x", " -[#red]> S ++ #005500 : x", " ->> S #red : x", " <- S"])
+    {
+      const result = await convertSource("plantuml", "@startuml\n" + name + link + "\nS -> T : y\n@enduml");
+
+      assert.equal(result.type, "sequence", name + link + ": " + result.error);
+      assert.equal(result.stats.edges, 2, name + link);
+    }
+
+    // the messages are drawn, both to and from the participant of that name
+    const result = await convertSource("plantuml", "@startuml\n" + name + " -> Server : GET\nServer --> " + name + " : 200\n@enduml");
+
+    assert.equal(result.type, "sequence", name + ": " + result.error);
+    assert.equal(result.stats.nodes, 2, name);
+    assert.equal(result.stats.edges, 2, name);
+    assert.deepEqual(result.warnings, [], name);
+  }
+
+  // a dash or an arrow later in the text makes no link of a title
+  for (const text of ["title - Login -> home", "title Login -> home", "header -- v2 --", "caption: -> next",
+    "title - see o-- it", "title x-ray o-- x", "title ... or o-- x", "title .NET -- the o-- link", "title -> see o-- x",
+    "left header - see --|> x"])
+  {
+    const result = await convertSource("plantuml", "@startuml\n" + text + "\nA -> B : x\n@enduml");
+
+    assert.equal(result.type, "sequence", text + ": " + result.error);
+    assert.equal(result.stats.nodes, 2, text);
+    assert.equal(result.stats.edges, 1, text);
+  }
+});
+
+test("PlantUML lines that start like a link and don't end as one are read in seconds", async function()
+{
+  const start = Date.now();
+
+  for (const word of ["title", "partition", "group", "Header"])
+  {
+    for (const part of ["-", ".", "-a", "- ", "\"", "o", "|", "{", "(", "[", "-[", ":", "--++", "-- a ", " "])
+    {
+      await convertSource("plantuml", "@startuml\n" + word + " --" + part.repeat(Math.floor(60000 / part.length)) + " a b\nA -> B : x\n@enduml");
+    }
+  }
+
+  assert.ok(Date.now() - start < 10000, (Date.now() - start) + " ms");
+});
+
+test("a PlantUML relation with crow's feet from an entity named like a group goes to the viewer", async function()
+{
+  for (const name of ["Group", "Box", "Loop", "Title", "Partition"])
+  {
+    for (const link of ["}o--o{", "|o--o{", "}o--||", "|o--||", "||--o{", "}|--o{", "<|--", "*--", "o--"])
+    {
+      const line = name + " " + link + " User";
+      const result = await convertSource("plantuml", "@startuml\nentity " + name + " {\n}\nentity User {\n}\n" + line + "\n@enduml");
+
+      assert.equal(result.fallback, true, line + ": " + result.type + " " + result.error);
+      assert.equal(result.type, "class", line);
+    }
+
+    // also from one of its fields
+    const field = await convertSource("plantuml", "@startuml\nentity " + name + " {\n}\nentity User {\n}\n" + name + "::id }o--|| User::id\n@enduml");
+
+    assert.equal(field.type, "class", name + "::id: " + field.error);
+  }
+});
+
 test("Mermaid labels of thousands of line breaks convert in seconds", function()
 {
   const breaks = "\n".repeat(4900);
@@ -961,4 +1039,41 @@ test("generated diagrams with broken parents, odd values and cuts come back at o
       assert.deepEqual(cellsInRings(result.xml), [], label);
     }
   });
+});
+
+test("a PlantUML entity diagram whose relations have a bar or crow's feet at both ends goes to the viewer", async function()
+{
+  for (const name of ["Team", "Group", "Repeat"])
+  {
+    for (const link of ["||--|{", "}|..|{", "}|--||", "||..||", "||-up-|{", "}|-[#red]-||", "|o..o|"])
+    {
+      const line = name + " " + link + " User";
+      const result = await convertSource("plantuml", "@startuml\nentity " + name + " {\n}\nentity User {\n}\n" + line + "\n@enduml");
+
+      assert.equal(result.fallback, true, line + ": " + result.type + " " + result.error);
+      assert.equal(result.type, "class", line);
+    }
+  }
+
+  // a divider, a message to a lifeline's edge and text with such marks stay a sequence
+  const result = await convertSource("plantuml", "@startuml\ntitle A ||--|{ B\nentity A\nA -> B : x ||--|{ y\n||45||\n== }|--|| ==\nB ->] : z\nA ->x B : y\n@enduml");
+
+  assert.equal(result.type, "sequence", result.error);
+});
+
+test("a PlantUML partition line of any length is read as quickly as any other, its color kept", async function()
+{
+  const start = Date.now();
+  const long = await convertSource("plantuml", "@startuml\nstart\npartition " + "&#".repeat(40000) + " a b\n:x;\n}\nstop\n@enduml");
+  const elapsed = Date.now() - start;
+
+  assert.ok(elapsed < 3000, "took " + elapsed + " ms");
+  assert.equal(long.type, "activity", long.error);
+
+  for (const line of ["partition \"In put\" #LightBlue {", "partition #LightBlue \"In put\" {", "partition In put #LightBlue{"])
+  {
+    const result = await convertSource("plantuml", "@startuml\nstart\n" + line + "\n:x;\n}\nstop\n@enduml");
+
+    assert.match(result.xml, /value="In put"[^>]*fillColor=#ADD8E6/, line);
+  }
 });

@@ -21,6 +21,8 @@ const OTHER_FAMILY =
 [
   [/^\s*(abstract\s+class|abstract|class|interface|enum|annotation|struct|protocol|exception|metaclass|stereotype)\s+\S/i, "class"],
   [/(<\|--|--\|>|\*--|--\*|o--|--o\b|<\|\.\.|\.\.\|>)/, "class"],
+  // an entity relation: crow's feet or a bar at one end (`}|..|{`, `||--||`)
+  [/(?:\}[|o]|\|[|o])(?:--|\.\.|-\[|-[a-z]+-)|(?:--|\.\.|\]-|-[a-z]+-)(?:[|o]\{|[|o]\|)/i, "class"],
   [/^\s*object\s+\S/i, "object"],
   [/^\s*(usecase|\(.+\)\s*(-|\.)|(?=.*\)\s*$).*?(-|\.)>?\s*\(.+\)\s*$)/i, "usecase"],
   [/^\s*(component|node|cloud|artifact|folder|frame|package|rectangle|card|storage|agent|file|stack|hexagon|port|portin|portout)\s+\S/i,
@@ -32,8 +34,28 @@ const OTHER_FAMILY =
   [/\(\*\)/, "activity (old syntax)"]
 ];
 
+// A link after the word a line starts with, so that the word is the name of
+// an element (`Loop --|> Base`, `group "1" *-- "n" Item`, `Group }o--o{ User`):
+// a number at its end, the marks of its left end, `--`, `..`, `-up-` or
+// `-[#red]-`, the marks of its right end, a number, then one name and at most
+// activation marks, a stereotype, a color or `: text`. More words
+// after the name make it a text (`title x-ray o-- see`).
+const LINK = "\\s*(?:\"[^\"]*\"\\s*)?[<|*#{}+^\\\\/]*[ox]?[-.]+(?:[a-z]+[-.]+|\\[[^\\]]*\\][-.]*)?" +
+  "(?:[ox](?=[\\s{|]))?[>|*#{}+^\\\\/]*(?:(?:[ox]|[()0@]+)(?=\\s))?\\s*(?:\"[^\"]*\"\\s*(?=[^\\s:]))?" +
+  "(?:\"[^\"]*\"|\\([^)]*\\)|\\[[^\\]]*\\]|:[^:]+:|(?![-.>|*#{}+^\\\\/])[^\\s:]+(?=[\\s:]|$))" +
+  "\\s*(?:$|[:#]|<<|(?:\\+\\+|--|\\*\\*|!!)+\\s*(?:$|[:#]))";
+const LINK_NEXT = "(?!" + LINK + ")";
+
 // Lines only an activity diagram has
-const ACTIVITY_LINE = /^\s*(#\S+)?:|^\s*(start|stop|detach|kill)\s*$|^\s*(if|while|elseif)\s*\(|^\s*repeat\b|^\s*fork\b|^\s*split\b|^\s*switch\s*\(|^\s*\|[^|]*\|[^|]*$|^\s*partition\s|^\s*(endif|endwhile|end fork|end split|end merge|endswitch)\b/i;
+const ACTIVITY_LINE = /^\s*(#\S+)?:|^\s*(start|stop|detach|kill)\s*$|^\s*(if|while|elseif)\s*\(|^\s*repeat\b|^\s*fork\b|^\s*split\b|^\s*switch\s*\(|^\s*\|[^|]*\|[^|]*$|^\s*(endif|endwhile|end fork|end split|end merge|endswitch)\b/i;
+
+// A partition of an activity diagram, not a link from an element of that name
+const PARTITION_LINE = new RegExp("^partition(?=\\s)" + LINK_NEXT, "i");
+
+// A message of a sequence diagram from a participant named like a setting
+// (`Header -> Server : GET`), not a title, header, … whose text starts with
+// a dash (`title - Login`)
+const SETTING_LINK = new RegExp("^(?:title|caption|header|footer|mainframe)(?=\\s)(?=" + LINK + ")", "i");
 
 // Lines only a sequence diagram has
 const SEQUENCE_LINE = new RegExp("^\\s*(" + PARTICIPANT_KINDS.join("|") + ")\\s+\\S|^\\s*(activate|deactivate|destroy|create|autonumber|autoactivate|" +
@@ -163,7 +185,7 @@ function familyOf(block)
       }
     }
 
-    if (ACTIVITY_LINE.test(text))
+    if (ACTIVITY_LINE.test(text) || PARTITION_LINE.test(text))
     {
       activity++;
     }
@@ -181,22 +203,18 @@ function familyOf(block)
   return sequence > 0 ? "sequence" : "uml";
 }
 
-// What starts a link after the word a line starts with, so that the word is
-// the name of an element (`Loop --|> Base`, `group "1" *-- "n" Item`)
-const LINK_NEXT = "(?!\\s*(?:\"[^\"]*\"\\s*)?(?:[ox](?=[-.])|[<|*#{}+^\\\\/]*)[-.])";
-
 // Lines that hold free text after what tells their kind, and what familyOf
 // reads of each: a title, a note on one line, the words of a condition, a
 // lane, a group, a divider, …
 const FREE_TEXT =
 [
-  [/^(?:(?:left|right|center)\s+)?(?:title|caption|header|footer|mainframe)[\s:]/i, "title"],
+  [new RegExp("^(?:(?:left|right|center)\\s+)?(?:title|caption|header|footer|mainframe)(?=[\\s:])" + LINK_NEXT, "i"), "title"],
   [/^(?:\/\s*)?(?:floating\s+)?[hr]?note\s+(?:left|right|top|bottom|over|across|on\s+link)\b[^:]*:/i, null],
   [/^ref\s+over\b[^:]*:/i, null],
   [/^(?:if|elseif|while|switch|case)\s*\(/i, null],
   [/^(?:else|endwhile|backward|repeat\s+while)\s*[(:]/i, null],
   [/^repeat\s*:/i, null],
-  [/^partition\s+/i, "partition x"],
+  [PARTITION_LINE, "partition x"],
   [/^\|[^|]+\|(?:[^|]+\|)?[^|]*$/, "| |"],
   [/^==.*==$/, "===="],
   [/^\.\.\./, "..."],
@@ -285,7 +303,8 @@ function familyLines(lines)
       continue;
     }
 
-    const free = FREE_TEXT.find(function(f) { return f[0].test(s); });
+    // a link from a field (`Group::id --> User::group_id`) holds no free text
+    const free = /^\w+::/.test(s) ? null : FREE_TEXT.find(function(f) { return f[0].test(s); });
 
     if (free != null)
     {
@@ -696,7 +715,9 @@ function parseSequence(lines, partial)
     const s = st.text;
     let m;
 
-    const skipped = skipSetting(lines, i, ignored);
+    const arrow = SETTING_LINK.test(s) ? ARROW.exec(s) : null;
+    const message = arrow != null && /[<>\\/]/.test(arrow[2]);
+    const skipped = message ? -1 : skipSetting(lines, i, ignored);
 
     if (skipped >= 0)
     {
@@ -704,7 +725,7 @@ function parseSequence(lines, partial)
       continue;
     }
 
-    if (/^title\b/i.test(s))
+    if (!message && /^title\b/i.test(s))
     {
       const t = readTitle(lines, i);
 
@@ -1865,7 +1886,7 @@ function parseActivity(lines, partial)
     }
 
     // partition Name { … }, also package, rectangle, card, group
-    if ((m = /^(partition|package|rectangle|card|group)\s+(?:(#\S+)\s+)?(".*?"|[^{]+?)\s*(?:(#\S+)\s*)?(?:\{\s*)?$/i.exec(s)) != null)
+    if ((m = /^(partition|package|rectangle|card|group)\s+(?:(#\S+)\s+)?(".*?"|[^{]+?)\s*(?:(#[^\s#{]+)\s*)?(?:\{\s*)?$/i.exec(s)) != null)
     {
       const id = "group_" + (groups.length + 1);
       const color = colorOf(m[2] || m[4] || "");
