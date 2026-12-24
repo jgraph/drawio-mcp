@@ -70,7 +70,9 @@ const GAPS = new RegExp("([^\\S\\r\\n]{" + MAX_GAP + "})[^\\S\\r\\n]+", "g");
 
 /**
  * The error for the first statement longer than MAX_STATEMENT, or null. What
- * the reader wrote for the line breaks in it (`added`) doesn't count.
+ * the reader wrote for the line breaks in it (`added`) doesn't count, and a
+ * longer gap counts as MAX_GAP: what shortenGaps numbers it with depends on
+ * the other gaps of the text, also those in a comment.
  *
  * @param {string} format
  * @param {Array<{text: string, line: number, added: number}>} list
@@ -78,9 +80,10 @@ const GAPS = new RegExp("([^\\S\\r\\n]{" + MAX_GAP + "})[^\\S\\r\\n]+", "g");
  */
 export function longStatement(format, list)
 {
-  const long = list.find(function(st) { return st.text.length - st.added > MAX_STATEMENT; });
+  const lengthOf = function(st) { return st.text.replace(GAPS, "$1").length - st.added; };
+  const long = list.find(function(st) { return lengthOf(st) > MAX_STATEMENT; });
 
-  return long == null ? null : syntaxError(format, long.line, long.text, "it has " + (long.text.length - long.added) +
+  return long == null ? null : syntaxError(format, long.line, long.text, "it has " + lengthOf(long) +
     " characters, more than the " + MAX_STATEMENT + " a statement can have.",
     "shorten its text, or write it as several statements, a line each.");
 }
