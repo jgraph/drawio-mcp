@@ -303,6 +303,52 @@ test("asterisks and underscores in a Mermaid sequence diagram stay as written, o
   assert.ok(plant.xml.includes("a bold and underlined word"));
 });
 
+test("a Markdown string in a Mermaid sequence diagram is drawn without its quotes and backticks", async function()
+{
+  const r = await convertSource("mermaid", ["sequenceDiagram", " title \"`**one** title`\"", " participant A as \"`**two** alias`\"",
+    " box Aqua \"`**three** box`\"", " participant B", " end", " A->>B: \"`**four** message`\" ", " Note over B: \"`**five** note`\"",
+    " alt \"`**six** alt`\"", " A->>B: say \"hi\"", " else \"`**seven** else`\"", " A->>B: `tick` only", " end"].join("\n"));
+
+  for (const text of ["one title", "two alias", "three box", "four message", "five note", "six alt", "seven else"])
+  {
+    assert.ok(r.xml.includes(text), text + " is not in the diagram");
+  }
+
+  assert.doesNotMatch(r.xml, /&quot;`|`&quot;|\*\*/);
+
+  // quotes and backticks that make no Markdown string are text
+  assert.match(r.xml, /say &quot;hi&quot;/);
+  assert.match(r.xml, /`tick` only/);
+});
+
+test("unusual asterisks, underscores and Markdown strings in a Mermaid sequence diagram stay text", { timeout: 60000 }, async function()
+{
+  const texts = ["*", "**", "****", "__", "____", "**open", "__open", "\"`", "`\"", "\"`\"", "\"`**open", "**a**\"`", "__proto__", "*<b>x</b>*"];
+  const r = await convertSource("mermaid", ["sequenceDiagram", " participant __proto__", " participant constructor as __constructor__"]
+    .concat(texts.map(function(t) { return " __proto__->>constructor: [" + t + "]"; }), " A->>B: \"``\"").join("\n"));
+
+  assert.equal(r.error, undefined);
+  assert.ok(r.xml.includes("__constructor__"));
+
+  for (const t of texts)
+  {
+    const text = t.replace(/<\/?b>/g, "").replace(/"/g, "&quot;");
+
+    assert.ok(r.xml.includes("[" + text + "]"), t + " is not in the diagram");
+  }
+
+  const start = Date.now();
+
+  for (const unit of ["*", "_", "`\" ", "\"`", "**a", "__a"])
+  {
+    const long = await convertSource("mermaid", "sequenceDiagram\n A->>B: \"`" + unit.repeat(Math.floor(4500 / unit.length)) + "x");
+
+    assert.equal(long.error, undefined);
+  }
+
+  assert.ok(Date.now() - start < 20000);
+});
+
 test("the properties of a Mermaid link with an id don't draw a node", async function()
 {
   const r = await convertSource("mermaid", "flowchart LR\n A e1@-->|go| B\n B e2@~~~ C\n" +

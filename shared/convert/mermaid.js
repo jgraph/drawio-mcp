@@ -1734,15 +1734,18 @@ const MARKDOWN_STRING = /^\s*"`[\s\S]*`"\s*$/;
 /**
  * The text of a sequence diagram's message, note, participant, block, box or
  * title. Mermaid draws `*` and `_` there as written (`SELECT *, COUNT(*)`,
- * `__init__()`), outside a Markdown string.
+ * `__init__()`), outside a Markdown string, whose quotes and backticks it
+ * leaves out.
  *
  * @param {string} text - as in the source
- * @param {boolean} [quoted] - whether quotes around it are left out
+ * @param {boolean} [quoted] - whether quotes around other text are left out too
  * @returns {string}
  */
 function sequenceText(text, quoted)
 {
-  return plainLabel(quoted ? unquote(text) : text, { markdown: MARKDOWN_STRING.test(text) });
+  const markdown = MARKDOWN_STRING.test(text);
+
+  return plainLabel(quoted || markdown ? unquote(text) : text, { markdown: markdown });
 }
 
 /**
