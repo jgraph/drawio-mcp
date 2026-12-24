@@ -650,6 +650,32 @@ test("PlantUML lines that start like a link and don't end as one are read in sec
   assert.ok(Date.now() - start < 10000, (Date.now() - start) + " ms");
 });
 
+test("PlantUML gaps joined by the comments between them are read in seconds", function()
+{
+  const gap = "/'x'/        ".repeat(3000);
+  const inputs = ["title " + gap + "... Loading", "caption " + gap + "... Loading", "foo " + gap + "bar", "participant A " + gap + "as " + gap + "B x",
+    "activate A" + gap + "x", "== a" + gap + "b ==", "... a" + gap + "b ...", "ref over A" + gap + "b : x"].map(function(line)
+  {
+    return { plantuml: "@startuml\nA -> B : x\n" + line + "\n@enduml" };
+  });
+
+  // each line on its own takes a second or more where its gap stays as wide as it is
+  createDiagramsAlone(inputs, 5000).forEach(function(result, i)
+  {
+    assert.equal(result.isError, false, inputs[i].plantuml.substring(0, 40) + ": " + result.text.substring(0, 300));
+  });
+});
+
+test("PlantUML names that differ only in a gap with a comment in it stay two", async function()
+{
+  const wide = " ".repeat(6);
+  const result = await convertSource("plantuml", "@startuml\n" +
+    "\"A" + wide + "/' x '/" + wide + "B\" -> \"A" + wide + "/' x '/" + wide + " B\" : x\n@enduml");
+
+  assert.equal(result.error, undefined);
+  assert.equal(result.stats.nodes, 2);
+});
+
 test("a PlantUML relation with crow's feet from an entity named like a group goes to the viewer", async function()
 {
   for (const name of ["Group", "Box", "Loop", "Title", "Partition"])

@@ -7,7 +7,7 @@
 // the line and how to fix it; what has no place in the drawing (skinparam,
 // the preprocessor, headers and footers) is listed as a warning.
 
-import { syntaxError, plainLabel, unquote, cssColor, listText } from "./common.js";
+import { shortenGaps, syntaxError, plainLabel, unquote, cssColor, listText } from "./common.js";
 
 const ERR = "PlantUML";
 
@@ -161,6 +161,12 @@ function readBlock(text, partial)
     return { error: syntaxError(ERR, start + 1, raw[start], "the diagram has no `@end" + keyword + "` line.",
       "end it with a line `@end" + keyword + "`.") };
   }
+
+  // the gaps on both sides of a comment are one now, which can be as wide as
+  // the text is long: all lines at once, so that different gaps stay different
+  const texts = shortenGaps(lines.map(function(l) { return l.text; }).join("\n")).split("\n");
+
+  lines.forEach(function(l, i) { l.text = texts[i]; });
 
   return { keyword: keyword, lines: lines.filter(function(l) { return l.text !== ""; }) };
 }
