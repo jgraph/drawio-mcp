@@ -1,0 +1,159 @@
+name: Publish to MCP Registry
+
+# Publishes mcp-app-server/server.json to the MCP Community Registry as
+# io.draw/mcp, with mcp-publisher and the DNS key of draw.io (README of
+# mcp-app-server, "Publishing to the MCP Registry"). Manual and from main only,
+# after the tool server's npm release and the app server's production deploy of
+# the same cycle. The registry takes each version once, so everything that can
+# be checked is checked before the login.
+#
+# One-time setup: the repository secret MCP_REGISTRY_PRIVATE_KEY, holding the
+# whole PEM file of the Ed25519 key whose public half is in the TXT record of
+# draw.io, for example
+#   gh secret set MCP_REGISTRY_PRIVATE_KEY --repo jgraph/drawio-mcp < ~/.drawio-mcp-registry-key.pem
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Check and validate, but do not log in or publish"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  REGISTRY: https://registry.modelcontextprotocol.io
+  # To update: the release's mcp-publisher_linux_amd64.tar.gz and its line in
+  # registry_<version>_checksums.txt.
+  PUBLISHER_VERSION: 1.8.41
+  PUBLISHER_SHA256: 19c312e8ca959461cdcd66dd64439a0cbfba0ba0ad546faf9ab2b69d66955821
+
+concurrency:
+  group: publish-mcp-registry
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    defaults:
+      run:
+        working-directory: mcp-app-server
+
+    steps:
+      - name: Only from main
+        if: github.ref != 'refs/heads/main'
+        working-directory: .
+        run: |
+          echo "::error::Run this workflow from main, not from $GITHUB_REF_NAME."
+          exit 1
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          package-manager-cache: false
+
+      - name: Check the versions
+        id: version
+        run: |
+          version=$(node -p "require('./server.json').version")
+          app=$(node -p "require('./package.json').version")
+          npm_version=$(node -p "require('./server.json').packages[0].version")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "npm=$npm_version" >> "$GITHUB_OUTPUT"
+
+          if [ "$version" != "$app" ]; then
+            echo "::error::server.json says $version, package.json $app: bump them together."
+            exit 1
+          fi
+
+          # 200 = published, 404 = new; anything else says nothing either way
+          status=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 30 "$REGISTRY/v0.1/servers/io.draw%2Fmcp/versions/$version")
+
+          if [ "$status" = "200" ]; then
+            echo "::error::io.draw/mcp $version is already in the registry; bump the app server's version first."
+            exit 1
+          elif [ "$status" != "404" ]; then
+            echo "::error::The registry answered $status when asked for io.draw/mcp $version."
+            exit 1
+          fi
+
+          latest=$(npm view @drawio/mcp version)
+
+          if [ "$npm_version" != "$latest" ]; then
+            echo "::error::server.json lists @drawio/mcp $npm_version, npm has $latest: set packages[0].version to it."
+            exit 1
+          fi
+
+          name=$(npm view "@drawio/mcp@$npm_version" mcpName)
+
+          if [ "$name" != "io.draw/mcp" ]; then
+            echo "::error::@drawio/mcp $npm_version on npm has the mcpName '$name', not io.draw/mcp."
+            exit 1
+          fi
+
+          echo "Publishing io.draw/mcp $version with @drawio/mcp $npm_version"
+
+      - name: Install mcp-publisher
+        run: |
+          archive="$RUNNER_TEMP/mcp-publisher.tar.gz"
+          curl -sSfL --retry 3 -o "$archive" "https://github.com/modelcontextprotocol/registry/releases/download/v$PUBLISHER_VERSION/mcp-publisher_linux_amd64.tar.gz"
+          echo "$PUBLISHER_SHA256  $archive" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/mcp-publisher"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/mcp-publisher" mcp-publisher
+          echo "$RUNNER_TEMP/mcp-publisher" >> "$GITHUB_PATH"
+
+      - name: Validate server.json
+        run: mcp-publisher validate
+
+      # mcp-publisher takes the key's 32 bytes as hex: the end of its DER form.
+      - name: Log in with the DNS key
+        if: ${{ !inputs.dry_run }}
+        env:
+          PRIVATE_KEY: ${{ secrets.MCP_REGISTRY_PRIVATE_KEY }}
+        run: |
+          if [ -z "$PRIVATE_KEY" ]; then
+            echo "::error::The repository secret MCP_REGISTRY_PRIVATE_KEY is missing."
+            exit 1
+          fi
+
+          umask 077
+          key="$RUNNER_TEMP/registry-key"
+          trap 'rm -f "$key.der" "$key.hex"' EXIT
+
+          if ! openssl pkey -outform DER -out "$key.der" <<< "$PRIVATE_KEY" 2> /dev/null ||
+            ! openssl pkey -inform DER -in "$key.der" -noout -text | grep -qi '^ED25519 Private-Key'; then
+            echo "::error::MCP_REGISTRY_PRIVATE_KEY is not the PEM file of an Ed25519 private key."
+            exit 1
+          fi
+
+          tail -c 32 "$key.der" | od -An -v -tx1 | tr -d ' \n' > "$key.hex"
+          echo "::add-mask::$(cat "$key.hex")"
+          mcp-publisher login dns --domain draw.io --private-key-file "$key.hex"
+
+      - name: Publish
+        if: ${{ !inputs.dry_run }}
+        run: mcp-publisher publish
+
+      - name: Summary
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          NPM_VERSION: ${{ steps.version.outputs.npm }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          {
+            echo "### io.draw/mcp $VERSION"
+            echo
+            if [ "$DRY_RUN" = "true" ]; then
+              echo "Dry run: checked with @drawio/mcp $NPM_VERSION, nothing was published."
+            else
+              echo "Published with @drawio/mcp $NPM_VERSION: $REGISTRY/v0.1/servers/io.draw%2Fmcp/versions/$VERSION"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
