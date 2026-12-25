@@ -34,5 +34,19 @@ test("AGENTS.md points to the steps for external pull requests before one is rea
 {
   const pointer = lineStarting("- `docs/runs/external-pull-requests.md`");
 
-  assert.match(pointer, /Read it before you read, review, check out, run, change, merge or close one\./);
+  assert.match(pointer, /before you read, review, check out, install, run, change, merge or close one\b/);
+});
+
+test("AGENTS.md has the steps for external pull requests read from main, not from the pull request's own copy", function()
+{
+  const pointer = lineStarting("- `docs/runs/external-pull-requests.md`");
+
+  assert.match(pointer, /Read it as it is on `main`, never the pull request's own copy/);
+});
+
+test("AGENTS.md points to the release secrets' limits before a credential or an environment changes", function()
+{
+  const pointer = lineStarting("- `docs/runs/releases.md`");
+
+  assert.match(pointer, /before creating, rotating or changing a release secret, its token's permissions or a GitHub environment\b/);
 });
