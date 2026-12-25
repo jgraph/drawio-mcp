@@ -173,6 +173,81 @@ function readBlock(text, partial)
   return { keyword: keyword, lines: lines.filter(function(l) { return l.text !== ""; }) };
 }
 
+// A name in quotes at the start of a line, and one without quotes that has
+// hyphens inside it (`Web-Service`). A line of the preprocessor, a divider and
+// a delay start with no name.
+const QUOTED_NAME = /^"[^"]*"/;
+const HYPHEN_NAME = /^(?![!$]|==|\.\.)[^\s<>|*#{}+^\\/\-:"()[\]]+(?:-[^\s<>|*#{}+^\\/\-:"()[\]]+)+/;
+
+/**
+ * Whether a match of ARROW has an arrow with a head, circle or cross, and
+ * something at one of its ends.
+ *
+ * @param {Array<string>|null} m
+ * @returns {boolean}
+ */
+function isMessage(m)
+{
+  return m != null && /[<>\\/xo]/.test(m[2].replace(/\[[^\]]*\]/, "")) && !/^\s*$/.test(m[1] + m[3]);
+}
+
+/**
+ * The sender, the arrow and the rest of a message whose line starts with this
+ * name, or null if no arrow follows the name.
+ *
+ * @param {string} s
+ * @param {string} name
+ * @returns {Array<string>|null}
+ */
+function messageFrom(s, name)
+{
+  const m = ARROW.exec(s.substring(name.length));
+
+  return m != null && m[1] === "" && isMessage([s, name, m[2], m[3]]) ? [s, name, m[2], m[3]] : null;
+}
+
+/**
+ * A message's sender, arrow and rest, as ARROW matches them, or null. A dash
+ * inside the sender's name, in quotes or not, is no arrow.
+ *
+ * @param {string} s
+ * @returns {Array<string>|null}
+ */
+function messageParts(s)
+{
+  const quoted = QUOTED_NAME.exec(s);
+  const m = (quoted != null ? messageFrom(s, quoted[0]) : null) || ARROW.exec(s);
+
+  return isMessage(m) ? m : null;
+}
+
+/**
+ * A line with its sender in quotes if that is a name with hyphens
+ * (`Web-Service -> Api` as `"Web-Service" -> Api`), so that neither its dash
+ * is read as an arrow nor its first word as a command (`End-User`,
+ * `Show-Room`). Any other line stays as it is, `A-x B` too, where the dash is
+ * the arrow.
+ *
+ * @param {string} s
+ * @returns {string}
+ */
+function quoteSender(s)
+{
+  const m = HYPHEN_NAME.exec(s);
+
+  if (m == null)
+  {
+    return s;
+  }
+
+  // `Web-Service-x Api`: the last dash is an arrow with a cross or a circle
+  const short = m[0].replace(/-[ox]$/, "");
+  const name = messageFrom(s, m[0]) != null ? m[0] :
+    (short !== m[0] && short.indexOf("-") > 0 && messageFrom(s, short) != null ? short : null);
+
+  return name != null ? "\"" + name + "\"" + s.substring(name.length) : s;
+}
+
 /**
  * The family of a PlantUML diagram: "sequence", "activity", or the name of
  * one this module leaves to draw.io.
@@ -313,7 +388,7 @@ function familyLines(lines)
 
   for (let i = 0; i < lines.length; i++)
   {
-    const s = lines[i].text;
+    const s = quoteSender(lines[i].text);
     // what is between quotes is a name or a text: no link, no `:`
     const masked = s.replace(/"[^"]*"/g, "\"\"");
     let close = null;
@@ -792,12 +867,12 @@ function parseSequence(lines, partial)
   for (let i = 0; i < lines.length; i++)
   {
     const st = lines[i];
-    const s = st.text;
+    const s = quoteSender(st.text);
     let m;
 
     const arrow = SETTING_LINK.test(s) ? ARROW.exec(s) : null;
     const message = arrow != null && /[<>\\/]/.test(arrow[2]);
-    const skipped = message ? -1 : skipSetting(lines, i, ignored);
+    const skipped = message || s !== st.text ? -1 : skipSetting(lines, i, ignored);
 
     if (skipped >= 0)
     {
@@ -1214,9 +1289,9 @@ function parseSequence(lines, partial)
     }
 
     // A message
-    m = ARROW.exec(s);
+    m = messageParts(s);
 
-    if (m != null && /-|\./.test(m[2]) && /[<>\\/xo]/.test(m[2].replace(/\[[^\]]*\]/, "")) && !/^\s*$/.test(m[1] + m[3]))
+    if (m != null)
     {
       const msg = readMessage(m, st, nameOf);
 
@@ -1360,7 +1435,7 @@ function parseSequence(lines, partial)
 function readMessage(m, st, nameOf)
 {
   const arrow = m[2];
-  let from = m[1].trim();
+  let from = nameOf(m[1]);
   let rest = m[3];
   let text = "";
   const colon = /^(.*?)\s*:(.*)$/.exec(rest);
@@ -1374,8 +1449,9 @@ function readMessage(m, st, nameOf)
   // the receiver, then ++ (activate it), -- (deactivate the sender),
   // ** (create it), !! (destroy it), each with an optional color, or the
   // color alone (the color of the activation `autoactivate on` makes), apart
-  // from the receiver; a color ends at the next mark
-  const tail = /^(".*?"|[^\s+\-*!]*)(?:\s+#\S+\s*|\s*((?:(?:\+\+|--|\*\*|!!)(?:\s*#(?:(?!\+\+|--|\*\*|!!)\S)+)?\s*)*))$/.exec(rest.trim());
+  // from the receiver; a color ends at the next mark. One dash between two
+  // letters or digits is part of the receiver's name (`Web-Service`).
+  const tail = /^(".*?"|(?:[^\s+\-*!]+(?:-(?=[\p{L}\p{N}_])[^\s+\-*!]+)*)?)(?:\s+#\S+\s*|\s*((?:(?:\+\+|--|\*\*|!!)(?:\s*#(?:(?!\+\+|--|\*\*|!!)\S)+)?\s*)*))$/u.exec(rest.trim());
 
   if (tail == null || (tail[1] === "" && !/[\])]$/.test(arrow) && !/^[\[?]/.test(rest.trim())))
   {
