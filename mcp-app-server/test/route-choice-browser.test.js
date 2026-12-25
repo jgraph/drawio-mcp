@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import vm from "node:vm";
 import http from "node:http";
 import { createRequire } from "node:module";
 import { buildHtml } from "../src/shared.js";
@@ -15,7 +16,8 @@ import { createRouteChoice } from "../../shared/route-choice.js";
 // Needs a browser and the network (the viewer comes from viewer.diagrams.net):
 // without a browser (CHROME_PATH, or the usual install paths) or with
 // DRAWIO_TEST_BROWSER=off the test is skipped, and so it is when the viewer
-// can't be loaded. DRAWIO_FUZZ_SEED and DRAWIO_FUZZ_RUNS try other generated
+// can't be loaded; an app that doesn't start in a loaded page fails it.
+// DRAWIO_FUZZ_SEED and DRAWIO_FUZZ_RUNS try other generated
 // diagrams.
 
 const require = createRequire(import.meta.url);
@@ -136,11 +138,25 @@ const seed = Number(process.env.DRAWIO_FUZZ_SEED) || 20261224;
 const runs = Number(process.env.DRAWIO_FUZZ_RUNS) || 25;
 const RANDOM = Array.from({ length: runs }, function(_, i) { return generated(seed + i); });
 
-// Runs in the page: whether the viewer is there and the router with it
-function ready()
+// Runs in the page: whether it has what it loads from the network, the viewer
+// and the router, and whether the app's own script has started
+function state()
 {
-  return typeof Graph !== "undefined" && typeof routeWithLibavoid === "function" && window.app != null &&
-    typeof app.ontoolresult === "function" && window.__libavoidReady != null;
+  return { complete: document.readyState === "complete",
+    network: typeof Graph !== "undefined" && window.__libavoidReady != null,
+    app: typeof routeWithLibavoid === "function" && window.app != null && typeof app.ontoolresult === "function" };
+}
+
+// What a page that didn't get ready in time means: without the network the
+// tests are skipped, an app that doesn't start in a loaded page fails them.
+function notReady(seen)
+{
+  if (seen != null && seen.complete && seen.network)
+  {
+    throw new Error("the app didn't start, though the viewer and the router are loaded");
+  }
+
+  return { skip: "the viewer could not be loaded" };
 }
 
 // Runs in the page: the diagram as a tool result with routing: "libavoid",
@@ -294,13 +310,15 @@ async function run()
       evaluate = await openPage(cdp, url);
     }
 
+    let seen = null;
     let loaded = false;
 
     for (let i = 0; i < 300 && !loaded; i++)
     {
       try
       {
-        loaded = await evaluate(ready);
+        seen = await evaluate(state);
+        loaded = seen.network && seen.app;
       }
       catch (e)
       {
@@ -315,7 +333,7 @@ async function run()
 
     if (!loaded)
     {
-      return { skip: "the viewer could not be loaded" };
+      return notReady(seen);
     }
 
     const out = { shown: await evaluate(show, SHORT), random: [] };
@@ -339,6 +357,30 @@ async function run()
     server.close();
   }
 }
+
+test("an app that doesn't start fails the tests here, a viewer that can't be loaded skips them", function()
+{
+  function stateWith(globals, readyState)
+  {
+    return vm.runInNewContext("var window = globalThis; (" + state + ")()",
+      Object.assign({ document: { readyState: readyState || "complete" } }, globals));
+  }
+
+  const network = { Graph: function() {}, __libavoidReady: {} };
+  const app = { routeWithLibavoid: function() {}, app: { ontoolresult: function() {} } };
+
+  assert.throws(function() { notReady(stateWith(network)); }, /the app didn't start/);
+  assert.throws(function() { notReady(stateWith({ ...network, ...app, app: {} })); }, /the app didn't start/);
+
+  for (const seen of [null, stateWith({}), stateWith(app), stateWith({ Graph: network.Graph }), stateWith(network, "loading")])
+  {
+    assert.deepEqual(notReady(seen), { skip: "the viewer could not be loaded" });
+  }
+
+  const all = stateWith({ ...network, ...app });
+
+  assert.ok(all.network && all.app);
+});
 
 const results = await run();
 const skip = results.skip || false;
