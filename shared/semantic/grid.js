@@ -756,7 +756,7 @@ export function routeGrid(boxes, links, grid)
   const cols = grid.cols;
   const rows = grid.rows;
   const minGutter = grid.gutter || 100;
-  const minGap = grid.gap || 40;
+  const minGap = Number.isFinite(grid.gap) ? grid.gap : 40;
   const colOf = function(i) { return grid.cellOf[i] % cols; };
   const rowOf = function(i) { return Math.floor(grid.cellOf[i] / cols); };
   const gutterSegs = Array.from({ length: cols + 1 }, function() { return []; });

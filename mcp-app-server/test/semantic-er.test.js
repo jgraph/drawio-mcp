@@ -645,6 +645,11 @@ test("the search for a placement measures only the rows and columns a swap chang
     {
       return routeGrid(boxes, links, Object.assign({ cellOf: cellOf, rows: rows, sizes: sizes, fast: true }, grid));
     };
+    // `fast` leaves the boxes' positions out
+    const drawn = function(cellOf, rows, sizes)
+    {
+      return routeGrid(boxes, links, Object.assign({}, grid, { cellOf: cellOf, rows: rows, sizes: sizes, sizesOnly: false }));
+    };
     const cost = function(cellOf, rows)
     {
       const g = place(cellOf, rows, null);
@@ -658,6 +663,11 @@ test("the search for a placement measures only the rows and columns a swap chang
         // every box and every line where they are with all the sizes measured
         known++;
         assert.deepEqual(place(cellOf, rows, sizes), place(cellOf, rows, null), "run " + run);
+
+        const g = drawn(cellOf, rows, sizes);
+
+        assert.equal(g.pos.length, boxes.length);
+        assert.deepEqual(g, drawn(cellOf, rows, null), "run " + run);
       }
 
       return cost(cellOf, rows);
@@ -707,6 +717,15 @@ test("a gap below 0 leaves no box on another", function()
 
     assert.ok(g.pos[1].y >= g.pos[0].y + 26, gap + ": " + JSON.stringify(g.pos));
   }
+});
+
+test("a gap of 0 is a gap, as one below 0", function()
+{
+  const boxes = [{ w: 160, h: 26 }, { w: 160, h: 26 }];
+  const height = function(gap) { return routeGrid(boxes, [], { cols: 1, rows: 2, cellOf: [0, 1], gutter: 100, gap: gap }).height; };
+
+  assert.equal(height(0), height(-1));
+  assert.equal(height(undefined), height(40));
 });
 
 test("text widths follow Helvetica", function()
