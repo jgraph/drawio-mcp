@@ -16,6 +16,9 @@ import { pathToFileURL } from "node:url";
 
 export const PROTOCOL_VERSION = "2025-06-18";
 
+// How long the calls of one listing or smoke test may take together, in ms
+export const TIMEOUT = 30000;
+
 /**
  * JSON text of a JSON value with every object's keys sorted and arrays in
  * their order.
@@ -49,8 +52,8 @@ export function toolsListHash(tools)
 
 // One JSON-RPC message posted to a Streamable HTTP endpoint. Also used by the
 // smoke test after a deploy (.github/scripts/smoke-app-server.mjs), like
-// readResult.
-export async function post(url, message, session)
+// readResult. The signal ends it, also while the answer still comes in.
+export async function post(url, message, session, signal)
 {
   const headers =
   {
@@ -64,7 +67,7 @@ export async function post(url, message, session)
     headers["MCP-Protocol-Version"] = PROTOCOL_VERSION;
   }
 
-  const response = await fetch(url, { method: "POST", headers: headers, body: JSON.stringify(message) });
+  const response = await fetch(url, { method: "POST", headers: headers, body: JSON.stringify(message), signal: signal });
   const body = await response.text();
 
   if (!response.ok)
@@ -124,9 +127,10 @@ export function readResult(body, id)
 
 /**
  * The tools an MCP server at a Streamable HTTP URL lists, as it sends them:
- * initialize, then tools/list page by page in the session it opened.
+ * initialize, then tools/list page by page in the session it opened, until the
+ * signal ends it.
  */
-export async function fetchToolsList(url)
+export async function fetchToolsList(url, signal = AbortSignal.timeout(TIMEOUT))
 {
   const init = await post(url,
   {
@@ -139,10 +143,10 @@ export async function fetchToolsList(url)
       capabilities: {},
       clientInfo: { name: "tools-list-hash", version: "1.0.0" },
     },
-  }, null);
+  }, null, signal);
 
   readResult(init.body, 1);
-  await post(url, { jsonrpc: "2.0", method: "notifications/initialized" }, init.session);
+  await post(url, { jsonrpc: "2.0", method: "notifications/initialized" }, init.session, signal);
 
   const tools = [];
   let cursor;
@@ -156,7 +160,7 @@ export async function fetchToolsList(url)
       id: id,
       method: "tools/list",
       params: (cursor != null) ? { cursor: cursor } : {},
-    }, init.session);
+    }, init.session, signal);
     const result = readResult(page.body, id);
 
     tools.push.apply(tools, result.tools);

@@ -43,7 +43,7 @@ const OTHER_FAMILY =
 const LINK = "\\s*(?:\"[^\"]*\"\\s*)?[<|*#{}+^\\\\/]*[ox]?[-.]+(?:[a-z]+[-.]+|\\[[^\\]]*\\][-.]*)?" +
   "(?:[ox](?=[\\s{|]))?[>|*#{}+^\\\\/]*(?:(?:[ox]|[()0@]+)(?=\\s))?\\s*(?:\"[^\"]*\"\\s*(?=[^\\s:]))?" +
   "(?:\"[^\"]*\"|\\([^)]*\\)|\\[[^\\]]*\\]|:[^:]+:|(?![-.>|*#{}+^\\\\/])[^\\s:]+(?=[\\s:]|$))" +
-  "\\s*(?:$|[:#]|<<|(?:\\+\\+|--|\\*\\*|!!)+\\s*(?:$|[:#]))";
+  "\\s*(?:$|[:#]|<<|(?:(?:\\+\\+|--|\\*\\*|!!)\\s*)+(?:$|[:#]))";
 const LINK_NEXT = "(?!" + LINK + ")";
 
 // A link with a mark at one of its ends (`<|--`, `->`, `}o--o{`). After a
@@ -63,8 +63,8 @@ const PARTITION_LINE = new RegExp("^partition(?=\\s)" + MARKED_LINK_NEXT, "i");
 // with the word of a setting (`Header -> Server : GET`, `Legend->Server`,
 // `Showcase -> Api`, `Scale.Unit -> Api`), not a title, header, … whose text
 // starts with a dash (`title - Login`). The name is read to its end, so a long
-// one is tried once.
-const SETTING_LINK = new RegExp("^(?:title|caption|header|footer|legend|mainframe|scale|hide|show|newpage|skinparam|allowmixing)" +
+// one is tried once. `hide <<-internal>>` names a stereotype.
+const SETTING_LINK = new RegExp("^(?!(?:hide|show)\\s+<<[\\s-]*[^<>\\s\\[-][^<>]*>>)(?:title|caption|header|footer|legend|mainframe|scale|hide|show|newpage|skinparam|allowmixing)" +
   "[^\\s<>|*#{}+^\\\\/\\-:\"()\\[\\]]*(?![^\\s<>|*#{}+^\\\\/\\-:\"()\\[\\]])(?=" + MARKED_LINK + ")", "i");
 
 // Lines only a sequence diagram has
@@ -224,6 +224,37 @@ function messageParts(s)
   return isMessage(m) ? m : null;
 }
 
+// What ends a name in a note's or ref's list of participants, and what stands
+// for it inside quotes there
+const NAME_ENDS = ":#,";
+const NAME_MASKS = "\u0001\u0002\u0003";
+
+/**
+ * A line of a note or ref with `:`, `#` and `,` inside the names in quotes
+ * masked, so that they end no name (`note over "B: East", C : text`).
+ *
+ * @param {string} s
+ * @returns {string}
+ */
+function maskNames(s)
+{
+  return s.replace(/(?<=[\s,])"[^"]*"(?=\s*(?:[,:#]|$))/g, function(name)
+  {
+    return name.replace(/[:#,]/g, function(c) { return NAME_MASKS.charAt(NAME_ENDS.indexOf(c)); });
+  });
+}
+
+/**
+ * A part of a line maskNames changed, as it was written.
+ *
+ * @param {string} s
+ * @returns {string}
+ */
+function unmaskNames(s)
+{
+  return s.replace(/[\u0001-\u0003]/g, function(c) { return NAME_ENDS.charAt(NAME_MASKS.indexOf(c)); });
+}
+
 /**
  * A line with its sender in quotes if that is a name with hyphens
  * (`Web-Service -> Api` as `"Web-Service" -> Api`), so that neither its dash
@@ -243,13 +274,17 @@ function quoteSender(s)
     return s;
   }
 
-  // `Web-Service-x Api`: the last dash is an arrow with a cross or a circle
-  const short = m[0].replace(/-[ox]$/, "");
+  // `Web-Service-x Api`, `Web-Service-x?`: the last dash is an arrow with a
+  // cross or a circle
+  const short = m[0].replace(/-[ox]\??$/, "");
   const name = messageFrom(s, m[0]) != null ? m[0] :
     (short !== m[0] && short.indexOf("-") > 0 && messageFrom(s, short) != null ? short : null);
 
   return name != null ? "\"" + name + "\"" + s.substring(name.length) : s;
 }
+
+// A frame both a component and an activity diagram may have
+const FRAME_LINE = /^(?:package|rectangle|card)\s[^{]*\{$/i;
 
 /**
  * The family of a PlantUML diagram: "sequence", "activity", or the name of
@@ -267,26 +302,42 @@ function familyOf(block)
 
   let activity = 0;
   let sequence = 0;
+  let framed = false;
+  let flow = false;
 
   for (const text of familyLines(block.lines))
   {
+    if (FRAME_LINE.test(text))
+    {
+      // a frame of an activity diagram too, as the lines around it tell
+      framed = true;
+      continue;
+    }
+
     for (const f of OTHER_FAMILY)
     {
       if (f[0].test(text))
       {
-        return f[1];
+        return framed ? "component" : f[1];
       }
     }
+
+    flow = flow || /^(?::|start|stop)$/i.test(text);
 
     if (ACTIVITY_LINE.test(text) || PARTITION_LINE.test(text))
     {
       activity++;
     }
     else if (SEQUENCE_LINE.test(text) || /^[^:]*?[-.][>\\/]/.test(text) || /^[^:]*?[<\\/]-/.test(text) ||
-      COLORED_ARROW.test(messageStart(text)))
+      COLORED_ARROW.test(messageStart(text)) || CROSS_ARROW.test(text))
     {
       sequence++;
     }
+  }
+
+  if (framed && !(flow && activity >= sequence))
+  {
+    return "component";
   }
 
   if (activity > 0 && activity >= sequence)
@@ -321,6 +372,14 @@ const FREE_TEXT =
 
 // An arrow's color right before its head: `A -[#red]> B`
 const COLORED_ARROW = /-\[[^\[\]]*\][>\\/]/;
+
+// A message whose arrow has only a cross or a circle, from the start of its
+// line with the names in quotes emptied: `Api -x Web`, `""-[#red]o Web`,
+// `Api x- Web`
+const CROSS_ARROW = /^(?:""|[^\s:"-]+)(?:\s*-(?:\[[^\]]*\])?[ox](?=[\s:?\]]|$)|\s+[ox]-(?=\s))/;
+
+// The marks and colors after a message's receiver (`Studio-- : reply`)
+const RECEIVER_MARKS = /(?:(?:\+\+|--|\*\*|!!)\s?(?:#\w+\s?)?){1,4}$/;
 
 /**
  * Whether a text has the pair of characters that makes an arrow (`->`, `.>`,
@@ -472,8 +531,11 @@ function familyLines(lines)
 
     const colon = messageColon(s);
 
-    result.push((colon > 0 && hasArrow(s.substring(0, colon)) ? s.substring(0, colon) : s)
-      .replace(/"[^"]*"/g, "\"\""));
+    // a message without its text and the marks of its receiver, whose `--` is
+    // no link
+    const head = (colon > 0 ? s.substring(0, colon) : s).replace(/"[^"]*"/g, "\"\"");
+
+    result.push(hasArrow(head) || CROSS_ARROW.test(head) ? head.replace(RECEIVER_MARKS, "") : masked);
   }
 
   return result;
@@ -649,6 +711,13 @@ export function convertPlantUml(text, options)
   {
     const r = parseActivity(block.lines, partial);
 
+    // steps in a package, rectangle or card: draw.io's converter may read what
+    // this one doesn't
+    if (r.error != null && familyLines(block.lines).some(function(text) { return FRAME_LINE.test(text); }))
+    {
+      return { fallback: true, type: "component" };
+    }
+
     return r.error != null ? r : { semantic: r.spec, type: "activity", warnings: r.warnings, stats: r.stats };
   }
 
@@ -672,9 +741,11 @@ function skipSetting(lines, i, ignored)
   {
     ignored.add(/^<style>/i.test(s) ? "`<style>`" : "skinparam");
 
+    // the blocks in a `<style>` end with `}` too, the style with its own tag
+    const close = /^<style>/i.test(s) ? /<\/style>/i : /^\}\s*$/;
     let j = i;
 
-    while (j < lines.length && !(/^\}\s*$/.test(lines[j].text) || /^<\/style>/i.test(lines[j].text)))
+    while (j < lines.length && !close.test(lines[j].text))
     {
       j++;
     }
@@ -840,7 +911,7 @@ function parseSequence(lines, partial)
 
     if (p == null)
     {
-      p = { id: id, label: text || id, kind: kind || "participant", created: false, color: color || "" };
+      p = { id: id, label: text != null && text !== id ? text : nameOf(id), kind: kind || "participant", created: false, color: color || "" };
       participants.push(p);
       byId.set(id, p);
 
@@ -856,9 +927,18 @@ function parseSequence(lines, partial)
   // a name as written: "Long name" or an id
   function nameOf(s)
   {
-    const t = s.trim();
+    const t = unmaskNames(s).trim();
 
     return /^".*"$/.test(t) ? t.substring(1, t.length - 1) : t;
+  }
+
+  // the id of a participant from its name: one called "[" or "]" keeps its
+  // quotes, as without them these are the diagram's edges
+  function idOf(s)
+  {
+    const id = nameOf(s);
+
+    return isEdge(id) ? "\"" + id + "\"" : id;
   }
 
   // the diagram's edge, where a participant's name stands
@@ -874,7 +954,8 @@ function parseSequence(lines, partial)
     let m;
 
     const arrow = SETTING_LINK.test(s) ? ARROW.exec(s) : null;
-    const message = arrow != null && /[<>\\/]/.test(arrow[2]);
+    // one with only a cross or a circle has a text (`Legend -x Api : lost`)
+    const message = arrow != null && (/[<>\\/]/.test(arrow[2]) || isMessage(arrow) && /:/.test(arrow[3]));
     const skipped = message || s !== st.text ? -1 : skipSetting(lines, i, ignored);
 
     if (skipped >= 0)
@@ -915,8 +996,8 @@ function parseSequence(lines, partial)
       }
 
       const as = /^(".*?"|[^\s"]+)\s+as\s+(".*?"|[^\s"]+)$/i.exec(rest);
-      let id = nameOf(rest);
-      let text = id;
+      let id = idOf(rest);
+      let text = nameOf(rest);
 
       if (as != null)
       {
@@ -926,12 +1007,12 @@ function parseSequence(lines, partial)
 
         if (secondQuoted && !firstQuoted)
         {
-          id = as[1];
+          id = idOf(as[1]);
           text = nameOf(as[2]);
         }
         else
         {
-          id = as[2];
+          id = idOf(as[2]);
           text = nameOf(as[1]);
         }
       }
@@ -1044,9 +1125,9 @@ function parseSequence(lines, partial)
       continue;
     }
 
-    if ((m = /^activate\s+(\S+)(\s+#\S+)?\s*$/i.exec(s)) != null)
+    if ((m = /^activate\s+("[^"]*"|\S+)(\s+#\S+)?\s*$/i.exec(s)) != null)
     {
-      const id = nameOf(m[1]);
+      const id = idOf(m[1]);
       // after a message out of the diagram, its sender
       const out = lastMessage != null && lastMessage.from === id && isEdge(lastMessage.to);
 
@@ -1061,9 +1142,9 @@ function parseSequence(lines, partial)
       continue;
     }
 
-    if ((m = /^deactivate\s+(\S+)\s*$/i.exec(s)) != null)
+    if ((m = /^deactivate\s+("[^"]*"|\S+)\s*$/i.exec(s)) != null)
     {
-      const id = nameOf(m[1]);
+      const id = idOf(m[1]);
 
       participant(id, id);
       events.push({ type: "deactivate", id: id, line: st.line });
@@ -1073,9 +1154,9 @@ function parseSequence(lines, partial)
       continue;
     }
 
-    if ((m = /^destroy\s+(\S+)\s*$/i.exec(s)) != null)
+    if ((m = /^destroy\s+("[^"]*"|\S+)\s*$/i.exec(s)) != null)
     {
-      const id = nameOf(m[1]);
+      const id = idOf(m[1]);
 
       participant(id, id);
       events.push({ type: "destroy", id: id, line: st.line });
@@ -1086,8 +1167,8 @@ function parseSequence(lines, partial)
     if ((m = new RegExp("^create\\s+(?:(" + PARTICIPANT_KINDS.join("|") + ")\\s+)?(.+)$", "i").exec(s)) != null)
     {
       const rest = m[2].trim();
-      const as = /^(".*?"|\S+)\s+as\s+(\S+)$/i.exec(rest);
-      const id = as != null ? as[2] : nameOf(rest);
+      const as = /^(".*?"|\S+)\s+as\s+("[^"]*"|\S+)$/i.exec(rest);
+      const id = idOf(as != null ? as[2] : rest);
 
       if (byId.has(id))
       {
@@ -1095,7 +1176,7 @@ function parseSequence(lines, partial)
       }
       else
       {
-        participant(id, label(as != null ? nameOf(as[1]) : id), (m[1] || "participant").toLowerCase());
+        participant(id, label(nameOf(as != null ? as[1] : rest)), (m[1] || "participant").toLowerCase());
       }
 
       pendingCreate = id;
@@ -1132,11 +1213,11 @@ function parseSequence(lines, partial)
 
     // notes: note left of A : text, note over A, B : text, note across: text,
     // or over several lines up to `end note`; hnote and rnote alike
-    if ((m = /^(?:\/\s*)?([hr]?note)\s+(left|right|over|across)\b\s*(?:of\s+)?([^:#\s][^:#]*?)?\s*(?:(#\S+)\s*)?(?::(.*))?$/i.exec(s)) != null)
+    if ((m = /^(?:\/\s*)?([hr]?note)\s+(left|right|over|across)\b\s*(?:of\s+)?([^:#\s][^:#]*?)?\s*(?:(#\S+)\s*)?(?::(.*))?$/i.exec(maskNames(s))) != null)
     {
-      let text = m[5];
+      let text = m[5] != null ? unmaskNames(m[5]) : null;
       const side = m[2].toLowerCase();
-      let ids = m[3] == null ? [] : m[3].split(",").map(function(x) { return nameOf(x); }).filter(function(x) { return x !== ""; });
+      let ids = m[3] == null ? [] : m[3].split(",").map(function(x) { return idOf(x); }).filter(function(x) { return x !== ""; });
 
       if (text == null)
       {
@@ -1190,10 +1271,10 @@ function parseSequence(lines, partial)
     }
 
     // ref over A, B : text, or over several lines up to `end ref`
-    if ((m = /^ref\s+over\s+([^:]+?)\s*(?::(.*))?$/i.exec(s)) != null)
+    if ((m = /^ref\s+over\s+([^:]+?)\s*(?::(.*))?$/i.exec(maskNames(s))) != null)
     {
-      let text = m[2];
-      const ids = m[1].split(",").map(function(x) { return nameOf(x); }).filter(function(x) { return x !== ""; });
+      let text = m[2] != null ? unmaskNames(m[2]) : null;
+      const ids = m[1].split(",").map(function(x) { return idOf(x); }).filter(function(x) { return x !== ""; });
 
       if (text == null)
       {
@@ -1296,7 +1377,7 @@ function parseSequence(lines, partial)
 
     if (m != null)
     {
-      const msg = readMessage(m, st, nameOf);
+      const msg = readMessage(m, st, idOf);
 
       if (msg.error != null)
       {
@@ -1435,26 +1516,28 @@ function parseSequence(lines, partial)
  * One message: the arrow's ends, line and color, the receiver's ++ -- ** !!
  * and the text after `:`.
  */
-function readMessage(m, st, nameOf)
+function readMessage(m, st, idOf)
 {
   const arrow = m[2];
-  let from = nameOf(m[1]);
-  let rest = m[3];
+  let from = idOf(m[1]);
+  let rest = m[3].trim();
   let text = "";
-  const colon = /^(.*?)\s*:(.*)$/.exec(rest);
+  // a colon in the quotes of the receiver's name starts no text
+  const quoted = QUOTED_NAME.exec(rest);
+  const colon = rest.indexOf(":", quoted != null ? quoted[0].length : 0);
 
-  if (colon != null)
+  if (colon >= 0)
   {
-    rest = colon[1];
-    text = colon[2];
+    text = rest.substring(colon + 1);
+    rest = rest.substring(0, colon);
   }
 
   // the receiver, then ++ (activate it), -- (deactivate the sender),
   // ** (create it), !! (destroy it), each with an optional color, or the
   // color alone (the color of the activation `autoactivate on` makes), apart
-  // from the receiver; a color ends at the next mark. One dash between two
-  // letters or digits is part of the receiver's name (`Web-Service`).
-  const tail = /^(".*?"|(?:[^\s+\-*!]+(?:-(?=[\p{L}\p{N}_])[^\s+\-*!]+)*)?)(?:\s+#\S+\s*|\s*((?:(?:\+\+|--|\*\*|!!)(?:\s*#(?:(?!\+\+|--|\*\*|!!)\S)+)?\s*)*))$/u.exec(rest.trim());
+  // from the receiver; a color ends at the next mark. One dash inside
+  // the receiver's name is part of it, as in the sender's (HYPHEN_NAME).
+  const tail = /^(".*?"|(?:[^\s+\-*!]+(?:-(?=[^\s<>|*#{}+^\\/\-:"()[\]])[^\s+\-*!]+)*)?)(?:\s+#\S+\s*|\s*((?:(?:\+\+|--|\*\*|!!)(?:\s*#(?:(?!\+\+|--|\*\*|!!)\S)+)?\s*)*))$/u.exec(rest.trim());
 
   if (tail == null || (tail[1] === "" && !/[\])]$/.test(arrow) && !/^[\[?]/.test(rest.trim())))
   {
@@ -1468,7 +1551,7 @@ function readMessage(m, st, nameOf)
       "write messages as `Alice -> Bob : text` (the text after `:`).") };
   }
 
-  let to = nameOf(tail[1]);
+  let to = idOf(tail[1]);
   const marks = tail[2] || "";
   const bracket = /\[([^\]]*)\]/.exec(arrow);
   const plain = arrow.replace(/\[[^\]]*\]/, "");
@@ -1499,13 +1582,14 @@ function readMessage(m, st, nameOf)
     });
   }
 
-  // `[->` and `->]`: from and to the edge of the diagram; `?` alike
-  if (from === "[" || from === "?" || from === "")
+  // `[->` and `->]`: from and to the edge of the diagram; `?` alike, while
+  // one in quotes is a participant's name
+  if (/^[[\]?]?$/.test(m[1].trim()) || from === "")
   {
     from = "[";
   }
 
-  if (to === "]" || to === "?" || to === "")
+  if (/^[[\]?]?$/.test(tail[1]) || to === "")
   {
     to = "]";
   }

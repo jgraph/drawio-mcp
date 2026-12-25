@@ -10,6 +10,9 @@
 const TOP = 7;
 const SPACING = 2;
 const BEND = 4;
+// How far a loop reaches to each side of its middle (the editor's grid size,
+// STYLE_SEGMENT's default)
+const LOOP = 10;
 
 function number(value, fallback)
 {
@@ -357,10 +360,53 @@ export function createScene(graph, vertices, cells, blockWidth)
     }).length;
   }
 
-  // The lines of the edges with a loose end, which no pass routes
-  function looseLines(routed)
+  // The authored points of an edge, on the page
+  function authored(cell, geo)
+  {
+    var off = { x: 0, y: 0 };
+
+    for (var p = model.getParent(cell); p != null; p = model.getParent(p))
+    {
+      var frame = model.getGeometry(p);
+
+      off = { x: off.x + number(frame != null ? frame.x : 0, 0), y: off.y + number(frame != null ? frame.y : 0, 0) };
+    }
+
+    return [geo.sourcePoint].concat(geo.points || [], [geo.targetPoint]).map(function(p)
+    {
+      return (p != null) ? { x: number(p.x, 0) + off.x, y: number(p.y, 0) + off.y } : null;
+    });
+  }
+
+  // The line of an edge from a shape to itself, as mxEdgeStyle.Loop draws it:
+  // on the right of the shape, or on the side of its waypoint
+  function loopOf(edge, b, bends)
+  {
+    var cx = b.x + b.w / 2, cy = b.y + b.h / 2;
+
+    bends = bends.filter(function(q) { return !inside(b, q); });
+
+    var p = bends[0] || { x: b.x + b.w + 2 * LOOP, y: cy };
+
+    if (bends.length < 2)
+    {
+      var dx = Math.max(LOOP, Math.abs(cx - p.x)), dy = Math.max(LOOP, Math.abs(cy - p.y));
+
+      bends = (p.x < b.x || p.x > b.x + b.w) ? [{ x: p.x, y: cy - dy }, { x: p.x, y: cy + dy }] :
+        [{ x: cx - dx, y: p.y }, { x: cx + dx, y: p.y }];
+    }
+
+    return lineOf(edge, b, b, bends);
+  }
+
+  // The lines of the edges the router leaves as they are: with a loose end,
+  // from a shape to itself, or without a route
+  function unroutedLines(edges, routed)
   {
     var lines = [];
+    var given = Object.create(null);
+
+    edges.forEach(function(edge) { given[edge.id] = edge; });
 
     for (var id in cells)
     {
@@ -373,27 +419,30 @@ export function createScene(graph, vertices, cells, blockWidth)
       }
 
       var ends = [bounds[(model.getTerminal(cell, true) || {}).id], bounds[(model.getTerminal(cell, false) || {}).id]];
-      var points = [geo.sourcePoint].concat(geo.points || [], [geo.targetPoint]).filter(function(p) { return p != null; })
-        .map(function(p) { return { x: number(p.x, 0), y: number(p.y, 0) }; });
+      var points = authored(cell, geo);
 
-      if (points.length > 0 && (ends[0] == null || ends[1] == null))
+      if (ends[0] != null && ends[1] != null)
       {
-        var off = { x: 0, y: 0 };
+        // (the points for loose ends don't count here)
+        points = points.slice(1, -1).filter(Boolean);
+        points = (ends[0] === ends[1]) ? loopOf(given[id] || {}, ends[0], points) :
+          lineOf(given[id] || {}, ends[0], ends[1], points);
+      }
+      else
+      {
+        points = points.filter(Boolean);
 
-        for (var p = model.getParent(cell); p != null; p = model.getParent(p))
+        if (points.length === 0)
         {
-          var frame = model.getGeometry(p);
-
-          off = { x: off.x + number(frame != null ? frame.x : 0, 0), y: off.y + number(frame != null ? frame.y : 0, 0) };
+          continue;
         }
 
-        points = points.map(function(p) { return { x: p.x + off.x, y: p.y + off.y }; });
         points = (ends[0] != null ? [outlinePoint(ends[0], points[0])] : [])
           .concat(points, ends[1] != null ? [outlinePoint(ends[1], points[points.length - 1])] : []);
-
-        lines.push({ id: id, source: (ends[0] != null) ? ends[0].id : null, target: (ends[1] != null) ? ends[1].id : null,
-          points: points, labels: [] });
       }
+
+      lines.push({ id: id, source: (ends[0] != null) ? ends[0].id : null, target: (ends[1] != null) ? ends[1].id : null,
+        points: points, labels: [] });
     }
 
     return lines;
@@ -416,7 +465,7 @@ export function createScene(graph, vertices, cells, blockWidth)
       }
     });
 
-    var lines = Object.keys(routed).map(function(id) { return routed[id]; }).concat(looseLines(routed));
+    var lines = Object.keys(routed).map(function(id) { return routed[id]; }).concat(unroutedLines(edges, routed));
 
     lines.forEach(function(line)
     {

@@ -245,3 +245,77 @@ test("the label of an edge stays on one line with whiteSpace=wrap: it has no wid
   assert.equal(wrapped.h, plain.h, "as high as without wrap");
   assert.ok(Math.abs(wrapped.w - plain.w) < 1, "as wide as without wrap: " + wrapped.w + " and " + plain.w);
 });
+
+test("the scene has the lines the router leaves as they are: loops and connected edges without a route", function()
+{
+  function lineOf(cell, routes)
+  {
+    let graph = null;
+
+    transformPages(model([vertex("a", 0, 0, 120, 60), vertex("b", 500, 0, 120, 60), cell]), function(g) { graph = g; });
+
+    const cells = cellsOf(graph), e = cells.e;
+    const scene = createScene(graph, [{ id: "a", x: 0, y: 0, w: 120, h: 60 }, { id: "b", x: 500, y: 0, w: 120, h: 60 }],
+      cells, blockWidth);
+
+    return scene([{ id: "e", source: e.source.id, target: e.target.id, sourceJetty: 10, targetJetty: 10 }], routes ?? {}).lines[0];
+  }
+
+  function withPoints(cell, points)
+  {
+    return cell.replace('as="geometry"/>', 'as="geometry"><Array as="points">' + points.map(function(p)
+    {
+      return '<mxPoint x="' + p[0] + '" y="' + p[1] + '"/>';
+    }).join("") + "</Array></mxGeometry>");
+  }
+
+  function xy(line)
+  {
+    return line.points.map(function(p) { return [p.x, p.y]; });
+  }
+
+  const loop = lineOf(edge("e", "a", "a", "", "again"));
+
+  assert.deepEqual(xy(loop).slice(1, -1), [[140, 20], [140, 40]], "on the right of the shape");
+  assert.equal(loop.labels.length, 1);
+  assert.ok(loop.labels[0].x < 140 && loop.labels[0].x + loop.labels[0].w > 140, "its label on it");
+  assert.deepEqual(xy(lineOf(withPoints(edge("e", "a", "a"), [[60, -40]]))).slice(1, -1), [[50, -40], [70, -40]], "above it");
+  assert.deepEqual(xy(lineOf(withPoints(edge("e", "a", "a"), [[60, 30]]))).slice(1, -1), [[140, 20], [140, 40]],
+    "a waypoint inside the shape counts for nothing");
+
+  const written = lineOf(withPoints(edge("e", "a", "b", "", "goes around"), [[60, 200], [560, 200]]));
+
+  assert.deepEqual(xy(written), [[60, 60], [60, 200], [560, 200], [560, 60]], "along the waypoints as written");
+  assert.equal(written.labels.length, 1);
+  assert.deepEqual(xy(lineOf(edge("e", "a", "b"))), [[120, 30], [500, 30]]);
+  assert.deepEqual(xy(lineOf(edge("e", "a", "b"), { e: [{ x: 300, y: 30 }, { x: 300, y: 40 }] })).length, 4,
+    "an edge with a route has that one line");
+
+  // Points no number says, or in the middle of the shape
+  for (const odd of [[["x", "1e999"]], [[60, 30], [61, 31]], [["-0", ""], ["NaN", "5"]]])
+  {
+    for (const target of ["a", "b"])
+    {
+      xy(lineOf(withPoints(edge("e", "a", target), odd))).forEach(function(p)
+      {
+        assert.ok(Number.isFinite(p[0]) && Number.isFinite(p[1]), JSON.stringify(odd) + " to " + target + ": " + p);
+      });
+    }
+  }
+});
+
+test("connection points on a turned shape are measured where they are drawn", async function()
+{
+  // A box turned by 90 degrees: the middle of its left side is drawn on top,
+  // the middle of its bottom on the left. Both edges to b come together there
+  // on one line, unless they get points of their own.
+  const xml = await routeXml(model([vertex("a", 0, 100, 160, 40, "rotation=90;"), vertex("b", -420, 0, 100, 40),
+    vertex("c", -360, 100, 100, 40), edge("e0", "a", "b", "exitX=0;exitY=0.5;exitDx=0;exitDy=0;"),
+    edge("e1", "a", "c", "exitX=0.5;exitY=1;exitDx=0;exitDy=0;"),
+    edge("e2", "a", "b", "exitX=0.5;exitY=1;exitDx=0;exitDy=0;")]));
+  const first = points(xml, "e0"), second = points(xml, "e2");
+
+  assert.ok(first.length > 0 && second.length > 0);
+  assert.ok(Math.abs(first[first.length - 1][1] - second[second.length - 1][1]) >= 10,
+    "they end apart from each other: " + JSON.stringify([first, second]));
+});

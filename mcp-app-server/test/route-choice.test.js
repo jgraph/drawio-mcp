@@ -99,6 +99,14 @@ test("an edge label on another line, a shape or another label is hidden", functi
   assert.equal(measure([e, line("f", "a", "b", [[0, 30], [100, 30]], [{ x: 50, y: 0, w: 30, h: 16 }])]).hidden, 2);
 });
 
+test("two labels of one edge on top of each other are hidden, apart from each other they aren't", function()
+{
+  const middle = { x: 40, y: -8, w: 30, h: 16 };
+
+  assert.equal(measure([line("e", "a", "b", [[0, 0], [100, 0]], [middle, { x: 5, y: -8, w: 30, h: 16 }])]).hidden, 0);
+  assert.equal(measure([line("e", "a", "b", [[0, 0], [100, 0]], [middle, { x: 20, y: -8, w: 30, h: 16 }])]).hidden, 2);
+});
+
 // Four boxes on the right, each with an edge from one box on the left. Today
 // all four start from the middle of its side; with points of their own they
 // are drawn as [start, across, end].
@@ -322,6 +330,41 @@ test("the search ends at its limits: tries, time and number of edges", function(
   most.scene.boxes = most.scene.boxes.concat(large.scene.boxes);
   choice.choose(most.edges, function() { return most.scene; });
   assert.ok(Date.now() - start < 15000, (Date.now() - start) + " ms");
+});
+
+test("a few edges to route among thousands of other lines, shapes or labels keep today's routing", function()
+{
+  const others = [];
+
+  for (let i = 0; i < 5000; i++)
+  {
+    others.push(line("o" + i, null, null, [[0, i * 9 + 400], [90, i * 9 + 400], [90, i * 9 + 405]]));
+  }
+
+  const scenes = {
+    lines: function(scene) { return { lines: scene.lines.concat(others), boxes: scene.boxes }; },
+    points: function(scene)
+    {
+      return { lines: scene.lines.concat(line("long", null, null, others.map(function(o, i) { return [i * 5, i % 2 * 9 + 400]; }))),
+        boxes: scene.boxes };
+    },
+    labels: function(scene)
+    {
+      return { lines: scene.lines.concat(line("many", null, null, [[0, 400], [900, 400]],
+        others.map(function(o, i) { return { x: i * 40, y: 410, w: 30, h: 12 }; }))), boxes: scene.boxes };
+    }
+  };
+
+  // (without them, points of their own are taken)
+  assert.notEqual(choice.choose(edges(), fan([])).pins, null);
+
+  for (const name of Object.keys(scenes))
+  {
+    const seen = [];
+    const result = choice.choose(edges(), fan(seen, scenes[name]), { now: function() { return 0; } });
+
+    assert.deepEqual([result.pins, result.solves, seen.length], [null, 1, 1], name + ": routed once, as today");
+  }
 });
 
 test("the viewer gets the module as text: the factory needs nothing outside itself", function()

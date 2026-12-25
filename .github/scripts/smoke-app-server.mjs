@@ -12,7 +12,7 @@
  * up. Without them it only prints what is live.
  */
 import { pathToFileURL } from "node:url";
-import { fetchToolsList, post, PROTOCOL_VERSION, readResult } from "../../mcp-app-server/src/tools-list-hash.js";
+import { fetchToolsList, post, PROTOCOL_VERSION, readResult, TIMEOUT } from "../../mcp-app-server/src/tools-list-hash.js";
 
 const TOOLS = ["create_diagram", "search_shapes", "get_drawio_reference"];
 const XML = "<mxGraphModel><root><mxCell id=\"0\"/><mxCell id=\"1\" parent=\"0\"/>" +
@@ -21,10 +21,12 @@ const XML = "<mxGraphModel><root><mxCell id=\"0\"/><mxCell id=\"1\" parent=\"0\"
 
 /**
  * One pass over the server. Resolves with { version, buildId, tools } or
- * throws an error that says what is wrong.
+ * throws an error that says what is wrong, also when it isn't through after
+ * `timeout` ms.
  */
-export async function smokeTest(url, expected)
+export async function smokeTest(url, expected, timeout = TIMEOUT)
 {
+  const signal = AbortSignal.timeout(timeout);
   const init = await post(url,
   {
     jsonrpc: "2.0",
@@ -36,7 +38,7 @@ export async function smokeTest(url, expected)
       capabilities: {},
       clientInfo: { name: "release-smoke-test", version: "1.0.0" },
     },
-  }, null);
+  }, null, signal);
   const info = readResult(init.body, 1).serverInfo;
 
   if (info.name !== "drawio-mcp-app")
@@ -49,7 +51,7 @@ export async function smokeTest(url, expected)
     throw new Error("version " + info.version + " is live, expected " + expected.version);
   }
 
-  await post(url, { jsonrpc: "2.0", method: "notifications/initialized" }, init.session);
+  await post(url, { jsonrpc: "2.0", method: "notifications/initialized" }, init.session, signal);
 
   const call = await post(url,
   {
@@ -57,7 +59,7 @@ export async function smokeTest(url, expected)
     id: 2,
     method: "tools/call",
     params: { name: "create_diagram", arguments: { xml: XML } },
-  }, init.session);
+  }, init.session, signal);
   const result = readResult(call.body, 2);
   const text = result.content[0].text;
 
@@ -82,7 +84,7 @@ export async function smokeTest(url, expected)
     throw new Error("build " + buildId + " is live, expected commit " + expected.commit);
   }
 
-  const tools = (await fetchToolsList(url)).map(function(tool)
+  const tools = (await fetchToolsList(url, signal)).map(function(tool)
   {
     return tool.name;
   });
@@ -127,6 +129,8 @@ export async function smokeTestWithRetries(url, expected, attempts, delay)
   }
 }
 
+const MAX_DELAY = 2 ** 31 - 1; // of setTimeout, which takes a longer one as 1
+
 // The URL and the options, or null where they can't be read. An option without
 // a value is an error: an empty --commit would check nothing.
 export function parseArguments(args)
@@ -153,7 +157,8 @@ export function parseArguments(args)
   options.attempts = Number(options.attempts);
   options.delay = Number(options.delay);
 
-  return (options.attempts >= 1 && options.delay >= 0) ? options : null;
+  return (Number.isSafeInteger(options.attempts) && options.attempts >= 1 &&
+    options.delay >= 0 && options.delay <= MAX_DELAY) ? options : null;
 }
 
 if (process.argv[1] != null && import.meta.url === pathToFileURL(process.argv[1]).href)

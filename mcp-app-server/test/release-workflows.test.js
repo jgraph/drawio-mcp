@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer } from "node:http";
@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArguments, smokeTest, smokeTestWithRetries } from "../../.github/scripts/smoke-app-server.mjs";
+import { fetchToolsList } from "../src/tools-list-hash.js";
 
 // The release workflows run by hand and only on GitHub, so their checks are
 // tested here: the steps' scripts as they stand in the workflow files, in bash
@@ -88,13 +89,22 @@ function runScript(script, fakes, env, cwd)
         PATH: path.join(dir, "bin") + path.delimiter + process.env.PATH,
         RUNNER_TEMP: dir,
         GITHUB_OUTPUT: path.join(dir, "output"),
+        GITHUB_STEP_SUMMARY: path.join(dir, "summary"),
         GITHUB_REPOSITORY: "jgraph/drawio-mcp",
       }, env),
     });
 
+    function read(name)
+    {
+      return existsSync(path.join(dir, name)) ? readFileSync(path.join(dir, name), "utf8") : "";
+    }
+
     return {
       status: result.status,
       output: result.stdout + result.stderr,
+      outputs: read("output"),
+      summary: read("summary"),
+      calls: read("calls"),
       login: existsSync(path.join(dir, "login")) ? readFileSync(path.join(dir, "login"), "utf8") : null,
       keyLeft: existsSync(path.join(dir, "registry-key.hex")) || existsSync(path.join(dir, "registry-key.der")),
     };
@@ -133,6 +143,165 @@ test("only the production job deploys to production, in the environment producti
   assert.match(readJob(DEPLOY, "staging"), /needs: check\n/);
   assert.deepEqual(DEPLOY.match(/wrangler deploy .*/g), ["wrangler deploy --env staging", "wrangler deploy --env \"\""]);
   assert.doesNotMatch(readJob(DEPLOY, "check"), /secrets\./);
+});
+
+test("production is replaced only by a commit that isn't older than its own", function()
+{
+  const production = readJob(DEPLOY, "production");
+  const step = readStep(production, "Check what production serves");
+  const dir = mkdtempSync(path.join(tmpdir(), "release-history-"));
+
+  function git(...args)
+  {
+    return execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"]
+      .concat(args), { cwd: dir, encoding: "utf8" }).trim();
+  }
+
+  function commit(name)
+  {
+    git("commit", "--quiet", "--allow-empty", "-m", name);
+
+    return git("rev-parse", "HEAD");
+  }
+
+  // `live` is what the smoke test prints about production
+  function check(candidate, live)
+  {
+    return runScript(step.script,
+    {
+      node: "case \"$1\" in *smoke*) " + live + ";; *) echo tools-now; echo '3 tools';; esac",
+    }, { GITHUB_SHA: candidate, PRODUCTION_URL: "https://production.invalid/mcp" }, dir);
+  }
+
+  function build(sha)
+  {
+    return "echo 'Version 2.0.0, build " + sha + "@2026-01-01T00:00:00.000Z, tools: create_diagram'";
+  }
+
+  try
+  {
+    git("init", "--quiet");
+
+    const first = commit("first");
+    const second = commit("second");
+    const older = check(first, build(second.slice(0, 7)));
+
+    assert.notEqual(older.status, 0);
+    assert.match(older.output, /::error::.*newer/);
+    assert.notEqual(check(first, build(second.slice(0, 7) + "-dirty")).status, 0);
+
+    for (const [candidate, live] of [[second, build(first.slice(0, 7))], [second, build(second.slice(0, 7))]])
+    {
+      const result = check(candidate, live);
+
+      assert.equal(result.status, 0, result.output);
+      assert.doesNotMatch(result.output, /::warning::/);
+      assert.match(result.outputs, /^tools=tools-now$/m);
+    }
+
+    // a production that is down or has a build nobody knows can be replaced
+    for (const live of ["echo 'fetch failed' >&2; exit 1", build("no-git"), build("fedcba9")])
+    {
+      const result = check(second, live);
+
+      assert.equal(result.status, 0, result.output);
+      assert.match(result.output, /::warning::/);
+    }
+  }
+  finally
+  {
+    rmSync(dir, { recursive: true, force: true });
+  }
+
+  // in the job that holds the lock, with the history, before the deploy
+  assert.match(production, /group: deploy-app-server-production\n/);
+  assert.match(production, /fetch-depth: 0/);
+  assert.ok(production.indexOf("- name: Check what production serves") < production.indexOf("- name: Deploy to production"));
+});
+
+test("a production deploy that fails its smoke test is taken back", function()
+{
+  const production = readJob(DEPLOY, "production");
+  const deploy = readStep(production, "Deploy to production");
+  const restore = readStep(production, "Restore the previous version");
+  const secrets = { CLOUDFLARE_API_TOKEN: "t", CLOUDFLARE_ACCOUNT_ID: "a" };
+
+  // Fakes for npx: `active` are the versions wrangler says are live
+  function npx(active)
+  {
+    return "echo \"$*\" >> \"$RUNNER_TEMP/calls\"\n" +
+      "case \"$*\" in\n" +
+      "  *'deployments status'*) " + ((active == null) ? "exit 1" :
+        "echo '" + JSON.stringify({ versions: active.map(function(id) { return { version_id: id }; }) }) + "'") + ";;\n" +
+      "  *'wrangler deploy '*) echo '{\"type\":\"wrangler-session\"}' > \"$WRANGLER_OUTPUT_FILE_PATH\"\n" +
+      "    echo '{\"type\":\"deploy\",\"version_id\":\"new\"}' >> \"$WRANGLER_OUTPUT_FILE_PATH\";;\n" +
+      "esac";
+  }
+
+  const deployed = runScript(deploy.script, { npx: npx(["old"]) }, secrets);
+
+  assert.equal(deployed.status, 0, deployed.output);
+  assert.match(deployed.outputs, /^previous=old$/m);
+  assert.match(deployed.outputs, /^deployed=new$/m);
+
+  // the first deploy, or one that finds production split between two versions
+  for (const active of [null, ["old", "older"]])
+  {
+    const result = runScript(deploy.script, { npx: npx(active) }, secrets);
+
+    assert.equal(result.status, 0, result.output);
+    assert.match(result.outputs, /^previous=$/m);
+    assert.match(result.outputs, /^deployed=new$/m);
+  }
+
+  assert.match(restore.text, /if: failure\(\) && steps\.smoke\.outcome == 'failure'/);
+  assert.match(readStep(production, "Smoke test").text, /id: smoke\n/);
+
+  function takeBack(active, previous, id)
+  {
+    return runScript(restore.script, { npx: npx(active) }, Object.assign({ PREVIOUS: previous, DEPLOYED: (id == null) ? "new" : id }, secrets));
+  }
+
+  const back = takeBack(["new"], "old");
+
+  assert.equal(back.status, 0, back.output);
+  assert.match(back.calls, /wrangler rollback old --env {2}--yes/);
+  assert.match(back.summary, /old/);
+
+  // something else went live meanwhile
+  const other = takeBack(["other"], "old");
+
+  assert.equal(other.status, 0, other.output);
+  assert.doesNotMatch(other.calls, /rollback/);
+
+  // nothing to go back to
+  for (const [active, previous, id] of [[["new"], ""], [["new"], "new"], [null, "old"], [["new"], "old", ""]])
+  {
+    const result = takeBack(active, previous, id);
+
+    assert.notEqual(result.status, 0);
+    assert.match(result.output, /::error::.*by hand/);
+    assert.doesNotMatch(result.calls, /rollback/);
+  }
+});
+
+test("the summary of a production deploy compares its tools with the ones it replaced", function()
+{
+  const production = readJob(DEPLOY, "production");
+  const summary = readStep(production, "Summary");
+
+  function run(before, now)
+  {
+    return runScript(summary.script, { node: (now === "") ? "exit 1" : "echo " + now + "; echo '3 tools'" },
+      { VERSION: "2.0.0", TOOLS_BEFORE: before, GITHUB_SHA: COMMIT, PRODUCTION_URL: "https://production.invalid/mcp" }).summary;
+  }
+
+  assert.match(summary.text, /TOOLS_BEFORE: \$\{\{ steps\.live\.outputs\.tools \}\}/);
+  assert.match(readStep(production, "Check what production serves").text, /id: live\n/);
+  assert.match(run("a", "a"), /needs no rescan/);
+  assert.match(run("a", "b"), /rescan and resubmit/);
+  assert.match(run("", "b"), /could not be compared/);
+  assert.match(run("a", ""), /could not be compared/);
 });
 
 test("the release workflows read their secrets only in jobs of an environment", function()
@@ -277,7 +446,8 @@ test("the registry workflow publishes only a new version that lists npm's curren
   function check(options)
   {
     writeFileSync(path.join(dir, "server.json"),
-      JSON.stringify({ version: "2.0.0", packages: [{ version: "1.5.0" }] }));
+      JSON.stringify({ version: "2.0.0",
+        packages: options.packages || [{ registryType: "npm", identifier: "@drawio/mcp", version: "1.5.0" }] }));
     writeFileSync(path.join(dir, "package.json"), JSON.stringify({ version: options.app || "2.0.0" }));
 
     return runScript(script,
@@ -300,6 +470,10 @@ test("the registry workflow publishes only a new version that lists npm's curren
       [{ curl: "exit 28" }, /^$/],
       [{ npm: "1.5.1" }, /npm has 1\.5\.1/],
       [{ name: "io.other/mcp" }, /mcpName 'io\.other\/mcp'/],
+      [{ packages: [{ registryType: "npm", identifier: "@other/mcp", version: "1.5.0" }] }, /npm:@other\/mcp/],
+      [{ packages: [{ registryType: "oci", identifier: "@drawio/mcp", version: "1.5.0" }] }, /oci:@drawio\/mcp/],
+      [{ packages: [{ registryType: "npm", identifier: "@drawio/mcp", version: "1.5.0" },
+        { registryType: "npm", identifier: "@other/mcp", version: "1.5.0" }] }, /npm:@drawio\/mcp npm:@other\/mcp/],
     ].forEach(function(entry)
     {
       const result = check(entry[0]);
@@ -312,6 +486,39 @@ test("the registry workflow publishes only a new version that lists npm's curren
   {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("the registry workflow publishes a version only once the hosted server serves it", async function()
+{
+  const step = readStep(REGISTRY, "Check the hosted server");
+  const dir = mkdtempSync(path.join(tmpdir(), "registry-hosted-"));
+
+  writeFileSync(path.join(dir, "server.json"), JSON.stringify({ remotes: [{ type: "streamable-http", url: "https://hosted.invalid/mcp" }] }));
+
+  try
+  {
+    const script = "echo \"$*\" >> \"$RUNNER_TEMP/calls\"; exit ";
+    // node -p reads server.json; the smoke test itself is a fake
+    const fake = function(status)
+    {
+      return { node: "[ \"$1\" = -p ] && exec '" + process.execPath + "' \"$@\"\n" + script + status };
+    };
+    const ok = runScript(step.script, fake(0), { VERSION: "2.0.0" }, dir);
+
+    assert.equal(ok.status, 0, ok.output);
+    assert.match(ok.calls, /^\.\.\/\.github\/scripts\/smoke-app-server\.mjs https:\/\/hosted\.invalid\/mcp --version 2\.0\.0/);
+
+    const behind = runScript(step.script, fake(1), { VERSION: "2.0.0" }, dir);
+
+    assert.notEqual(behind.status, 0);
+    assert.match(behind.output, /::error::.*2\.0\.0/);
+  }
+  finally
+  {
+    rmSync(dir, { recursive: true, force: true });
+  }
+
+  assert.ok(REGISTRY.indexOf("- name: Check the hosted server") < REGISTRY.indexOf("- name: Log in with the DNS key"));
 });
 
 test("the registry login turns the PEM secret into the hex key and leaves no file",
@@ -484,6 +691,52 @@ test("the smoke test waits for the new build, but not forever", async function()
   });
 });
 
+test("a server that never ends its answer ends the smoke test and the tools list", { timeout: 20000 }, async function()
+{
+  // an event stream that stays open and keeps sending
+  const server = createHttpServer(function(req, res)
+  {
+    res.writeHead(200, { "Content-Type": "text/event-stream" });
+
+    const timer = setInterval(function()
+    {
+      res.write(": still here\n\n");
+    }, 20);
+
+    res.on("close", function()
+    {
+      clearInterval(timer);
+    });
+  });
+
+  await new Promise(function(resolve)
+  {
+    server.listen(0, "127.0.0.1", resolve);
+  });
+
+  const url = "http://127.0.0.1:" + server.address().port + "/mcp";
+
+  // Fails the test instead of leaving it waiting for the answer
+  function inTime(promise)
+  {
+    return Promise.race([promise, new Promise(function(resolve)
+    {
+      setTimeout(resolve, 3000, "still waiting");
+    })]);
+  }
+
+  try
+  {
+    await assert.rejects(inTime(smokeTest(url, {}, 200)), /timeout/);
+    await assert.rejects(inTime(fetchToolsList(url, AbortSignal.timeout(200))), /timeout/);
+  }
+  finally
+  {
+    server.closeAllConnections();
+    server.close();
+  }
+});
+
 test("the smoke test refuses arguments that would check nothing", function()
 {
   const url = "https://mcp.draw.io/mcp";
@@ -492,7 +745,8 @@ test("the smoke test refuses arguments that would check nothing", function()
     { url: url, version: "2.0.0", commit: COMMIT, attempts: 12, delay: 5000 });
 
   [[], [""], ["file:///etc/passwd"], [url, "--commit"], [url, "--commit", ""], [url, "--other", "x"],
-    [url, "--attempts", "0"], [url, "--attempts", "many"], [url, "__proto__", "x"]].forEach(function(args)
+    [url, "--attempts", "0"], [url, "--attempts", "many"], [url, "--attempts", "Infinity"], [url, "--attempts", "1.5"],
+    [url, "--delay", "Infinity"], [url, "--delay", "-1"], [url, "--delay", "2147483648"], [url, "__proto__", "x"]].forEach(function(args)
   {
     assert.equal(parseArguments(args), null, args.join(" "));
   });
