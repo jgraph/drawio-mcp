@@ -711,6 +711,13 @@ export function convertPlantUml(text, options)
   {
     const r = parseActivity(block.lines, partial);
 
+    // steps in a package, rectangle or card: draw.io's converter may read what
+    // this one doesn't
+    if (r.error != null && familyLines(block.lines).some(function(text) { return FRAME_LINE.test(text); }))
+    {
+      return { fallback: true, type: "component" };
+    }
+
     return r.error != null ? r : { semantic: r.spec, type: "activity", warnings: r.warnings, stats: r.stats };
   }
 
@@ -734,9 +741,11 @@ function skipSetting(lines, i, ignored)
   {
     ignored.add(/^<style>/i.test(s) ? "`<style>`" : "skinparam");
 
+    // the blocks in a `<style>` end with `}` too, the style with its own tag
+    const close = /^<style>/i.test(s) ? /<\/style>/i : /^\}\s*$/;
     let j = i;
 
-    while (j < lines.length && !(/^\}\s*$/.test(lines[j].text) || /^<\/style>/i.test(lines[j].text)))
+    while (j < lines.length && !close.test(lines[j].text))
     {
       j++;
     }

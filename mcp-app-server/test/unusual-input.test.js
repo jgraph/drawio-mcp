@@ -1321,6 +1321,42 @@ test("a PlantUML partition with a gradient of two # colors keeps its name and it
   assert.equal(long.type, "activity", long.error);
 });
 
+test("PlantUML steps in a frame keep a style with several blocks out, and what isn't read stays draw.io's", async function()
+{
+  const style = "<style>\n.step {\nLineColor red\n}\nrectangle {\nLineColor green\n}\nactivityDiagram {\nnote {\nFontColor blue\n}\n}\n</style>\n";
+
+  for (const steps of ["rectangle Checkout <<step>> {\n:pay;\n}\nrectangle Shipping {\n:send;\n}", "start\n:pay;\n:send;\nstop"])
+  {
+    const result = await convertSource("plantuml", "@startuml\n" + style + steps + "\n@enduml");
+
+    assert.equal(result.type, "activity", steps + ": " + result.error);
+    assert.match(result.xml, /value="pay"/, steps);
+    assert.match(result.xml, /value="send"/, steps);
+    assert.doesNotMatch(result.xml, /LineColor|FontColor/, steps);
+  }
+
+  // a sequence diagram's style ends there too
+  const sequence = await convertSource("plantuml", "@startuml\n" + style + "A -> B : yes\n@enduml");
+
+  assert.equal(sequence.type, "sequence", sequence.error);
+  assert.match(sequence.xml, /value="yes"/);
+
+  // a line the activity reader doesn't know, in a package, rectangle or card
+  for (const frame of ["package", "rectangle", "card"])
+  {
+    const result = await convertSource("plantuml", "@startuml\n" + frame + " Checkout {\n:pay;\nrepeat while (more?)\n}\n@enduml");
+
+    assert.equal(result.error, undefined, frame);
+    assert.equal(result.type, "component", frame);
+    assert.equal(result.fallback, true, frame);
+  }
+
+  // without such a frame it is still named
+  const plain = await convertSource("plantuml", "@startuml\nstart\n:pay;\nrepeat while (more?)\nstop\n@enduml");
+
+  assert.match(plain.error, /has no `repeat` before it/);
+});
+
 test("a PlantUML message from a participant called Legend or Header is drawn, a legend or header is not", async function()
 {
   for (const name of ["Legend", "Header", "legend", "header"])
