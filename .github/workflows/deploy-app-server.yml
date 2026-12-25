@@ -24,8 +24,10 @@ name: Deploy App Server
 #                            Routes > Write on draw.io, for the routes in
 #                            wrangler.toml
 #
-# Roll back production with `npx wrangler rollback --env ""` or in the
-# Cloudflare dashboard (Workers > drawio-mcp-app > Deployments).
+# A production deploy that fails its smoke test is rolled back by the run. By
+# hand: `npx wrangler rollback --env ""` or in the Cloudflare dashboard
+# (Workers > drawio-mcp-app > Deployments). A run never replaces production with
+# a commit older than the live one.
 
 on:
   workflow_dispatch:
@@ -175,7 +177,8 @@ jobs:
         run: node .github/scripts/smoke-app-server.mjs "$STAGING_URL" --version "$VERSION" --commit "$GITHUB_SHA" --attempts 12
 
       # What whoever approves production needs to know: what is live now, and
-      # whether the ChatGPT app needs a rescan after it.
+      # whether the ChatGPT app needs a rescan after it. Production can change
+      # until then, so its own job compares again with what it replaced.
       - name: Compare with production
         env:
           VERSION: ${{ needs.check.outputs.version }}
@@ -194,9 +197,9 @@ jobs:
             if [ -z "$staging_tools" ] || [ -z "$production_tools" ]; then
               echo "\`tools/list\` could not be compared with production."
             elif [ "$staging_tools" = "$production_tools" ]; then
-              echo "\`tools/list\` is the same as in production: the ChatGPT app needs no rescan."
+              echo "\`tools/list\` is the same as in production now: the ChatGPT app needs no rescan."
             else
-              echo "**\`tools/list\` differs from production:** after the production deploy, rescan and resubmit the ChatGPT app (mcp-app-server/OPENAI-SUBMISSION.md)."
+              echo "**\`tools/list\` differs from production now:** after the production deploy, rescan and resubmit the ChatGPT app (mcp-app-server/OPENAI-SUBMISSION.md)."
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -216,6 +219,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0 # to compare this commit with the live one
           persist-credentials: false
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -227,7 +231,33 @@ jobs:
         working-directory: mcp-app-server
         run: npm ci
 
+      # Another run may have deployed since this one started; from here on none
+      # can, as this job has the concurrency group. A production that is down or
+      # has an unknown build doesn't keep its repair from going out.
+      - name: Check what production serves
+        id: live
+        run: |
+          live=$(node .github/scripts/smoke-app-server.mjs "$PRODUCTION_URL" 2>&1) || true
+          echo "Production: $live"
+          build=$(sed -nE 's/^Version .*, build ([0-9a-f]{7,40})(-dirty)?@.*/\1/p' <<< "$live")
+          commit=""
+
+          if [ -n "$build" ]; then
+            commit=$(git rev-parse --verify --quiet "$build^{commit}") || commit=""
+          fi
+
+          if [ -z "$commit" ]; then
+            echo "::warning::The commit production serves is unknown, so it could not be compared with $GITHUB_SHA."
+          elif [ "$commit" != "$GITHUB_SHA" ] && git merge-base --is-ancestor "$GITHUB_SHA" "$commit"; then
+            echo "::error::Production serves $commit, which is newer than $GITHUB_SHA. Run this workflow again from main."
+            exit 1
+          fi
+
+          tools=$(node mcp-app-server/src/tools-list-hash.js "$PRODUCTION_URL" | head -n 1) || tools=""
+          echo "tools=$tools" >> "$GITHUB_OUTPUT"
+
       - name: Deploy to production
+        id: deploy
         working-directory: mcp-app-server
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -238,21 +268,67 @@ jobs:
             exit 1
           fi
 
+          # the one version that is live, to go back to; empty where there is
+          # none or the traffic is split
+          previous=$(npx --no-install wrangler deployments status --json --env "" |
+            node -p 'const v = JSON.parse(fs.readFileSync(0, "utf8")).versions; v.length === 1 ? v[0].version_id : ""') || previous=""
+          echo "previous=$previous" >> "$GITHUB_OUTPUT"
+
+          export WRANGLER_OUTPUT_FILE_PATH="$RUNNER_TEMP/wrangler-deploy.ndjson"
           npx --no-install wrangler deploy --env ""
 
+          deployed=$(node -p 'fs.readFileSync(process.env.WRANGLER_OUTPUT_FILE_PATH, "utf8").trim().split("\n").map(JSON.parse).find((e) => e.type === "deploy").version_id') || deployed=""
+          echo "deployed=$deployed" >> "$GITHUB_OUTPUT"
+
       - name: Smoke test
+        id: smoke
         env:
           VERSION: ${{ needs.check.outputs.version }}
         run: node .github/scripts/smoke-app-server.mjs "$PRODUCTION_URL" --version "$VERSION" --commit "$GITHUB_SHA" --attempts 12
 
+      # Only while the version of this run is still the live one
+      - name: Restore the previous version
+        if: failure() && steps.smoke.outcome == 'failure'
+        working-directory: mcp-app-server
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          PREVIOUS: ${{ steps.deploy.outputs.previous }}
+          DEPLOYED: ${{ steps.deploy.outputs.deployed }}
+        run: |
+          active=$(npx --no-install wrangler deployments status --json --env "" |
+            node -p 'JSON.parse(fs.readFileSync(0, "utf8")).versions.map((v) => v.version_id).join(" ")') || active=""
+
+          if [ -z "$active" ] || [ -z "$DEPLOYED" ] || [ -z "$PREVIOUS" ] || [ "$PREVIOUS" = "$DEPLOYED" ]; then
+            echo "::error::Production failed its smoke test and the version to go back to is unknown: roll back by hand, see the top of this workflow's file."
+            exit 1
+          elif [ "$active" != "$DEPLOYED" ]; then
+            echo "::notice::Production serves $active, no longer the version of this run ($DEPLOYED): nothing to restore."
+            exit 0
+          fi
+
+          npx --no-install wrangler rollback "$PREVIOUS" --env "" --yes --message "Smoke test of ${GITHUB_SHA:0:7} failed"
+          echo "### Production is back on version $PREVIOUS: $DEPLOYED failed its smoke test" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Summary
         env:
           VERSION: ${{ needs.check.outputs.version }}
+          TOOLS_BEFORE: ${{ steps.live.outputs.tools }}
         run: |
+          tools=$(node mcp-app-server/src/tools-list-hash.js "$PRODUCTION_URL" | head -n 1) || tools=""
+
           {
             echo "### Production: $VERSION"
             echo
             echo "Commit \`$GITHUB_SHA\` answers at $PRODUCTION_URL."
+            echo
+            if [ -z "$TOOLS_BEFORE" ] || [ -z "$tools" ]; then
+              echo "\`tools/list\` could not be compared with the version before."
+            elif [ "$TOOLS_BEFORE" = "$tools" ]; then
+              echo "\`tools/list\` is the same as before: the ChatGPT app needs no rescan."
+            else
+              echo "**\`tools/list\` has changed:** rescan and resubmit the ChatGPT app (mcp-app-server/OPENAI-SUBMISSION.md)."
+            fi
             echo
             echo "Next: Publish App Server Image, then Publish to MCP Registry."
           } >> "$GITHUB_STEP_SUMMARY"

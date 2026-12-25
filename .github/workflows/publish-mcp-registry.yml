@@ -106,6 +106,14 @@ jobs:
             exit 1
           fi
 
+          # the checks below are about this one package
+          packages=$(node -p "require('./server.json').packages.map((p) => p.registryType + ':' + p.identifier).join(' ')")
+
+          if [ "$packages" != "npm:@drawio/mcp" ]; then
+            echo "::error::server.json lists the packages '$packages', not npm:@drawio/mcp alone."
+            exit 1
+          fi
+
           # 200 = published, 404 = new; anything else says nothing either way
           status=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 30 "$REGISTRY/v0.1/servers/io.draw%2Fmcp/versions/$version")
 
@@ -132,6 +140,18 @@ jobs:
           fi
 
           echo "Publishing io.draw/mcp $version with @drawio/mcp $npm_version"
+
+      # The registry takes a version once, so it has to be live by then
+      - name: Check the hosted server
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          url=$(node -p "require('./server.json').remotes[0].url")
+
+          if ! node ../.github/scripts/smoke-app-server.mjs "$url" --version "$VERSION" --attempts 3; then
+            echo "::error::$url doesn't serve $VERSION yet: deploy it to production first (Deploy App Server)."
+            exit 1
+          fi
 
       - name: Install mcp-publisher
         run: |
