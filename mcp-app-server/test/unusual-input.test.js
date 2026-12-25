@@ -682,7 +682,7 @@ test("a dash next to a PlantUML name stays an arrow or a mark, and commands stay
 test("PlantUML lines of very many hyphens are read in seconds", function()
 {
   // each a text a slow expression would read once per hyphen
-  const inputs = ["a-".repeat(45000) + "a -> B : x", "A -> " + "a-".repeat(45000) + "a : x", "a-".repeat(45000) + " b", "a-".repeat(45000) + "x B",
+  const inputs = ["a-".repeat(45000) + "a -> B : long one", "A -> " + "a-".repeat(45000) + "a : long one", "a-".repeat(45000) + " b", "a-".repeat(45000) + "x B",
     "A -> " + "a-".repeat(45000) + " b c", "a-a" + "-".repeat(90000) + " b", "\"a\"" + "-".repeat(90000) + " b"].map(function(line)
   {
     return { plantuml: "@startuml\nA -> B : x\n" + line + "\n@enduml" };
@@ -691,6 +691,13 @@ test("PlantUML lines of very many hyphens are read in seconds", function()
   createDiagramsAlone(inputs, 20000).forEach(function(result, i)
   {
     assert.equal(typeof result.text, "string", inputs[i].plantuml.substring(0, 40));
+
+    // the first two are messages PlantUML reads
+    if (i < 2)
+    {
+      assert.equal(result.isError, false, result.text.substring(0, 200));
+      assert.match(result.xml, /value="long one"/);
+    }
   });
 });
 
@@ -1286,13 +1293,23 @@ test("a PlantUML partition with a gradient of two # colors keeps its name and it
   for (const color of ["#white/#lightblue", "#FFFFFF-#0000FF", "#white|#lightblue", "#white\\#lightblue", "#white/lightblue"])
   {
     for (const line of ["partition Checkout " + color + " {", "partition \"Checkout\" " + color + "{", "partition Checkout " + color,
-      "partition " + color + " Checkout {", "group Checkout " + color + " {"])
+      "partition " + color + " Checkout {", "group Checkout " + color + " {", "package Checkout " + color + " {",
+      "rectangle \"Checkout\" " + color + " {", "card Checkout " + color + "{"])
     {
       const result = await convertSource("plantuml", "@startuml\nstart\n" + line + "\n:x;\n}\nstop\n@enduml");
 
       assert.equal(result.type, "activity", line + ": " + result.error);
       assert.match(result.xml, /value="Checkout"[^>]*fillColor=#FFFFFF/, line);
     }
+  }
+
+  // a package without the lines of an activity diagram stays a component diagram's
+  for (const line of ["package Checkout #white/#lightblue {", "rectangle Checkout {", "card Checkout {"])
+  {
+    const result = await convertSource("plantuml", "@startuml\n" + line + "\n[Cart] --> [Payment]\n}\n@enduml");
+
+    assert.equal(result.type, "component", line);
+    assert.equal(result.fallback, true, line);
   }
 
   // a long run of such colors is read as quickly as any other line
@@ -1336,7 +1353,11 @@ test("a PlantUML message from a participant called Legend or Header is drawn, a 
 
   for (const run of ["-", "-a", "-[", "->", "\"\""])
   {
-    await convertSource("plantuml", "@startuml\nA -> B : yes\nLegend" + run.repeat(20000) + "\nHeader" + run.repeat(20000) + "\n@enduml");
+    const result = await convertSource("plantuml", "@startuml\nA -> B : yes\nLegend" + run.repeat(20000) + "\nHeader" + run.repeat(20000) + "\n@enduml");
+
+    assert.equal(result.type, "sequence", run + ": " + result.error);
+    assert.notEqual(result.fallback, true, run);
+    assert.match(result.xml, /value="yes"/, run);
   }
 
   const elapsed = Date.now() - start;
@@ -1377,7 +1398,11 @@ test("a PlantUML message from a participant called Scale, Hide or Show is drawn,
 
   for (const run of ["-", "-a", "-[", "->", "*", ".", "\"\""])
   {
-    await convertSource("plantuml", "@startuml\nA -> B : yes\nScale" + run.repeat(20000) + "\nhide " + run.repeat(20000) + "\n@enduml");
+    const result = await convertSource("plantuml", "@startuml\nA -> B : yes\nScale" + run.repeat(20000) + "\nhide " + run.repeat(20000) + "\n@enduml");
+
+    assert.equal(result.type, "sequence", run + ": " + result.error);
+    assert.notEqual(result.fallback, true, run);
+    assert.match(result.xml, /value="yes"/, run);
   }
 
   const elapsed = Date.now() - start;
@@ -1422,7 +1447,18 @@ test("a PlantUML message from a participant whose name is or starts with a comma
 
   for (const run of ["a", ".", ".a", "o.", "x", "a-", "-a", "o->", "_"])
   {
-    await convertSource("plantuml", "@startuml\nA -> B : yes\nShow" + run.repeat(20000) + " b c\nTitle" + run.repeat(20000) + "\n@enduml");
+    const result = await convertSource("plantuml", "@startuml\nA -> B : yes\nShow" + run.repeat(20000) + " b c\nTitle" + run.repeat(20000) + "\n@enduml");
+
+    // (arrow after arrow is no message: the error is about that line)
+    if (run === "o->")
+    {
+      assert.match(result.error, /line 4 .*not a message/);
+      continue;
+    }
+
+    assert.equal(result.type, "sequence", run + ": " + result.error);
+    assert.notEqual(result.fallback, true, run);
+    assert.match(result.xml, /value="yes"/, run);
   }
 
   const elapsed = Date.now() - start;

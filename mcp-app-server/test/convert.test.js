@@ -8,6 +8,7 @@ import { buildHtml, createServer, resolveConvertFormats } from "../src/shared.js
 import { bundleSemanticEngine, VIEWER_GLOBALS } from "../src/semantic-bundle.js";
 import { convertSource, serverConverts, typeName, FORMATS } from "../../shared/convert/index.js";
 import { csvFields } from "../../shared/convert/csv.js";
+import { convertPlantUml } from "../../shared/convert/plantuml.js";
 
 // Mermaid, PlantUML and draw.io CSV converted on the server (shared/convert):
 // editable draw.io cells, laid out and styled, syntax errors with their line
@@ -1311,4 +1312,142 @@ test("PlantUML lines made of the marks of arrows, notes and actions are read in 
   }
 
   assert.ok(Date.now() - start < 30000, String(Date.now() - start));
+});
+
+/**
+ * The participants of a PlantUML sequence diagram, its messages, notes and
+ * refs as `from > to : text`, and its warnings.
+ */
+function sequenceOf(...lines)
+{
+  const r = convertPlantUml("@startuml\n" + lines.join("\n") + "\n@enduml");
+
+  assert.ok(r.sequence != null, lines.join(" / ") + ": " + JSON.stringify(r));
+
+  return {
+    names: r.sequence.participants.map(function(p) { return p.label; }),
+    texts: r.sequence.events.filter(function(e) { return ["message", "note", "ref"].includes(e.type); }).map(function(e)
+    {
+      return (e.type === "message" ? e.from + " > " + e.to + " : " + e.label : e.type + " " + e.ids.join(" + ") + " : " +
+        (e.type === "note" ? e.text : e.label));
+    }),
+    events: r.sequence.events,
+    warnings: r.warnings
+  };
+}
+
+test("a quote on the header's line of a Mermaid flowchart that starts no label takes no line with quotes after it", async function()
+{
+  for (const header of ["flowchart TD; ", "flowchart TD\n"])
+  {
+    const r = await convertSource("mermaid", header + "A[27\" monitor] --> B\nB[\"reads OK\"] --> C[\"two\nlines\"]");
+
+    assert.equal(r.error, undefined);
+    assert.equal(r.stats.edges, 2);
+    assert.match(cell(r.xml, "A"), /value="27&quot; monitor"/);
+    assert.match(cell(r.xml, "C"), /value="two&lt;br&gt;lines"/);
+  }
+});
+
+test("a statement after a Mermaid autonumber and a semicolon is read", async function()
+{
+  assert.deepEqual(await messageLabels("mermaid", ["sequenceDiagram", "autonumber 7; A->>B: m1", "autonumber; autonumber 20 5; B->>A: m2",
+    "A->>B: m3"]), ["7. m1", "20. m2", "25. m3"]);
+
+  const r = await convertSource("mermaid", "sequenceDiagram\nautonumber 7; A->>B: one; two\nB->>A: three; four");
+
+  assert.equal(r.stats.edges, 2);
+  assert.match(r.xml, /value="7\. one; two"/);
+  assert.match(r.xml, /value="8\. three; four"/);
+});
+
+test("a Markdown code span with more than one backtick keeps its asterisks", async function()
+{
+  const text = async function(s)
+  {
+    return /value="(x [^"]*)"/.exec((await convertSource("mermaid", "sequenceDiagram\nA->>B: \"`" + s + "`\"")).xml)[1];
+  };
+
+  assert.equal(await text("x ``*literal*`` *em*"), "x ``*literal*`` em");
+  assert.equal(await text("x ``a ` *b*`` *em*"), "x ``a ` *b*`` em");
+  // no run of two ends it: no code
+  assert.equal(await text("x ``*em* y"), "x ``em y");
+});
+
+test("PlantUML names in quotes may hold a colon in messages, notes and refs", function()
+{
+  const r = sequenceOf("A -[#red]> \"B: East\" : hello: you", "\"B: East\" -> A : back", "note over \"B: East\", A : text: \"x: y\"",
+    "note left of \"C: #1, 2\"", "several lines", "end note", "ref over \"B: East\", A : see", "ref over A, \"B: East\"", "more", "end ref");
+
+  assert.deepEqual(r.names, ["A", "B: East", "C: #1, 2"]);
+  assert.deepEqual(r.texts, ["A > B: East : hello: you", "B: East > A : back", "note B: East + A : text: \"x: y\"",
+    "note C: #1, 2 : several lines", "ref B: East + A : see", "ref A + B: East : more"]);
+  assert.deepEqual(r.warnings, []);
+  // a quote inside a name or a text pairs with none
+  assert.deepEqual(sequenceOf("A -> B : 5\" : 6\"", "note over A : 5\" : 6\"").texts, ["A > B : 5\" : 6\"", "note A : 5\" : 6\""]);
+});
+
+test("a PlantUML alias in quotes is the participant its messages name", function()
+{
+  const r = sequenceOf("participant \"Service display\" as \"WebService\"", "\"WebService\" -> Api : x", "WebService -> Api : y",
+    "create participant \"New one\" as \"N 1\"", "Api -> \"N 1\" : z", "activate \"N 1\"");
+
+  assert.deepEqual(r.names, ["Service display", "Api", "New one"]);
+  assert.deepEqual(r.texts, ["WebService > Api : x", "WebService > Api : y", "Api > N 1 : z"]);
+});
+
+test("a PlantUML participant called \"?\", \"[\" or \"]\" in quotes is no edge of the diagram", function()
+{
+  const r = sequenceOf("\"?\" ->] : out", "\"[\" -> \"]\" : m", "A -> \"?\" : in", "? -> A : edge");
+
+  assert.deepEqual(r.names, ["?", "[", "]", "A"]);
+  assert.deepEqual(r.texts, ["? > ] : out", "\"[\" > \"]\" : m", "A > ? : in", "[ > A : edge"]);
+});
+
+test("a PlantUML diagram of one message with a cross or a circle is a sequence diagram", function()
+{
+  for (const [line, text] of [["Web-Service-x Api : lost", "Web-Service > Api : lost"], ["Web-Service-o Api : m", "Web-Service > Api : m"],
+    ["A -x B : A ||--|| B", "A > B : A ||--|| B"], ["A x- B : m", "B > A : m"], ["A -[#red]x B : m", "A > B : m"], ["A -x? : m", "A > ] : m"]])
+  {
+    assert.deepEqual(sequenceOf(line).texts, [text], line);
+  }
+
+  // an aggregation, and a note on a name that ends so
+  assert.equal(convertPlantUml("@startuml\nA --o B\n@enduml").type, "class");
+  assert.deepEqual(sequenceOf("A -> B : m", "note left of Box-o", "class X", "end note").texts, ["A > B : m", "note Box-o : class X"]);
+});
+
+test("the marks after a PlantUML message's receiver are no link of a class diagram", function()
+{
+  for (const end of ["-- : reply", "--", "-- #red : reply", "--++ : reply"])
+  {
+    const r = sequenceOf("Api -> Web-Studio" + end);
+
+    assert.deepEqual(r.names, ["Api", "Web-Studio"], end);
+    assert.equal(r.events[0].deactivate, true, end);
+  }
+
+  assert.equal(convertPlantUml("@startuml\nStudio o-- Room : has\n@enduml").type, "class");
+});
+
+test("a PlantUML setting of a stereotype is no message, and a message from a name like a setting is none", function()
+{
+  for (const line of ["hide <<-internal>>", "show <<-internal-only>>", "hide << -x >> circle"])
+  {
+    const r = sequenceOf("A -> B : m", line);
+
+    assert.deepEqual(r.names, ["A", "B"], line);
+    assert.match(r.warnings.join(), /Not drawn: (hide|show)/, line);
+  }
+
+  const r = sequenceOf("A -> B : m", "Legend -x Api : lost", "Legend -> Api ++ -- : get", "Hide <<- B : back", "Show <<-[#red]- B : red");
+
+  assert.deepEqual(r.texts, ["A > B : m", "Legend > Api : lost", "Legend > Api : get", "B > Hide : back", "B > Show : red"]);
+  assert.deepEqual(r.warnings, []);
+});
+
+test("PlantUML names with hyphens are read alike at both ends of a message, also in front of a cross to the edge", function()
+{
+  assert.deepEqual(sequenceOf("Web-.Service -> Api : m", "Api -> Web-.Service : n", "Web-.Service-x? : lost", "Web-Service-o? : out").texts,
+    ["Web-.Service > Api : m", "Api > Web-.Service : n", "Web-.Service > ] : lost", "Web-Service > ] : out"]);
 });

@@ -63,8 +63,9 @@ const ERR = "Mermaid";
  * on a line from `quoteFrom` on (the label keeps it as a new line). Quotes
  * open a label only where Mermaid reads a string: not in a `%%` comment or
  * directive, nor in an accessibility line (`accTitle:`, `accDescr`), and a
- * quote still open at the end of the text opened none, so the lines after
- * it are read as lines of their own (`27" monitor`). In text still
+ * quote right after a letter or digit (`27" monitor`) or still open at the
+ * end of the text opened none, so the lines after it are read as lines of
+ * their own. In text still
  * streaming in (`partial`) such a quote is a label still being written.
  *
  * @param {string} text
@@ -97,6 +98,8 @@ function logicalLines(text, quoteFrom, partial)
 // directive, an accessibility line
 const PLAIN_LINE = /^[ \t]*(%%|acc(Title|Descr)[ \t]*:)/;
 const ACC_BLOCK = /^[ \t]*accDescr[ \t]*\{/;
+// Right after one of these no quoted label starts
+const WORD_CHAR = /[\p{L}\p{N}]/u;
 
 /**
  * logicalLines' scan, with the quotes at the indices in `stray` read as
@@ -187,6 +190,12 @@ function scanLines(text, quoteFrom, stray)
     }
     else if (c === "\"")
     {
+      if (!quote && i > 0 && WORD_CHAR.test(text[i - 1]))
+      {
+        cur += c;
+        continue;
+      }
+
       quote = !quote;
       opened = quote ? i : -1;
     }
@@ -1768,6 +1777,48 @@ const TWO_STARS = /\*\*([^\s*](?:[^*]*[^\s*])?)\*\*/g;
 const UNDERSCORES = /(?<![\p{L}\p{N}_])(_{1,3})([^\s_](?:(?:[^_]|(?<=[\p{L}\p{N}])_(?=[\p{L}\p{N}]))*[^\s_])?)\1(?![\p{L}\p{N}_])/gu;
 
 /**
+ * A Markdown text with its code spans changed by `f`. A span ends at the next
+ * run of as many backticks as it starts with. A length that found no end once
+ * finds none later, so a long text is read once.
+ *
+ * @param {string} text
+ * @param {function(string): string} f
+ * @returns {string}
+ */
+function mapCodeSpans(text, f)
+{
+  const runs = Array.from(text.matchAll(/`+/g));
+  const unclosed = new Set();
+  let result = "";
+  let at = 0;
+
+  for (let i = 0; i < runs.length; i++)
+  {
+    const length = runs[i][0].length;
+    let j = unclosed.has(length) ? runs.length : i + 1;
+
+    while (j < runs.length && runs[j][0].length !== length)
+    {
+      j++;
+    }
+
+    if (j === runs.length)
+    {
+      unclosed.add(length);
+      continue;
+    }
+
+    const end = runs[j].index + length;
+
+    result += text.substring(at, runs[i].index) + f(text.substring(runs[i].index, end));
+    at = end;
+    i = j;
+  }
+
+  return result + text.substring(at);
+}
+
+/**
  * The text of a Markdown string without its emphasis marks. What is in a code
  * span (`` `__init__` ``) or escaped (`\*`) keeps them.
  *
@@ -1777,8 +1828,8 @@ const UNDERSCORES = /(?<![\p{L}\p{N}_])(_{1,3})([^\s_](?:(?:[^_]|(?<=[\p{L}\p{N}
 function withoutEmphasis(text)
 {
   const hide = function(s) { return s.replace(/\*/g, "\u0001").replace(/_/g, "\u0002"); };
-  const s = text.replace(/[\u0001\u0002]/g, " ")
-    .replace(/`[^`]*`|\\([*_])/g, function(all, mark) { return hide(mark != null ? mark : all); })
+  const s = mapCodeSpans(text.replace(/[\u0001\u0002]/g, " "), hide)
+    .replace(/\\([*_])/g, function(all, mark) { return hide(mark); })
     .replace(STARS, "$1").replace(TWO_STARS, "$1").replace(STARS, "$1")
     .replace(UNDERSCORES, "$2").replace(UNDERSCORES, "$2");
 
@@ -1802,6 +1853,9 @@ function sequenceText(text, quoted)
 
   return plainLabel(s, { markdown: false });
 }
+
+// `autonumber` lines that end with a `;`, which a statement may follow
+const AUTONUMBER_ENDS = /^(?:\s*autonumber(?:[ \t]+[\w.]+)*[ \t]*;)+/;
 
 // autonumber [start [step]] | off, and a comment
 const AUTONUMBER = /^autonumber(?:\s+(off)|\s+(\d+(?:\.\d+)?|\.\d+)(?:\s+(\d+(?:\.\d+)?|\.\d+))?)?\s*(?:(?:;|#|%%).*)?$/;
@@ -1831,7 +1885,10 @@ export function parseSequence(head)
   const list = statements(head.body.map(function(l)
   {
     // a message's text may hold `;`, which statements() would split
-    return { text: l.text.replace(/;/g, "\u0000"), line: l.line, joins: l.joins };
+    const ends = AUTONUMBER_ENDS.exec(l.text);
+    const from = ends != null ? ends[0].length : 0;
+
+    return { text: l.text.substring(0, from) + l.text.substring(from).replace(/;/g, "\u0000"), line: l.line, joins: l.joins };
   })).map(function(st)
   {
     return { text: st.text.replace(/\u0000/g, ";"), line: st.line, raw: st.raw.replace(/\u0000/g, ";"), added: st.added };
