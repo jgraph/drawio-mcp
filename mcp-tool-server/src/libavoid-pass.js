@@ -393,6 +393,7 @@ function routeGraph(graph, Routing, Avoid, shared)
   var today = null;
   var drawn = null;
   var drawScene = null;
+  var world = null;
 
   // What the page shows with these routes. Null where that takes too long or
   // can't be told: today's routes then stay.
@@ -408,7 +409,10 @@ function routeGraph(graph, Routing, Avoid, shared)
           Object.assign({}, v, Routing.obstacleBounds(v)) : v;
       }), cells, shared.blockWidth);
 
-      return drawScene(edges, routes);
+      // The connection points of a turned or flipped shape where it is drawn
+      world = world || ((typeof Routing.toWorldFrame === "function") ? Routing.toWorldFrame(vertices, edges).edges : edges);
+
+      return drawScene(world, routes);
     }
     catch (e)
     {

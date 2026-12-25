@@ -39,6 +39,9 @@ export function createRouteChoice()
   var MAX_SOLVES = 40;
   var EDGE_SOLVES = 1600;
   var MAX_MS = 1000;
+  // The comparisons one measurement of a scene may take (work), about half a
+  // second: a scene has the lines of edges that aren't routed too.
+  var MAX_WORK = 3000000;
   // How much longer the lines of the second routing may be in total.
   var LENGTH_TOLERANCE = 1.02;
 
@@ -281,12 +284,8 @@ export function createRouteChoice()
 
       for (var o = 0; o < lines.length; o++)
       {
-        if (lines[o] === line)
-        {
-          continue;
-        }
-
-        for (var s = 1; s < lines[o].points.length; s++)
+        // (its own line is under a label, the line's other labels aren't)
+        for (var s = 1; lines[o] !== line && s < lines[o].points.length; s++)
         {
           if (inside(lines[o].points[s - 1], lines[o].points[s], label, -2) > 1)
           {
@@ -296,7 +295,7 @@ export function createRouteChoice()
 
         for (var l = 0; l < lines[o].labels.length; l++)
         {
-          if (overlap(label, lines[o].labels[l]))
+          if (lines[o].labels[l] !== label && overlap(label, lines[o].labels[l]))
           {
             return true;
           }
@@ -315,6 +314,23 @@ export function createRouteChoice()
     }
 
     return m;
+  }
+
+  /**
+   * How many comparisons `measure` makes for a scene: every segment with every
+   * other and with every shape, every label with all of them.
+   */
+  function work(scene)
+  {
+    var segments = 0, labels = 0;
+
+    for (var i = 0; i < scene.lines.length; i++)
+    {
+      segments += Math.max(0, scene.lines[i].points.length - 1);
+      labels += (scene.lines[i].labels || []).length;
+    }
+
+    return segments * segments / 2 + segments * scene.boxes.length + labels * (segments + scene.boxes.length + labels);
   }
 
   /**
@@ -517,7 +533,7 @@ export function createRouteChoice()
     var start = now();
     var scene = draw(null);
 
-    if (scene == null || edges.length > MAX_EDGES)
+    if (scene == null || edges.length > MAX_EDGES || work(scene) > MAX_WORK)
     {
       return { pins: null, today: null, chosen: null, solves: 1 };
     }
