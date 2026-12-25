@@ -1359,6 +1359,25 @@ test("a statement after a Mermaid autonumber and a semicolon is read", async fun
   assert.equal(r.stats.edges, 2);
   assert.match(r.xml, /value="7\. one; two"/);
   assert.match(r.xml, /value="8\. three; four"/);
+
+  // a comment there ends the line, as at its start
+  for (const comment of ["%% from 20", "# from 20", "# from 20; A->>B: no", "accTitle: from 20", "accDescr { from 20 }"])
+  {
+    for (const line of ["autonumber 20 5; " + comment, "autonumber; autonumber 20 5;" + comment])
+    {
+      assert.deepEqual(await messageLabels("mermaid", ["sequenceDiagram", line, "A->>B: m1"]), ["20. m1"], line);
+      assert.equal((await convertSource("mermaid", "sequenceDiagram\n" + line + "\nA->>B: m1")).stats.nodes, 2, line);
+    }
+  }
+
+  // so does an empty statement
+  for (const line of ["autonumber 20 5;;", "autonumber 20 5; ;", "autonumber 20 5; ; %% from 20"])
+  {
+    assert.deepEqual(await messageLabels("mermaid", ["sequenceDiagram", line, "A->>B: m1"]), ["20. m1"], line);
+  }
+
+  assert.deepEqual(await messageLabels("mermaid", ["sequenceDiagram", "autonumber 7;; A->>B: m1"]), ["7. m1"]);
+  assert.match((await convertSource("mermaid", "sequenceDiagram\nautonumber 7; hello world\nA->>B: x")).error, /line 2 \(`hello world`\)/);
 });
 
 test("a Markdown code span with more than one backtick keeps its asterisks", async function()

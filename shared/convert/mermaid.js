@@ -1855,7 +1855,7 @@ function sequenceText(text, quoted)
 }
 
 // `autonumber` lines that end with a `;`, which a statement may follow
-const AUTONUMBER_ENDS = /^(?:\s*autonumber(?:[ \t]+[\w.]+)*[ \t]*;)+/;
+const AUTONUMBER_ENDS = /^(?:\s*autonumber(?:[ \t]+[\w.]+)*[ \t;]*;)+/;
 
 // autonumber [start [step]] | off, and a comment
 const AUTONUMBER = /^autonumber(?:\s+(off)|\s+(\d+(?:\.\d+)?|\.\d+)(?:\s+(\d+(?:\.\d+)?|\.\d+))?)?\s*(?:(?:;|#|%%).*)?$/;
@@ -1882,13 +1882,16 @@ export function parseSequence(head)
   let step = 1;
   let numbered = false;
   let pendingCreate = null;
-  const list = statements(head.body.map(function(l)
+  const list = statements(head.body.flatMap(function(l)
   {
     // a message's text may hold `;`, which statements() would split
     const ends = AUTONUMBER_ENDS.exec(l.text);
     const from = ends != null ? ends[0].length : 0;
+    // what follows an `autonumber …;` is read as a line of its own, whose
+    // spaces keep the places of its joins
+    const rest = { text: " ".repeat(from) + l.text.substring(from).replace(/;/g, "\u0000"), line: l.line, joins: l.joins };
 
-    return { text: l.text.substring(0, from) + l.text.substring(from).replace(/;/g, "\u0000"), line: l.line, joins: l.joins };
+    return ends != null ? [{ text: ends[0], line: l.line }, rest] : [rest];
   })).map(function(st)
   {
     return { text: st.text.replace(/\u0000/g, ";"), line: st.line, raw: st.raw.replace(/\u0000/g, ";"), added: st.added };
@@ -1933,6 +1936,12 @@ export function parseSequence(head)
   {
     const s = st.text;
     let m;
+
+    // a comment in Mermaid, as `%%` is
+    if (s.startsWith("#"))
+    {
+      continue;
+    }
 
     if ((m = /^title\s*:?\s*(.*)$/.exec(s)) != null)
     {
