@@ -1,21 +1,22 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import { buildHtml, processMermaidBundle } from "../src/shared.js";
 import { LIBAVOID_FILES } from "../src/libavoid-versions.js";
+import { CDN, MERMAID_FILE, VIEWER_FILE, startMirror } from "../test-support/viewer-mirror.js";
 
 // Swimlane edges routed around the shapes: drawio-mermaid routes the edges of
 // a swimlane-beta diagram with libavoid when the page has it and not the
 // editor's own router (globalThis.Avoid and AvoidRouting, draw.io's
 // js/libavoid-js/libavoid.min.js and libavoid-routing.js). The plugins'
 // scripts/mermaid-to-drawio.js loads both from the CDN, as the app server's
-// viewer does. Converted through a local mirror of viewer.diagrams.net/js/,
-// which logs what the script loads and can leave libavoid out or send it late:
+// viewer does. Converted through a local mirror of viewer.diagrams.net/js/
+// (test-support/viewer-mirror.js), which logs what the script loads and can
+// leave libavoid out or send it late:
 // then the diagram converts as before, its edges as the layout drew them, and
 // a late libavoid never runs in the page.
 //
@@ -30,10 +31,6 @@ import { LIBAVOID_FILES } from "../src/libavoid-versions.js";
 
 const require = createRequire(import.meta.url);
 const converter = require("../../plugins/claude-code/skills/drawio/scripts/mermaid-to-drawio.js");
-
-const CDN = "https://viewer.diagrams.net/js/";
-const VIEWER_FILE = "viewer-static.min.js";
-const MERMAID_FILE = "mermaid/drawio-mermaid.min.js";
 
 // The files the app server's viewer loads, in its order
 const ROUTER_FILES = LIBAVOID_FILES.map(function(file)
@@ -73,100 +70,6 @@ const APP_STUB = "var App = function() {};" +
   "App.prototype.getHostVersion = function() { return null; };" +
   "App.prototype.sendSizeChanged = function() { return Promise.resolve(); };" +
   "App.prototype.updateModelContext = function() { return Promise.resolve(); };";
-
-// A mirror of the CDN's js/ folder on 127.0.0.1. It logs every file asked
-// for, keeps the CDN's answers for the next run, serves mermaidJs as the
-// drawio-mermaid bundle when given, answers 404 for libavoid while
-// withoutRouter is set and sends it routerDelay ms late. sent logs the files
-// it has answered, pending counts those it has yet to answer.
-function startMirror(mermaidJs)
-{
-  var cache = Object.create(null);
-  var mirror = { log: [], sent: [], pending: 0, status: Object.create(null), withoutRouter: false,
-    routerDelay: 0, mermaidJs: null };
-
-  function upstream(file)
-  {
-    if (cache[file] == null)
-    {
-      cache[file] = fetch(CDN + file).then(async function(res)
-      {
-        return { status: res.status, type: res.headers.get("content-type"),
-          body: Buffer.from(await res.arrayBuffer()) };
-      });
-    }
-
-    return cache[file];
-  }
-
-  var server = http.createServer(function(req, res)
-  {
-    var file = new URL(req.url, "http://mirror/").pathname.replace(/^\/+/, "");
-    var answer;
-
-    mirror.log.push(file);
-    mirror.pending++;
-
-    if (mirror.withoutRouter && file.indexOf("libavoid-js/") === 0)
-    {
-      answer = Promise.resolve({ status: 404, body: Buffer.alloc(0) });
-    }
-    else if (file === MERMAID_FILE && mermaidJs != null)
-    {
-      answer = Promise.resolve({ status: 200, body: Buffer.from(mermaidJs) });
-    }
-    else
-    {
-      answer = upstream(file);
-    }
-
-    if (mirror.routerDelay > 0 && file.indexOf("libavoid-js/") === 0)
-    {
-      var delay = mirror.routerDelay;
-
-      answer = answer.then(function(a)
-      {
-        return new Promise(function(resolve) { setTimeout(function() { resolve(a); }, delay); });
-      });
-    }
-
-    answer.then(function(a)
-    {
-      mirror.status[file] = a.status;
-      mirror.sent.push(file);
-      mirror.pending--;
-
-      if (file === MERMAID_FILE && a.status === 200)
-      {
-        mirror.mermaidJs = a.body.toString("utf8");
-      }
-
-      res.writeHead(a.status, { "Content-Type": a.type || "text/javascript; charset=utf-8",
-        "Access-Control-Allow-Origin": "*" });
-      res.end(a.body);
-    }, function(e)
-    {
-      mirror.pending--;
-      res.writeHead(502, { "Content-Type": "text/plain" });
-      res.end(e.message);
-    });
-  });
-
-  return new Promise(function(resolve)
-  {
-    server.listen(0, "127.0.0.1", function()
-    {
-      mirror.base = "http://127.0.0.1:" + server.address().port + "/";
-      mirror.close = function()
-      {
-        server.closeAllConnections();
-
-        return new Promise(function(done) { server.close(done); });
-      };
-      resolve(mirror);
-    });
-  });
-}
 
 // Opens a page, retried without the sandbox where Chrome can't start it
 async function openPage(browser, url)
@@ -274,6 +177,11 @@ function viewerConvert(text)
     }
   }).then(function()
   {
+    if (typeof Graph === "undefined")
+    {
+      throw new Error("The draw.io viewer did not load in the app's page");
+    }
+
     if (typeof convertMermaidToXml !== "function" || typeof mxMermaidToDrawio === "undefined")
     {
       return { error: "the viewer's converter did not load" };
@@ -447,7 +355,7 @@ async function convertAll()
 
   var mermaidJs = process.env.MERMAID_PATH ?
     processMermaidBundle(fs.readFileSync(path.resolve(process.env.MERMAID_PATH), "utf-8")) : null;
-  var mirror = await startMirror(mermaidJs);
+  var mirror = await startMirror({ mermaidJs: mermaidJs });
   var dir = fs.mkdtempSync(path.join(os.tmpdir(), "mermaid-swimlane-"));
 
   try
@@ -461,9 +369,13 @@ async function convertAll()
     var plainLog;
     var late;
     var loader;
+    var html;
 
     try
     {
+      // All files are there before a page asks for them
+      html = await mirror.localize(buildHtml(APP_STUB, "", mermaidJs, {}));
+
       // The swimlane diagram after one that doesn't use libavoid: the run
       // loads it all the same
       routed = (await converter.convertMermaid([FLOWCHART, SWIMLANE],
@@ -493,8 +405,7 @@ async function convertAll()
 
     // The app server's viewer, from the HTML the server serves, with the
     // same drawio-mermaid; then where draw.io draws the three results
-    fs.writeFileSync(path.join(dir, "viewer.html"),
-      buildHtml(APP_STUB, "", mermaidJs, {}));
+    fs.writeFileSync(path.join(dir, "viewer.html"), html);
 
     var page = await openPage(browser, pathToFileURL(path.join(dir, "viewer.html")).href);
 

@@ -6,6 +6,7 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { buildHtml } from "../src/shared.js";
+import { startMirror } from "../test-support/viewer-mirror.js";
 
 // "Open in draw.io" goes through the host (ui/open-link), which can refuse:
 // Claude answers isError when the user dismisses its "Open external link"
@@ -16,7 +17,8 @@ import { buildHtml } from "../src/shared.js";
 // Edge or Chromium with an SDK stand-in whose ui/open-link answers as the
 // test says, and clicks with the browser's own mouse.
 //
-// Needs a browser and the network (the viewer comes from viewer.diagrams.net):
+// Needs a browser and the network (the viewer comes from viewer.diagrams.net,
+// through the local mirror of test-support/viewer-mirror.js):
 // without a browser (CHROME_PATH, or the usual install paths) or with
 // DRAWIO_TEST_BROWSER=off the test is skipped, and so it is when the viewer
 // can't be loaded. OPEN_LINK_SCREENSHOTS=<dir> keeps a picture of the fallback,
@@ -245,7 +247,20 @@ async function run()
     return { skip: "no Chrome, Edge or Chromium found (set CHROME_PATH)" };
   }
 
-  var viewer = buildHtml(APP_STUB, pakoDeflateJs(), null, {});
+  var mirror = await startMirror();
+  var viewer;
+
+  try
+  {
+    viewer = await mirror.localize(buildHtml(APP_STUB, pakoDeflateJs(), null, {}));
+  }
+  catch (e)
+  {
+    await mirror.close();
+
+    return { skip: "the viewer could not be loaded: " + e.message };
+  }
+
   var server = http.createServer(function(req, res)
   {
     res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
@@ -420,6 +435,7 @@ async function run()
   {
     await cdp.close();
     server.close();
+    await mirror.close();
   }
 }
 
