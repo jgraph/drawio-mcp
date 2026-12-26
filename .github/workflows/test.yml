@@ -78,7 +78,7 @@ jobs:
         run: npm ci
 
       # The app server's browser tests use the runner's Google Chrome and load
-      # the draw.io viewer from viewer.diagrams.net.
+      # the draw.io viewer from viewer.diagrams.net, through a local mirror.
       - name: Test
         run: npm test
         env:

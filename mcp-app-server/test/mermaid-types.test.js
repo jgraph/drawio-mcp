@@ -6,6 +6,7 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import { buildHtml } from "../src/shared.js";
+import { startMirror } from "../test-support/viewer-mirror.js";
 import { transformPages } from "../../shared/mx-xml.js";
 
 // Mermaid in, editable draw.io out: every Mermaid diagram type draw.io
@@ -20,7 +21,9 @@ import { transformPages } from "../../shared/mx-xml.js";
 // written down per type as the most it may leave undone, so a regression
 // fails and a fix upstream passes.
 //
-// Needs a browser and the network: without a browser (CHROME_PATH, or the
+// Needs a browser and the network (draw.io's files come from
+// viewer.diagrams.net, through the local mirror of
+// test-support/viewer-mirror.js): without a browser (CHROME_PATH, or the
 // usual install paths) or with DRAWIO_TEST_BROWSER=off the tests are skipped,
 // and so they are when the converter can't be loaded. MERMAID_TYPES_REPORT=
 // <file> writes what was found per type as JSON.
@@ -517,15 +520,19 @@ async function convertAll()
   var examples = referenceExamples();
   var dir = fs.mkdtempSync(path.join(os.tmpdir(), "mermaid-types-"));
   var htmlFile = path.join(dir, "viewer.html");
+  var mirror = await startMirror();
 
   try
   {
     // The plugins' converter: the desktop CLI's conversion
     var plugin;
+    var html;
 
     try
     {
-      plugin = await converter.convertMermaid(texts.concat(examples), { browser: browser });
+      html = await mirror.localize(buildHtml(APP_STUB, "", null, {}));
+      plugin = await converter.convertMermaid(texts.concat(examples), { browser: browser,
+        bundleBase: mirror.base });
     }
     catch (e)
     {
@@ -533,7 +540,7 @@ async function convertAll()
     }
 
     // The app server's viewer, from the HTML the server serves
-    fs.writeFileSync(htmlFile, buildHtml(APP_STUB, "", null, {}));
+    fs.writeFileSync(htmlFile, html);
 
     var cdp = converter.launch(browser);
     var viewer;
@@ -582,6 +589,7 @@ async function convertAll()
   }
   finally
   {
+    await mirror.close();
     fs.rmSync(dir, { recursive: true, force: true });
   }
 }

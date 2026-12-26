@@ -4,6 +4,7 @@ import vm from "node:vm";
 import http from "node:http";
 import { createRequire } from "node:module";
 import { buildHtml } from "../src/shared.js";
+import { startMirror } from "../test-support/viewer-mirror.js";
 import { createRouteChoice } from "../../shared/route-choice.js";
 
 // The routing pass (routing: "libavoid") routes twice, as before and with a
@@ -13,7 +14,8 @@ import { createRouteChoice } from "../../shared/route-choice.js";
 // diagram is routed with the choice and once more with the first routing only,
 // and both are measured.
 //
-// Needs a browser and the network (the viewer comes from viewer.diagrams.net):
+// Needs a browser and the network (the viewer comes from viewer.diagrams.net,
+// through the local mirror of test-support/viewer-mirror.js):
 // without a browser (CHROME_PATH, or the usual install paths) or with
 // DRAWIO_TEST_BROWSER=off the test is skipped, and so it is when the viewer
 // can't be loaded; an app that doesn't start in a loaded page fails it.
@@ -278,7 +280,20 @@ async function run()
     return { skip: "no Chrome, Edge or Chromium found (set CHROME_PATH)" };
   }
 
-  const viewer = buildHtml(APP_STUB, "", null, {});
+  const mirror = await startMirror();
+  let viewer;
+
+  try
+  {
+    viewer = await mirror.localize(buildHtml(APP_STUB, "", null, {}));
+  }
+  catch (e)
+  {
+    await mirror.close();
+
+    return { skip: "the viewer could not be loaded: " + e.message };
+  }
+
   const server = http.createServer(function(req, res)
   {
     res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
@@ -355,6 +370,7 @@ async function run()
   {
     await cdp.close();
     server.close();
+    await mirror.close();
   }
 }
 
