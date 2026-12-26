@@ -1438,7 +1438,8 @@ test("a PlantUML diagram of one message with a cross or a circle is a sequence d
 
 test("the marks after a PlantUML message's receiver are no link of a class diagram", function()
 {
-  for (const end of ["-- : reply", "--", "-- #red : reply", "--++ : reply"])
+  for (const end of ["-- : reply", "--", "-- #red : reply", "--++ : reply", "--  #red : reply", "--  ++ : reply", "--   #red  ++  #blue : reply",
+    "--#FF0000/white : reply"])
   {
     const r = sequenceOf("Api -> Web-Studio" + end);
 
@@ -1463,6 +1464,20 @@ test("a PlantUML setting of a stereotype is no message, and a message from a nam
 
   assert.deepEqual(r.texts, ["A > B : m", "Legend > Api : lost", "Legend > Api : get", "B > Hide : back", "B > Show : red"]);
   assert.deepEqual(r.warnings, []);
+
+  // the same without a text, alone or not
+  for (const [line, text] of [["Legend -x Api", "Legend > Api : "], ["Header -[#red]o Api", "Header > Api : "],
+    ["Title x- Api ++", "Api > Title : "]])
+  {
+    assert.deepEqual(sequenceOf(line).texts, [text], line);
+    assert.deepEqual(sequenceOf("A -> B : m", line).texts, ["A > B : m", text], line);
+  }
+
+  // and texts that start with a dash stay settings
+  for (const line of ["legend - x Api", "header -x see the Api", "caption - Api", "header - x"])
+  {
+    assert.deepEqual(sequenceOf("A -> B : m", line).names, ["A", "B"], line);
+  }
 });
 
 test("PlantUML names with hyphens are read alike at both ends of a message, also in front of a cross to the edge", function()

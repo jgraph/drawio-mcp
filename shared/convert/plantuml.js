@@ -378,8 +378,17 @@ const COLORED_ARROW = /-\[[^\[\]]*\][>\\/]/;
 // `Api x- Web`
 const CROSS_ARROW = /^(?:""|[^\s:"-]+)(?:\s*-(?:\[[^\]]*\])?[ox](?=[\s:?\]]|$)|\s+[ox]-(?=\s))/;
 
+// A mark after a message's receiver with its color, which ends at the next mark
+const MARK = "(?:\\+\\+|--|\\*\\*|!!)(?:\\s*#(?:(?!\\+\\+|--|\\*\\*|!!)\\S)+)?\\s*";
+
 // The marks and colors after a message's receiver (`Studio-- : reply`)
-const RECEIVER_MARKS = /(?:(?:\+\+|--|\*\*|!!)\s?(?:#\w+\s?)?){1,4}$/;
+const RECEIVER_MARKS = new RegExp("(?:" + MARK + "){1,4}$");
+
+// A message's receiver and its marks, or a color alone, apart from it. One
+// dash inside the receiver's name is part of it, as in the sender's
+// (HYPHEN_NAME).
+const RECEIVER = new RegExp("^(\".*?\"|(?:[^\\s+\\-*!]+(?:-(?=[^\\s<>|*#{}+^\\\\/\\-:\"()[\\]])[^\\s+\\-*!]+)*)?)" +
+  "(?:\\s+#\\S+\\s*|\\s*((?:" + MARK + ")*))$", "u");
 
 /**
  * Whether a text has the pair of characters that makes an arrow (`->`, `.>`,
@@ -954,8 +963,8 @@ function parseSequence(lines, partial)
     let m;
 
     const arrow = SETTING_LINK.test(s) ? ARROW.exec(s) : null;
-    // one with only a cross or a circle has a text (`Legend -x Api : lost`)
-    const message = arrow != null && (/[<>\\/]/.test(arrow[2]) || isMessage(arrow) && /:/.test(arrow[3]));
+    // one with only a cross or a circle needs no text either (`Legend -x Api`)
+    const message = arrow != null && isMessage(arrow);
     const skipped = message || s !== st.text ? -1 : skipSetting(lines, i, ignored);
 
     if (skipped >= 0)
@@ -1534,10 +1543,8 @@ function readMessage(m, st, idOf)
 
   // the receiver, then ++ (activate it), -- (deactivate the sender),
   // ** (create it), !! (destroy it), each with an optional color, or the
-  // color alone (the color of the activation `autoactivate on` makes), apart
-  // from the receiver; a color ends at the next mark. One dash inside
-  // the receiver's name is part of it, as in the sender's (HYPHEN_NAME).
-  const tail = /^(".*?"|(?:[^\s+\-*!]+(?:-(?=[^\s<>|*#{}+^\\/\-:"()[\]])[^\s+\-*!]+)*)?)(?:\s+#\S+\s*|\s*((?:(?:\+\+|--|\*\*|!!)(?:\s*#(?:(?!\+\+|--|\*\*|!!)\S)+)?\s*)*))$/u.exec(rest.trim());
+  // color alone (the color of the activation `autoactivate on` makes)
+  const tail = RECEIVER.exec(rest.trim());
 
   if (tail == null || (tail[1] === "" && !/[\])]$/.test(arrow) && !/^[\[?]/.test(rest.trim())))
   {

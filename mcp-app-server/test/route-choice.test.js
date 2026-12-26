@@ -367,6 +367,27 @@ test("a few edges to route among thousands of other lines, shapes or labels keep
   }
 });
 
+test("an attempt whose scene takes too long to measure isn't measured, and today's routing stays", function()
+{
+  let measured = 0;
+  const seen = [];
+  const long = line("long", null, null, Array.from({ length: 5000 }, function(o, i) { return [i * 5, i % 2 * 9 + 4000]; }));
+  const draw = fan(seen);
+  const result = choice.choose(edges(), function(pins)
+  {
+    const scene = draw(pins);
+
+    return (pins == null) ? scene : { lines: scene.lines.concat(long), boxes: scene.boxes,
+      get issues() { measured++; return 0; } };
+  }, { now: function() { return 0; } });
+
+  assert.ok(seen.length > 1, "it was tried");
+  assert.equal(measured, 0);
+  assert.equal(result.pins, null);
+  assert.equal(choice.fits(fan([])(null)), true);
+  assert.equal(choice.fits({ lines: [long], boxes: [] }), false);
+});
+
 test("the viewer gets the module as text: the factory needs nothing outside itself", function()
 {
   const make = new Function("return (" + createRouteChoice.toString() + ")();");

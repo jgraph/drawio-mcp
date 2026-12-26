@@ -24,10 +24,11 @@ name: Deploy App Server
 #                            Routes > Write on draw.io, for the routes in
 #                            wrangler.toml
 #
-# A production deploy that fails its smoke test is rolled back by the run. By
+# A production deploy that fails its smoke test is rolled back by the run, to
+# the version before or, where the traffic was split, to the same split. By
 # hand: `npx wrangler rollback --env ""` or in the Cloudflare dashboard
-# (Workers > drawio-mcp-app > Deployments). A run never replaces production with
-# a commit older than the live one.
+# (Workers > drawio-mcp-app > Deployments). A run replaces a live commit it
+# knows only with that commit or one that contains it.
 
 on:
   workflow_dispatch:
@@ -232,14 +233,15 @@ jobs:
         run: npm ci
 
       # Another run may have deployed since this one started; from here on none
-      # can, as this job has the concurrency group. A production that is down or
-      # has an unknown build doesn't keep its repair from going out.
+      # can, as this job has the concurrency group. The build is read on its own,
+      # so that a production that fails its smoke test still says it; one that
+      # is down or has an unknown build doesn't keep its repair from going out.
       - name: Check what production serves
         id: live
         run: |
-          live=$(node .github/scripts/smoke-app-server.mjs "$PRODUCTION_URL" 2>&1) || true
-          echo "Production: $live"
-          build=$(sed -nE 's/^Version .*, build ([0-9a-f]{7,40})(-dirty)?@.*/\1/p' <<< "$live")
+          live=$(node .github/scripts/smoke-app-server.mjs "$PRODUCTION_URL" --build) || live=""
+          echo "Production: build ${live:-unknown}"
+          build=$(sed -nE 's/^([0-9a-f]{7,40})(-dirty)?@.*/\1/p' <<< "$live")
           commit=""
 
           if [ -n "$build" ]; then
@@ -248,8 +250,8 @@ jobs:
 
           if [ -z "$commit" ]; then
             echo "::warning::The commit production serves is unknown, so it could not be compared with $GITHUB_SHA."
-          elif [ "$commit" != "$GITHUB_SHA" ] && git merge-base --is-ancestor "$GITHUB_SHA" "$commit"; then
-            echo "::error::Production serves $commit, which is newer than $GITHUB_SHA. Run this workflow again from main."
+          elif ! git merge-base --is-ancestor "$commit" "$GITHUB_SHA"; then
+            echo "::error::Production serves $commit, which $GITHUB_SHA doesn't contain: it is newer or from another branch. Run this workflow again from main."
             exit 1
           fi
 
@@ -268,10 +270,27 @@ jobs:
             exit 1
           fi
 
-          # the one version that is live, to go back to; empty where there is
-          # none or the traffic is split
-          previous=$(npx --no-install wrangler deployments status --json --env "" |
-            node -p 'const v = JSON.parse(fs.readFileSync(0, "utf8")).versions; v.length === 1 ? v[0].version_id : ""') || previous=""
+          # what is live, to go back to: each version with its share of the
+          # traffic, as "<id>@<percent> <id>@<percent>"; empty where nothing was
+          # deployed yet. Where it can't be read, nothing is replaced.
+          status="$RUNNER_TEMP/wrangler-status"
+
+          for attempt in 1 2 3; do
+            if npx --no-install wrangler deployments status --json --env "" > "$status" 2> "$status.err" &&
+              previous=$(node -p 'const v = JSON.parse(fs.readFileSync(process.argv[1], "utf8")).versions; if (!v.length || !v.every((e) => e.version_id && e.percentage >= 0)) throw new Error("no versions"); v.map((e) => e.version_id + "@" + e.percentage).join(" ")' "$status"); then
+              break
+            elif grep -qE 'has no deployments|code: 10007' "$status" "$status.err"; then
+              previous=""
+              break
+            elif [ "$attempt" = 3 ]; then
+              cat "$status" "$status.err"
+              echo "::error::What production runs now could not be read, so there would be nothing to go back to: nothing was deployed. Run this workflow again."
+              exit 1
+            fi
+
+            sleep 5
+          done
+
           echo "previous=$previous" >> "$GITHUB_OUTPUT"
 
           export WRANGLER_OUTPUT_FILE_PATH="$RUNNER_TEMP/wrangler-deploy.ndjson"
@@ -299,7 +318,7 @@ jobs:
           active=$(npx --no-install wrangler deployments status --json --env "" |
             node -p 'JSON.parse(fs.readFileSync(0, "utf8")).versions.map((v) => v.version_id).join(" ")') || active=""
 
-          if [ -z "$active" ] || [ -z "$DEPLOYED" ] || [ -z "$PREVIOUS" ] || [ "$PREVIOUS" = "$DEPLOYED" ]; then
+          if [ -z "$active" ] || [ -z "$DEPLOYED" ] || [ -z "$PREVIOUS" ] || [ "$PREVIOUS" = "$DEPLOYED@100" ]; then
             echo "::error::Production failed its smoke test and the version to go back to is unknown: roll back by hand, see the top of this workflow's file."
             exit 1
           elif [ "$active" != "$DEPLOYED" ]; then
@@ -307,7 +326,16 @@ jobs:
             exit 0
           fi
 
-          npx --no-install wrangler rollback "$PREVIOUS" --env "" --yes --message "Smoke test of ${GITHUB_SHA:0:7} failed"
+          message="Smoke test of ${GITHUB_SHA:0:7} failed"
+
+          if [[ "$PREVIOUS" == *" "* ]]; then
+            # split traffic: one argument for each version
+            read -ra split <<< "$PREVIOUS"
+            npx --no-install wrangler versions deploy "${split[@]}" --env "" --yes --message "$message"
+          else
+            npx --no-install wrangler rollback "${PREVIOUS%@*}" --env "" --yes --message "$message"
+          fi
+
           echo "### Production is back on version $PREVIOUS: $DEPLOYED failed its smoke test" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Summary

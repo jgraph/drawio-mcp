@@ -318,7 +318,8 @@ export function createRouteChoice()
 
   /**
    * How many comparisons `measure` makes for a scene: every segment with every
-   * other and with every shape, every label with all of them.
+   * other and with every shape, every label with all of them. Of the labels
+   * only their number counts, so it can be asked before they are placed.
    */
   function work(scene)
   {
@@ -331,6 +332,12 @@ export function createRouteChoice()
     }
 
     return segments * segments / 2 + segments * scene.boxes.length + labels * (segments + scene.boxes.length + labels);
+  }
+
+  /** Whether a scene is small enough to place its labels and to measure it. */
+  function fits(scene)
+  {
+    return work(scene) <= MAX_WORK;
   }
 
   /**
@@ -533,7 +540,7 @@ export function createRouteChoice()
     var start = now();
     var scene = draw(null);
 
-    if (scene == null || edges.length > MAX_EDGES || work(scene) > MAX_WORK)
+    if (scene == null || edges.length > MAX_EDGES || !fits(scene))
     {
       return { pins: null, today: null, chosen: null, solves: 1 };
     }
@@ -564,7 +571,7 @@ export function createRouteChoice()
         // Today's routing stands, a failed attempt changes nothing
       }
 
-      if (drawn == null)
+      if (drawn == null || !fits(drawn))
       {
         return false;
       }
@@ -627,5 +634,6 @@ export function createRouteChoice()
       chosen: (taken != null) ? taken.measured : today, solves: solves };
   }
 
-  return { choose: choose, straight: straight, measure: measure, accepts: accepts, simplify: simplify, maxEdges: MAX_EDGES };
+  return { choose: choose, straight: straight, measure: measure, accepts: accepts, simplify: simplify, fits: fits,
+    maxEdges: MAX_EDGES };
 }

@@ -73,6 +73,11 @@ jobs:
 
   publish:
     needs: check
+    # The group of the production job in deploy-app-server.yml: no deploy
+    # replaces the hosted server between its check and the publication
+    concurrency:
+      group: deploy-app-server-production
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment:
@@ -146,12 +151,19 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          url=$(node -p "require('./server.json').remotes[0].url")
+          urls=$(node -p "require('./server.json').remotes.map((r) => r.url).join('\n')")
 
-          if ! node ../.github/scripts/smoke-app-server.mjs "$url" --version "$VERSION" --attempts 3; then
-            echo "::error::$url doesn't serve $VERSION yet: deploy it to production first (Deploy App Server)."
+          if [ -z "$urls" ]; then
+            echo "::error::server.json lists no remote."
             exit 1
           fi
+
+          while IFS= read -r url; do
+            if ! node ../.github/scripts/smoke-app-server.mjs "$url" --version "$VERSION" --attempts 3 < /dev/null; then
+              echo "::error::$url doesn't serve $VERSION yet: deploy it to production first (Deploy App Server)."
+              exit 1
+            fi
+          done <<< "$urls"
 
       - name: Install mcp-publisher
         run: |
