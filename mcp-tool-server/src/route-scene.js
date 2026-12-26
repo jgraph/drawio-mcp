@@ -175,10 +175,12 @@ function atLabel(b, end, from)
  * @param {Array<{id: string, x: number, y: number, w: number, h: number}>} vertices - the shapes as drawn
  * @param {Object} cells - every cell by id
  * @param {function(string, number, boolean): number} blockWidth - the width of a text
+ * @param {function(Object): boolean} [fits] - whether a scene, its labels only counted, is small
+ *   enough to place them (`fits` of the route choice)
  * @returns {function(Array, Object): Object} the scene for the edges, as given to the router, and
- *   their routes
+ *   their routes; null for one that doesn't fit
  */
-export function createScene(graph, vertices, cells, blockWidth)
+export function createScene(graph, vertices, cells, blockWidth, fits)
 {
   var model = graph.getModel();
   var bounds = Object.create(null);
@@ -379,21 +381,34 @@ export function createScene(graph, vertices, cells, blockWidth)
   }
 
   // The line of an edge from a shape to itself, as mxEdgeStyle.Loop draws it:
-  // on the right of the shape, or on the side of its waypoint
-  function loopOf(edge, b, bends)
+  // on the side its style's direction says (west, the default, is the right of
+  // the shape), two segments away, or on the side of its waypoint
+  function loopOf(edge, b, bends, style)
   {
     var cx = b.x + b.w / 2, cy = b.y + b.h / 2;
 
     bends = bends.filter(function(q) { return !inside(b, q); });
 
-    var p = bends[0] || { x: b.x + b.w + 2 * LOOP, y: cy };
-
     if (bends.length < 2)
     {
-      var dx = Math.max(LOOP, Math.abs(cx - p.x)), dy = Math.max(LOOP, Math.abs(cy - p.y));
+      var p = bends[0];
+      var segment = number(style.segment, LOOP);
+      var upright = style.direction === "north" || style.direction === "south";
+      var dx = segment, dy = segment;
+      var beside = (p != null) ? p.x < b.x || p.x > b.x + b.w : !upright;
 
-      bends = (p.x < b.x || p.x > b.x + b.w) ? [{ x: p.x, y: cy - dy }, { x: p.x, y: cy + dy }] :
-        [{ x: cx - dx, y: p.y }, { x: cx + dx, y: p.y }];
+      if (p != null)
+      {
+        dx = Math.max(upright ? 0 : segment, Math.abs(cx - p.x));
+        dy = Math.max(segment, Math.abs(cy - p.y));
+      }
+      else
+      {
+        p = { x: (style.direction === "east") ? b.x - 2 * segment : b.x + b.w + 2 * segment,
+          y: (style.direction === "north") ? b.y - 2 * segment : b.y + b.h + 2 * segment };
+      }
+
+      bends = beside ? [{ x: p.x, y: cy - dy }, { x: p.x, y: cy + dy }] : [{ x: cx - dx, y: p.y }, { x: cx + dx, y: p.y }];
     }
 
     return lineOf(edge, b, b, bends);
@@ -425,7 +440,7 @@ export function createScene(graph, vertices, cells, blockWidth)
       {
         // (the points for loose ends don't count here)
         points = points.slice(1, -1).filter(Boolean);
-        points = (ends[0] === ends[1]) ? loopOf(given[id] || {}, ends[0], points) :
+        points = (ends[0] === ends[1]) ? loopOf(given[id] || {}, ends[0], points, styleOf(cell)) :
           lineOf(given[id] || {}, ends[0], ends[1], points);
       }
       else
@@ -467,26 +482,37 @@ export function createScene(graph, vertices, cells, blockWidth)
 
     var lines = Object.keys(routed).map(function(id) { return routed[id]; }).concat(unroutedLines(edges, routed));
 
+    // The cells with the labels of each line first: placing one compares it with
+    // every shape, line and label
     lines.forEach(function(line)
     {
       var cell = cells[line.id];
-
-      function add(c)
-      {
-        if (graph.getLabel(c) !== "")
-        {
-          line.labels.push(labelOn(line, sizeOf(graph.getLabel(c), styleOf(c), 0, blockWidth), styleOf(c),
-            model.getGeometry(c), function(r) { return taken(r, placed, lines, line); }));
-          placed.push(line.labels[line.labels.length - 1]);
-        }
-      }
-
-      add(cell);
+      var own = [cell];
 
       for (var i = 0; i < model.getChildCount(cell); i++)
       {
-        add(model.getChildAt(cell, i));
+        own.push(model.getChildAt(cell, i));
       }
+
+      line.labels = own.filter(function(c) { return graph.getLabel(c) !== ""; });
+    });
+
+    if (fits != null && !fits({ lines: lines, boxes: boxes }))
+    {
+      return null;
+    }
+
+    lines.forEach(function(line)
+    {
+      line.labels = line.labels.map(function(c)
+      {
+        var label = labelOn(line, sizeOf(graph.getLabel(c), styleOf(c), 0, blockWidth), styleOf(c),
+          model.getGeometry(c), function(r) { return taken(r, placed, lines, line); });
+
+        placed.push(label);
+
+        return label;
+      });
     });
 
     return { lines: lines, boxes: boxes, issues: onBorder(placed) };

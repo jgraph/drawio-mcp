@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { routeXml } from "../src/libavoid-pass.js";
 import { createScene } from "../src/route-scene.js";
+import { createRouteChoice } from "../../shared/route-choice.js";
 import { ROUTING_CORE } from "../src/cdn-cache.js";
 import { transformPages } from "../../shared/mx-xml.js";
 import { blockWidth } from "../../shared/semantic/text-width.js";
@@ -302,6 +303,64 @@ test("the scene has the lines the router leaves as they are: loops and connected
       });
     }
   }
+});
+
+test("a loop is on the side its style says, as far out as its segment", function()
+{
+  function bends(style, waypoint)
+  {
+    let graph = null;
+    const cell = edge("e", "a", "a", style);
+
+    transformPages(model([vertex("a", 100, 100, 120, 60), (waypoint == null) ? cell : cell.replace('as="geometry"/>',
+      'as="geometry"><Array as="points"><mxPoint x="' + waypoint[0] + '" y="' + waypoint[1] + '"/></Array></mxGeometry>')]),
+      function(g) { graph = g; });
+
+    const scene = createScene(graph, [{ id: "a", x: 100, y: 100, w: 120, h: 60 }], cellsOf(graph), blockWidth);
+
+    return scene([{ id: "e", source: "a", target: "a", sourceJetty: 10, targetJetty: 10 }], {}).lines[0].points.slice(1, -1)
+      .map(function(p) { return [p.x, p.y]; });
+  }
+
+  // mxEdgeStyle.Loop
+  assert.deepEqual(bends(""), [[240, 120], [240, 140]]);
+  assert.deepEqual(bends("direction=west;segment=20;"), [[260, 110], [260, 150]]);
+  assert.deepEqual(bends("direction=east;"), [[80, 120], [80, 140]]);
+  assert.deepEqual(bends("direction=north;"), [[150, 80], [170, 80]]);
+  assert.deepEqual(bends("direction=south;segment=30;"), [[130, 220], [190, 220]]);
+  assert.deepEqual(bends("segment=30;", [160, 60]), [[130, 60], [190, 60]], "above it, at its waypoint");
+  assert.deepEqual(bends("segment=30;", [300, 130]), [[300, 100], [300, 160]], "beside it, at its waypoint");
+
+  // values that say nothing
+  for (const style of ["direction=up;segment=x;", "direction=;segment=1e999;", "direction=__proto__;segment=NaN;"])
+  {
+    assert.deepEqual(bends(style), [[240, 120], [240, 140]], style);
+  }
+});
+
+test("a scene too large to measure places no labels", function()
+{
+  let graph = null, texts = 0;
+  const cells = [vertex("a", 0, 0, 120, 60), vertex("b", 500, 0, 120, 60)];
+
+  for (let i = 0; i < 1500; i++)
+  {
+    cells.push(edge("e" + i, "a", "b", "labelPlacement=auto;", "text"));
+  }
+
+  transformPages(model(cells), function(g) { graph = g; });
+
+  const choice = createRouteChoice();
+  const scene = createScene(graph, [{ id: "a", x: 0, y: 0, w: 120, h: 60 }, { id: "b", x: 500, y: 0, w: 120, h: 60 }],
+    cellsOf(graph), function(text, size, bold)
+    {
+      texts += (text === "text") ? 1 : 0;
+
+      return blockWidth(text, size, bold);
+    }, choice.fits);
+
+  assert.equal(scene([], {}), null);
+  assert.equal(texts, 0, "no label was measured or placed");
 });
 
 test("connection points on a turned shape are measured where they are drawn", async function()

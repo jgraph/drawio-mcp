@@ -407,7 +407,7 @@ function routeGraph(graph, Routing, Avoid, shared)
       {
         return (v.frame != null && typeof Routing.obstacleBounds === "function") ?
           Object.assign({}, v, Routing.obstacleBounds(v)) : v;
-      }), cells, shared.blockWidth);
+      }), cells, shared.blockWidth, shared.choice.fits);
 
       // The connection points of a turned or flipped shape where it is drawn
       world = world || ((typeof Routing.toWorldFrame === "function") ? Routing.toWorldFrame(vertices, edges).edges : edges);
