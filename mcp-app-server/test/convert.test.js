@@ -832,6 +832,19 @@ test("CSV with layout none puts each row at its left and top", async function()
   assert.match(r.xml, /edge="1" parent="1" source="row1" target="row2"/);
 });
 
+test("CSV with layout none keeps connector ids distinct from row ids", async function()
+{
+  const text = '# identity: id\n# label: %name%\n# layout: none\n# connect: {"from":"uplink","to":"id","label":"uplink"}\n' +
+    "id,name,uplink\nedge1,Router,core\nedge2,Switch,core\ncore,Core,\n";
+  const r = await convertSource("csv", text);
+  const ids = Array.from(r.xml.matchAll(/\bid="([^"]+)"/g), function(m) { return m[1]; });
+
+  assert.equal(new Set(ids).size, ids.length);
+  assert.equal((r.xml.match(/<UserObject /g) || []).length, 3);
+  assert.match(r.xml, /value="uplink"[^>]*source="edge1" target="core"/);
+  assert.match(r.xml, /value="uplink"[^>]*source="edge2" target="core"/);
+});
+
 test("a CSV error names its line and how to fix it", async function()
 {
   const cases =
