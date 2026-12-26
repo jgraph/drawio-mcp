@@ -1,0 +1,686 @@
+// Room for the arrowhead where an edge turns back at its shape.
+//
+// An edge that goes around (the "No" of a flowchart's decision back up to an
+// earlier step) leaves its shape, runs along beside the column and turns in
+// again. How far out that lane lies is a constant everywhere: 10 px in
+// draw.io's own router without a jettySize, 16 px in the libavoid routing for
+// an end without a connection point, 20 px with one, and often about 20 px in
+// waypoints a model wrote. An arrowhead with the rounded corner behind it needs
+// about that much alone, so nothing of the line is left to see between them.
+//
+// Here the lane moves out until the first and the last piece are as long as
+// their end needs (roomFor): twice the arrowhead plus the corner, at least
+// 24 px. Lines next to it that turn the same way move along, so that a bundle
+// keeps its spacing. It stops at shapes and at other lines: in a narrow gap the
+// lane takes what is there, at most the middle of the gap or 16 px in front of
+// the next shape. Lines that don't turn back at an end stay as they are, and
+// so does an edge whose style names its own jettySize.
+//
+// createEndRoom works on plain points and boxes, for the routes of the
+// libavoid pass in both servers. The app server's viewer gets it as text
+// (createEndRoom.toString()), so the factory refers to nothing outside itself.
+// makeRoomForArrows is the pass over the XML of a diagram the model placed:
+// edges with waypoints, and those that draw.io's own router will draw.
+
+import { transformPages } from "./mx-xml.js";
+import { absoluteBounds, connectionPoint, frameOrigin } from "./edge-waypoints.js";
+
+export function createEndRoom()
+{
+  // The first or last piece of a line that turns back is never shorter
+  var MIN_ROOM = 24;
+  // Nor longer than this on account of an arrow size nobody can mean
+  var MAX_ROOM = 120;
+  // What a lane that moves leaves in front of a shape, and beside a line
+  var CLEARANCE = 16;
+  var SPACING = 14;
+  // How far beyond its corners a lane still counts as beside something
+  var PAD = 8;
+  // Comparisons one diagram may take: the lanes not reached keep their place
+  var MAX_WORK = 20000000;
+
+  function number(value, fallback)
+  {
+    var n = parseFloat(value);
+
+    return isFinite(n) ? n : fallback;
+  }
+
+  /**
+   * How long the first (source) or last piece of an edge has to be where the
+   * edge turns back: twice the arrowhead, as draw.io draws it (its size plus
+   * the line's width), plus the radius of the corner. 0 for an edge with a
+   * jettySize of its own: that one is the author's.
+   *
+   * @param {Object} style - the edge's style; without endArrow it has draw.io's
+   *   default, the classic arrow
+   * @param {boolean} source
+   * @param {boolean} [rounded] - whether the corners will be round, if the style doesn't tell
+   * @returns {number}
+   */
+  function roomFor(style, source, rounded)
+  {
+    var jetty = style[source ? "sourceJettySize" : "targetJettySize"];
+
+    jetty = (jetty != null) ? jetty : style.jettySize;
+
+    if (jetty != null && isFinite(parseFloat(jetty)))
+    {
+      return 0;
+    }
+
+    var type = style[source ? "startArrow" : "endArrow"];
+    var arrow = 0;
+
+    if (type == null ? !source : type !== "none")
+    {
+      arrow = Math.max(0, number(style[source ? "startSize" : "endSize"], 6)) +
+        Math.max(0, number(style.strokeWidth, 1));
+    }
+
+    var round = (rounded != null) ? rounded : style.rounded == 1;
+    var radius = round ? Math.max(0, number(style.arcSize, 20)) / 2 : 0;
+
+    return Math.min(MAX_ROOM, Math.max(MIN_ROOM, Math.ceil(2 * arrow + radius)));
+  }
+
+  /**
+   * Where a line whose next point is p ends at a shape: at its connection
+   * point {x, y} (0 to 1), or else straight across from p. Null where p is
+   * not beside the shape.
+   */
+  function endAt(box, point, p)
+  {
+    if (box == null)
+    {
+      return null;
+    }
+
+    if (point != null)
+    {
+      return { x: box.x + point.x * box.w, y: box.y + point.y * box.h };
+    }
+
+    var besideX = p.x <= box.x || p.x >= box.x + box.w;
+    var besideY = p.y <= box.y || p.y >= box.y + box.h;
+
+    if (besideX === besideY)
+    {
+      return null;
+    }
+
+    return besideX ? { x: (p.x <= box.x) ? box.x : box.x + box.w, y: p.y } :
+      { x: p.x, y: (p.y <= box.y) ? box.y : box.y + box.h };
+  }
+
+  // The points without repetitions and without those on the way between their
+  // neighbours, so that every piece is one straight run.
+  function pieces(points)
+  {
+    var out = [];
+
+    points.forEach(function(p)
+    {
+      var a = out[out.length - 2], b = out[out.length - 1];
+
+      if (b != null && Math.abs(p.x - b.x) < 0.5 && Math.abs(p.y - b.y) < 0.5)
+      {
+        return;
+      }
+
+      if (a != null && ((Math.abs(a.x - b.x) < 0.5 && Math.abs(p.x - b.x) < 0.5 && (b.y - a.y) * (p.y - b.y) > 0) ||
+        (Math.abs(a.y - b.y) < 0.5 && Math.abs(p.y - b.y) < 0.5 && (b.x - a.x) * (p.x - b.x) > 0)))
+      {
+        out.pop();
+      }
+
+      out.push({ x: p.x, y: p.y });
+    });
+
+    return out;
+  }
+
+  // The lanes of a line by the index of the piece: pieces whose neighbours
+  // both leave to the same side, so that moving the lane to the other one only
+  // makes them longer.
+  function lanesOf(line)
+  {
+    var pts = line.pts;
+    var lanes = Object.create(null);
+
+    for (var k = 1; k < pts.length - 2; k++)
+    {
+      var a = pts[k], b = pts[k + 1];
+      var upright = Math.abs(a.x - b.x) < 0.5;
+      var axis = upright ? "x" : "y", along = upright ? "y" : "x";
+
+      if ((!upright && Math.abs(a.y - b.y) >= 0.5) || Math.abs(pts[k - 1][along] - a[along]) >= 0.5 ||
+        Math.abs(pts[k + 2][along] - b[along]) >= 0.5)
+      {
+        continue;
+      }
+
+      var before = pts[k - 1][axis] - a[axis], after = pts[k + 2][axis] - a[axis];
+
+      if (before * after > 0)
+      {
+        lanes[k] = { line: line, k: k, axis: axis, along: along, out: (before > 0) ? -1 : 1, start: a[axis],
+          lo: Math.min(a[along], b[along]), hi: Math.max(a[along], b[along]),
+          first: k === 1 && !line.openSource, last: k === pts.length - 3 && !line.openTarget };
+      }
+    }
+
+    return lanes;
+  }
+
+  /**
+   * Moves lanes out until the first and last pieces have their room.
+   *
+   * @param {Array} lines - every line on the page: { id, points: [{x, y}] from
+   *   the source to the target, room: {source, target} (0: leave this end),
+   *   openSource, openTarget (the first or last point is not where the line
+   *   ends), most (how far its lanes may move) }
+   * @param {Array} boxes - every shape, absolute: { x, y, w, h }
+   * @returns {Object} by the id of a line the lanes that moved:
+   *   [{ axis, along, from, to, lo, hi }], for moved()
+   */
+  function widen(lines, boxes)
+  {
+    var out = Object.create(null);
+    var work = 0;
+
+    function isPoint(p)
+    {
+      return p != null && isFinite(p.x) && isFinite(p.y);
+    }
+
+    lines = lines.filter(function(line)
+    {
+      return line.points.every(isPoint);
+    }).map(function(line)
+    {
+      var copy = { id: line.id, pts: pieces(line.points), room: line.room || {}, openSource: line.openSource,
+        openTarget: line.openTarget, most: (line.most != null) ? line.most : Infinity };
+
+      copy.lanes = lanesOf(copy);
+
+      return copy;
+    });
+
+    boxes = boxes.filter(function(b)
+    {
+      return b != null && isPoint(b) && isFinite(b.w) && isFinite(b.h);
+    });
+
+    function at(lane)
+    {
+      return lane.line.pts[lane.k][lane.axis];
+    }
+
+    // The shortest first or last piece at a lane, and what its ends are short of
+    function lengths(lane)
+    {
+      var pts = lane.line.pts, room = lane.line.room;
+      var first = lane.first ? Math.abs(pts[0][lane.axis] - at(lane)) : Infinity;
+      var last = lane.last ? Math.abs(pts[pts.length - 1][lane.axis] - at(lane)) : Infinity;
+
+      return { shortest: Math.min(first, last),
+        missing: Math.max(0, lane.first ? (room.source || 0) - first : 0, lane.last ? (room.target || 0) - last : 0) };
+    }
+
+    // Whether the pieces on both sides of a lane start within a shape too
+    function holds(b, lane)
+    {
+      var pts = lane.line.pts;
+
+      return [pts[lane.k - 1], pts[lane.k + 2]].every(function(p)
+      {
+        return p.x >= b.x - 0.5 && p.x <= b.x + b.w + 0.5 && p.y >= b.y - 0.5 && p.y <= b.y + b.h + 0.5;
+      });
+    }
+
+    // Whether the shapes let a lane move out by d
+    function shapesAllow(lane, d)
+    {
+      var here = at(lane), size = (lane.axis === "x") ? "w" : "h", length = (lane.axis === "x") ? "h" : "w";
+      var shortest = lengths(lane).shortest;
+
+      work += boxes.length;
+
+      return boxes.every(function(b)
+      {
+        if (b[lane.along] > lane.hi + PAD || b[lane.along] + b[length] < lane.lo - PAD)
+        {
+          return true;
+        }
+
+        var one = (b[lane.axis] - here) * lane.out, other = (b[lane.axis] + b[size] - here) * lane.out;
+        var near = Math.min(one, other), far = Math.max(one, other);
+
+        if (far <= 0.5)
+        {
+          return true; // behind it
+        }
+
+        if (near < -0.5 && !holds(b, lane))
+        {
+          return d >= far + PAD; // across it already: only to get out of it
+        }
+
+        // The side of the shape ahead, or of the container the line is in
+        var gap = (near >= -0.5) ? near : far;
+
+        return d <= Math.max(gap - CLEARANCE, (gap - shortest) / 2) + 1e-6;
+      });
+    }
+
+    // The lanes that have to move for one to move out by d, with how far each
+    // does: null where a shape or a line that can't move is in the way.
+    function moves(lane, d)
+    {
+      var plan = [{ lane: lane, by: d }];
+
+      for (var i = 0; i < plan.length; i++)
+      {
+        var step = plan[i];
+        var own = step.lane;
+        var here = at(own);
+
+        if (work > MAX_WORK || Math.abs(here - own.start) + step.by > own.line.most + 1e-6 || !shapesAllow(own, step.by))
+        {
+          return null;
+        }
+
+        for (var l = 0; l < lines.length; l++)
+        {
+          var pts = lines[l].pts;
+
+          work += pts.length;
+
+          for (var k = 0; k + 1 < pts.length; k++)
+          {
+            if (lines[l] === own.line && Math.abs(k - own.k) <= 1)
+            {
+              continue;
+            }
+
+            var a = pts[k], b = pts[k + 1];
+            var one = (a[own.axis] - here) * own.out, other = (b[own.axis] - here) * own.out;
+            var near = Math.min(one, other), far = Math.max(one, other);
+
+            if (Math.max(a[own.along], b[own.along]) < own.lo - PAD || Math.min(a[own.along], b[own.along]) > own.hi + PAD ||
+              near < -0.5 || near >= step.by + SPACING)
+            {
+              continue; // beside it, behind it, across it or far enough
+            }
+
+            var free = near - Math.min(near, SPACING);
+
+            if (step.by <= free)
+            {
+              continue;
+            }
+
+            var next = (far - near < 0.5) ? lines[l].lanes[k] : null;
+
+            if (next == null || next.axis !== own.axis || next.out !== own.out)
+            {
+              if (near <= 0.5)
+              {
+                continue; // it starts here, or lies on top already
+              }
+
+              return null;
+            }
+
+            var known = plan.filter(function(s) { return s.lane === next; })[0];
+
+            work += plan.length;
+
+            if (known == null)
+            {
+              plan.push({ lane: next, by: step.by - free });
+            }
+            else if (known.by < step.by - free - 1e-6)
+            {
+              // Asked for more than before: looked at again with that
+              var before = plan.indexOf(known);
+
+              plan.splice(before, 1);
+              i -= (before < i) ? 1 : 0;
+              plan.push({ lane: next, by: step.by - free });
+            }
+          }
+        }
+      }
+
+      return plan;
+    }
+
+    // Everything that moves for a lane to get d, or the most it can get
+    function best(lane, d)
+    {
+      var plan = moves(lane, d);
+      var low = 1, high = (plan != null) ? 0 : Math.ceil(d) - 1;
+
+      while (low <= high)
+      {
+        var middle = Math.floor((low + high) / 2);
+        var tried = moves(lane, middle);
+
+        if (tried != null)
+        {
+          plan = tried;
+          low = middle + 1;
+        }
+        else
+        {
+          high = middle - 1;
+        }
+      }
+
+      return plan;
+    }
+
+    lines.forEach(function(line)
+    {
+      Object.keys(line.lanes).forEach(function(k)
+      {
+        var missing = lengths(line.lanes[k]).missing;
+        var plan = (missing >= 0.5) ? best(line.lanes[k], missing) : null;
+
+        (plan || []).forEach(function(step)
+        {
+          var lane = step.lane, pts = lane.line.pts;
+
+          pts[lane.k][lane.axis] += lane.out * step.by;
+          pts[lane.k + 1][lane.axis] += lane.out * step.by;
+        });
+      });
+    });
+
+    lines.forEach(function(line)
+    {
+      var changed = Object.keys(line.lanes).map(function(k)
+      {
+        var lane = line.lanes[k];
+
+        return { axis: lane.axis, along: lane.along, from: lane.start, to: at(lane), lo: lane.lo, hi: lane.hi };
+      }).filter(function(c)
+      {
+        return c.from !== c.to;
+      });
+
+      if (changed.length > 0)
+      {
+        out[line.id] = changed;
+      }
+    });
+
+    return out;
+  }
+
+  /** The points of a line after its lanes moved (what widen returned for it). */
+  function moved(points, changes)
+  {
+    return points.map(function(p)
+    {
+      var copy = { x: p.x, y: p.y };
+
+      changes.forEach(function(c)
+      {
+        if (Math.abs(p[c.axis] - c.from) < 0.5 && p[c.along] >= c.lo - 0.5 && p[c.along] <= c.hi + 0.5)
+        {
+          copy[c.axis] = Math.round((p[c.axis] + c.to - c.from) * 100) / 100;
+        }
+      });
+
+      return copy;
+    });
+  }
+
+  /**
+   * The routes of the libavoid pass with room at their ends.
+   *
+   * @param {Array} vertices - the shapes as drawn: { id, x, y, w, h }
+   * @param {Array} edges - { id, source, target, sourceConstraint,
+   *   targetConstraint, room: {source, target} }
+   * @param {Object} routes - the waypoints by the id of the edge; not changed
+   * @returns {Object} the routes, with new points where a lane moved
+   */
+  function widenRoutes(vertices, edges, routes)
+  {
+    var shapes = Object.create(null);
+    var result = Object.create(null);
+
+    vertices.forEach(function(v)
+    {
+      shapes[v.id] = v;
+    });
+
+    Object.keys(routes).forEach(function(id)
+    {
+      result[id] = routes[id];
+    });
+
+    var changes = widen(edges.filter(function(e)
+    {
+      return result[e.id] != null && result[e.id].length > 0;
+    }).map(function(e)
+    {
+      var route = result[e.id];
+      var from = endAt(shapes[e.source], e.sourceConstraint, route[0]);
+      var to = endAt(shapes[e.target], e.targetConstraint, route[route.length - 1]);
+
+      return { id: e.id, points: (from != null ? [from] : []).concat(route, to != null ? [to] : []),
+        openSource: from == null, openTarget: to == null, room: (e.source === e.target) ? null : e.room };
+    }), vertices);
+
+    Object.keys(changes).forEach(function(id)
+    {
+      result[id] = moved(result[id], changes[id]);
+    });
+
+    return result;
+  }
+
+  return { roomFor: roomFor, widen: widen, moved: moved, widenRoutes: widenRoutes, endAt: endAt };
+}
+
+// The keys of a style as written, the last one counting. Unlike getCellStyle
+// this keeps `none`, which there looks like a key that was never set.
+function written(style)
+{
+  var map = Object.create(null);
+
+  String(style || "").split(";").forEach(function(entry)
+  {
+    var pos = entry.indexOf("=");
+
+    if (pos > 0)
+    {
+      map[entry.slice(0, pos).trim()] = entry.slice(pos + 1).trim();
+    }
+  });
+
+  return map;
+}
+
+// How far out draw.io's own router turns for an edge without waypoints, the
+// same on both ends (mxEdgeStyle.getJettySize): 10 px without a jettySize,
+// and with "auto" 20 px or more, by the size of the arrow.
+function routerJetty(style)
+{
+  if (style.jettySize == null && style.sourceJettySize == null && style.targetJettySize == null)
+  {
+    return 10;
+  }
+
+  return ["start", "end"].reduce(function(most, end)
+  {
+    var type = style[end + "Arrow"];
+    var size = parseFloat(style[end + "Size"]);
+
+    return (type === "none" || (type == null && end === "start")) ? most :
+      Math.max(most, Math.ceil(((isFinite(size) ? size : 6) + 10) / 10) * 10);
+  }, 20);
+}
+
+/**
+ * Gives the arrows of a diagram the model placed itself room where their line
+ * turns back at the shape. A line with waypoints gets them moved out. A line
+ * without, leaving and entering on the same side, gets the jettySize that puts
+ * draw.io's router there, so that it goes on routing itself when a shape moves.
+ * Idempotent, and a diagram without such lines comes back byte-identical.
+ *
+ * @param {string} xml - mxGraphModel or mxfile XML
+ * @returns {{xml: string, changed: number}} the XML and the number of cells
+ *   that were rewritten
+ */
+export function makeRoomForArrows(xml)
+{
+  var room = createEndRoom();
+
+  return transformPages(xml, function(graph)
+  {
+    var model = graph.getModel();
+    var boxes = [];
+    var lines = [];
+    var found = Object.create(null);
+
+    function boxOf(cell)
+    {
+      var b = absoluteBounds(model, cell);
+
+      return (b != null && b.width > 0 && b.height > 0) ? { x: b.x, y: b.y, w: b.width, h: b.height } : null;
+    }
+
+    // Where one end meets its shape: the fixed point, or for an open end
+    // across from the waypoint next to it. A turned shape is left out.
+    function endOf(edge, style, source, next)
+    {
+      var fixed = connectionPoint(graph, edge, style, source);
+      var prefix = source ? "exit" : "entry";
+      var terminal = model.getTerminal(edge, source);
+
+      if (fixed != null || next == null || style[prefix + "X"] != null || style[prefix + "Y"] != null ||
+        terminal == null || !model.isVertex(terminal) || graph.getCellStyle(terminal).rotation)
+      {
+        return fixed;
+      }
+
+      return room.endAt(boxOf(terminal), null, next);
+    }
+
+    function add(edge)
+    {
+      var geo = model.getGeometry(edge);
+      var style = graph.getCellStyle(edge);
+      var origin = frameOrigin(model, edge);
+      var source = model.getTerminal(edge, true), target = model.getTerminal(edge, false);
+
+      if (geo == null || origin == null || source == null || target == null || source === target ||
+        style.edgeStyle !== "orthogonalEdgeStyle" || style.curved == 1)
+      {
+        return;
+      }
+
+      var raw = written(model.getStyle(edge));
+      var id = String(lines.length);
+      var line = { id: id, room: { source: room.roomFor(raw, true, style.rounded == 1),
+        target: room.roomFor(raw, false, style.rounded == 1) } };
+      var points = (geo.points || []).map(function(p)
+      {
+        return (p != null) ? { x: p.x + origin.x, y: p.y + origin.y } : { x: NaN, y: NaN };
+      });
+      var from = endOf(edge, style, true, points[0]), to = endOf(edge, style, false, points[points.length - 1]);
+      var sameSide = from != null && to != null && from.side != null && from.side === to.side;
+
+      if (points.length === 0)
+      {
+        var distance = sameSide ? Math.hypot(from.x - to.x, from.y - to.y) : 0;
+        var jetty = routerJetty(raw);
+
+        // Closer than two jetties the router draws something else
+        if (!sameSide || line.room.source === 0 || line.room.target === 0 || distance < 2 * jetty)
+        {
+          return;
+        }
+
+        var axis = (from.side === "left" || from.side === "right") ? "x" : "y";
+        var out = (from.side === "left" || from.side === "top") ? -1 : 1;
+        var side = (out < 0) ? Math.min(from[axis], to[axis]) : Math.max(from[axis], to[axis]);
+        var lane = side + out * jetty;
+
+        line.points = [from, (axis === "x") ? { x: lane, y: from.y } : { x: from.x, y: lane },
+          (axis === "x") ? { x: lane, y: to.y } : { x: to.x, y: lane }, to];
+        line.most = Math.floor(distance / 2) - jetty;
+        found[id] = { edge: edge, side: side };
+      }
+      else
+      {
+        // One waypoint beside two ends on the same side stands for the lane
+        var bends = (points.length === 1 && sameSide) ? [from, to].map(function(end)
+        {
+          return (end.side === "left" || end.side === "right") ? { x: points[0].x, y: end.y } : { x: end.x, y: points[0].y };
+        }) : points;
+
+        line.points = (from != null ? [from] : []).concat(bends, to != null ? [to] : []);
+        line.openSource = from == null;
+        line.openTarget = to == null;
+        found[id] = { edge: edge, points: points, origin: origin };
+      }
+
+      lines.push(line);
+    }
+
+    (function visit(cell)
+    {
+      for (var i = 0; i < model.getChildCount(cell); i++)
+      {
+        var child = model.getChildAt(cell, i);
+
+        if (model.isEdge(child))
+        {
+          add(child);
+        }
+        else if (model.isVertex(child))
+        {
+          boxes.push(boxOf(child));
+        }
+
+        visit(child);
+      }
+    })(model.getRoot());
+
+    var changes = room.widen(lines, boxes);
+
+    Object.keys(changes).forEach(function(id)
+    {
+      var edge = found[id].edge;
+
+      if (found[id].points == null)
+      {
+        var size = Math.round(Math.abs(changes[id][0].to - found[id].side) * 10) / 10;
+        var kept = String(model.getStyle(edge) || "").split(";").filter(function(entry)
+        {
+          return entry !== "" && !/^\s*(jettySize|sourceJettySize|targetJettySize)\s*=/.test(entry);
+        });
+
+        model.setStyle(edge, kept.concat("jettySize=" + size).join(";") + ";");
+      }
+      else
+      {
+        var geo = model.getGeometry(edge).clone();
+
+        room.moved(found[id].points, changes[id]).forEach(function(p, i)
+        {
+          geo.points[i].x = p.x - found[id].origin.x;
+          geo.points[i].y = p.y - found[id].origin.y;
+        });
+
+        model.setGeometry(edge, geo);
+      }
+    });
+  });
+}

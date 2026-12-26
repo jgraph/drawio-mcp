@@ -1,0 +1,72 @@
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import { createServer } from "../src/shared.js";
+
+// create_diagram moves the lane of a line that turns back at its shape out
+// until the arrowhead has room (shared/edge-end-room.js, tested in detail in
+// the tool server). How the viewer then draws it is in
+// edge-end-room-browser.test.js.
+
+let client;
+
+before(async function()
+{
+  const server = createServer("", { iconServiceUrl: null, xmlReference: "XML REFERENCE", mermaidReference: "MERMAID REFERENCE" });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+
+  await server.connect(serverTransport);
+  client = new Client({ name: "edge-end-room-test", version: "0.0.0" });
+  await client.connect(clientTransport);
+});
+
+after(async function()
+{
+  await client.close();
+});
+
+function flowchart(points)
+{
+  function vertex(id, y, h, style)
+  {
+    return '<mxCell id="' + id + '" value="' + id + '" style="' + style + 'whiteSpace=wrap;html=1;" vertex="1" parent="1">' +
+      '<mxGeometry x="100" y="' + y + '" width="160" height="' + h + '" as="geometry"/></mxCell>';
+  }
+
+  return '<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>' + vertex("Choose an apple", 120, 60, "rounded=1;") +
+    vertex("Put it in the basket", 260, 60, "rounded=1;") + vertex("Basket full?", 400, 90, "rhombus;") +
+    '<mxCell id="no" value="No" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=classic;exitX=0;exitY=0.5;' +
+    'exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="Basket full?" ' +
+    'target="Choose an apple"><mxGeometry relative="1" as="geometry">' + points + "</mxGeometry></mxCell></root></mxGraphModel>";
+}
+
+const WAYPOINTS = '<Array as="points"><mxPoint x="82" y="445"/><mxPoint x="82" y="150"/></Array>';
+
+async function sent(args)
+{
+  const result = await client.callTool({ name: "create_diagram", arguments: args });
+
+  assert.ok(!result.isError, JSON.stringify(result.content).slice(0, 300));
+
+  return JSON.parse(result.content[0].text).xml.match(/<mxCell id="no"[\s\S]*?<\/mxCell>/)[0];
+}
+
+test("a loop with waypoints 18 px beside the shapes is drawn 24 px beside them", async function()
+{
+  const edge = await sent({ xml: flowchart(WAYPOINTS) });
+
+  assert.deepEqual(Array.from(edge.matchAll(/<mxPoint x="([^"]*)" y="([^"]*)"/g), function(m) { return [Number(m[1]), Number(m[2])]; }),
+    [[76, 445], [76, 150]]);
+});
+
+test("a loop without waypoints tells draw.io's router the room, by the size of its arrow", async function()
+{
+  assert.match(await sent({ xml: flowchart("") }), /[;"]jettySize=24;/);
+  assert.match(await sent({ xml: flowchart("").replace("endArrow=classic;", "endArrow=block;endSize=14;strokeWidth=2;") }),
+    /[;"]jettySize=42;/);
+});
+
+test("where ELK lays the diagram out, the edge stays as it is written", async function()
+{
+  assert.doesNotMatch(await sent({ xml: flowchart(""), postLayout: "elk" }), /jettySize/);
+});

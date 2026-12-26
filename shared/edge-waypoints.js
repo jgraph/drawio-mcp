@@ -24,7 +24,7 @@ export var SNAP_DISTANCE = 3;
 
 // The absolute origin of the coordinate frame a cell's geometry is in: the
 // sum of the origins of the vertices it is nested in.
-function frameOrigin(model, cell)
+export function frameOrigin(model, cell)
 {
   var x = 0, y = 0;
   var parent = model.getParent(cell);
@@ -43,7 +43,7 @@ function frameOrigin(model, cell)
   return { x: x, y: y };
 }
 
-function absoluteBounds(model, cell)
+export function absoluteBounds(model, cell)
 {
   var geo = model.getGeometry(cell);
   var origin = frameOrigin(model, cell);
@@ -60,11 +60,12 @@ function num(v, fallback)
 
 /**
  * The fixed connection point of one end of an edge, in absolute
- * coordinates, with the axis a waypoint is snapped on: "y" on a left or
- * right side, "x" on a top or bottom side. Null for a floating end, a
- * corner, a point inside the shape or a point draw.io would move.
+ * coordinates, with the side it is on and the axis a waypoint is snapped on:
+ * "y" on a left or right side, "x" on a top or bottom side. Null for a
+ * floating end, a corner, a point inside the shape or a point draw.io would
+ * move.
  */
-function connectionPoint(graph, edge, edgeStyle, source)
+export function connectionPoint(graph, edge, edgeStyle, source)
 {
   var model = graph.getModel();
   var terminal = model.getTerminal(edge, source);
@@ -104,7 +105,8 @@ function connectionPoint(graph, edge, edgeStyle, source)
   }
 
   return { x: b.x + fx * b.width + num(edgeStyle[prefix + "Dx"], 0),
-    y: b.y + fy * b.height + num(edgeStyle[prefix + "Dy"], 0), axis: onSide ? "y" : "x" };
+    y: b.y + fy * b.height + num(edgeStyle[prefix + "Dy"], 0), axis: onSide ? "y" : "x",
+    side: onSide ? (fx === 0 ? "left" : "right") : (fy === 0 ? "top" : "bottom") };
 }
 
 /**
