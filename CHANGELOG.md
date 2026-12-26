@@ -1,6 +1,6 @@
 # Changelog
 
-## MCP App Server 1.16.2 (24 December 2026)
+## MCP App Server 1.16.2 (26 December 2026)
 
 - Lines that are routed automatically come out clearer: a diagram is routed twice, as before and with a connection point of its own for each open line end, and the second routing is taken only where it is better in something (crossings, lines on top of each other, covered labels, bends) and worse in nothing ([#203](https://github.com/jgraph/drawio-mcp/pull/203)).
 - A label outside its shape whose box is not finite or far beyond any page no longer sends lines on detours ([#208](https://github.com/jgraph/drawio-mcp/pull/208)).
@@ -13,6 +13,12 @@
 - PlantUML: a partition may have a gradient of two colors (`#white/#lightblue`), and `package`, `rectangle` and `card` around the steps of an activity diagram are partitions too. A `<style>` with several blocks is left out as a whole ([#209](https://github.com/jgraph/drawio-mcp/pull/209), [#213](https://github.com/jgraph/drawio-mcp/pull/213)).
 - Mermaid: what follows `autonumber 7;` on its line is read as a statement or a comment of its own. A quote after a letter or digit opens no label, and code spans of more than one backtick keep their asterisks ([#213](https://github.com/jgraph/drawio-mcp/pull/213)).
 - The choice between two routings also counts loops, connected lines without a route and labels of the same edge, and measures the connection points of turned shapes where they are drawn ([#213](https://github.com/jgraph/drawio-mcp/pull/213)).
+- The MCP Registry entry (`io.draw/mcp`) lists the tool server `@drawio/mcp` 1.15.4.
+
+## @drawio/mcp 1.15.4 (26 December 2026)
+
+- `routing: "libavoid"` draws clearer lines: a diagram is routed twice, as before and with a connection point of its own for each open line end, and the second routing is taken only where it is better in something (crossings, lines on top of each other, covered labels, bends, loops) and worse in nothing, as in the MCP App Server 1.16.2 ([#203](https://github.com/jgraph/drawio-mcp/pull/203), [#213](https://github.com/jgraph/drawio-mcp/pull/213)).
+- A label outside its shape whose box is not finite or far beyond any page no longer sends lines on detours ([#208](https://github.com/jgraph/drawio-mcp/pull/208)).
 
 ## MCP App Server 1.16.1 (23 December 2026)
 

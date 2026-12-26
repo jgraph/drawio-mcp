@@ -21,7 +21,7 @@
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "@drawio/mcp",
-      "version": "1.15.3",
+      "version": "1.15.4",
       "transport": {
         "type": "stdio"
       }
