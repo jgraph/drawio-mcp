@@ -130,9 +130,14 @@ function loadShared()
       {
         return import("../../shared/semantic/text-width.js");
       }),
+      import("./edge-end-room.js").catch(function()
+      {
+        return import("../../shared/edge-end-room.js");
+      }),
     ]).then(function(mods)
     {
-      return { model: mods[0], xml: mods[1], choice: mods[2].createRouteChoice(), blockWidth: mods[3].blockWidth };
+      return { model: mods[0], xml: mods[1], choice: mods[2].createRouteChoice(), blockWidth: mods[3].blockWidth,
+        endRoom: mods[4].createEndRoom() };
     });
   }
 
@@ -373,7 +378,8 @@ function routeGraph(graph, Routing, Avoid, shared)
           sourceConstraint: fixedConstraint(Routing, sm, true),
           targetConstraint: fixedConstraint(Routing, sm, false),
           sourceJetty: jettyFor(sm, true),
-          targetJetty: jettyFor(sm, false) });
+          targetJetty: jettyFor(sm, false),
+          room: { source: shared.endRoom.roomFor(sm, true, false), target: shared.endRoom.roomFor(sm, false, false) } });
       }
     }
   }
@@ -439,6 +445,13 @@ function routeGraph(graph, Routing, Avoid, shared)
     {
       return null; // an edge would lose its route
     }
+
+    // The router keeps a constant distance to the shape where a line turns
+    // back beside it: out until the arrowhead has room
+    var drawnAs = (typeof Routing.toWorldFrame === "function") ? Routing.toWorldFrame(vertices, solve) :
+      { vertices: vertices, edges: solve };
+
+    routes = shared.endRoom.widenRoutes(drawnAs.vertices, drawnAs.edges, routes);
 
     // A straight line gets two waypoints, so that its floating ends meet the
     // shapes at the points they were given

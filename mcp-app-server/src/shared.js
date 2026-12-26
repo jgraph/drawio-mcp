@@ -14,6 +14,7 @@ import { withElkLayout, isFlowchartSource, mermaidDiagramType } from "../../shar
 import { normalizeDiagram } from "../../shared/normalize-model.js";
 import { addLabelPerimeters, fitEdgeLabels, makeRoomForEdgeLabels } from "../../shared/label-perimeter.js";
 import { snapWaypoints } from "../../shared/edge-waypoints.js";
+import { createEndRoom, makeRoomForArrows } from "../../shared/edge-end-room.js";
 import { repairDiagramXml, leakedArguments } from "../../shared/repair-xml.js";
 import { createDiagramShorthand, expandDiagramShorthand } from "../../shared/diagram-shorthand.js";
 import { createIconResolver } from "../../shared/icon-resolver.js";
@@ -1070,6 +1071,10 @@ ${fitSelection.toString()}
 
 // The choice between two routings of the libavoid pass (shared/route-choice.js)
 ${createRouteChoice.toString()}
+
+// Room for the arrowhead where a route of the libavoid pass turns back at its
+// shape (shared/edge-end-room.js)
+${createEndRoom.toString()}
 
 // Table rows (rows="PK id|…") and role styles (role=step, …) expanded into
 // draw.io cells and styles, as the server does (shared/diagram-shorthand.js),
@@ -6865,6 +6870,7 @@ function routeWithLibavoid(graph, Avoid)
   var vertices = [];
   var edges = [];
   var edgeCells = Object.create(null);
+  var endRoom = createEndRoom();
 
   for (id in model.cells)
   {
@@ -6904,13 +6910,16 @@ function routeWithLibavoid(graph, Avoid)
         var st = graph.getCellStyle(c);
         var sc = libavoidFixedConstraint(st, true);
         var tc = libavoidFixedConstraint(st, false);
+        // The resolved style never says none: without an arrow the key is gone
+        var arrows = Object.assign({ endArrow: 'none' }, st);
         edges.push({ id: id, source: s.id, target: t.id,
           sourceConstraint: sc,
           targetConstraint: tc,
           sourcePoints: (sc == null) ? LIBAVOID_SIDE_MIDPOINTS : null,
           targetPoints: (tc == null) ? LIBAVOID_SIDE_MIDPOINTS : null,
           sourceJetty: libavoidJettyFor(st, true),
-          targetJetty: libavoidJettyFor(st, false) });
+          targetJetty: libavoidJettyFor(st, false),
+          room: { source: endRoom.roomFor(arrows, true, false), target: endRoom.roomFor(arrows, false, false) } });
         edgeCells[id] = c;
       }
     }
@@ -6954,6 +6963,23 @@ function routeWithLibavoid(graph, Avoid)
   for (id in edgeCells)
   {
     written[id] = { style: model.getStyle(edgeCells[id]) || '', geometry: model.getGeometry(edgeCells[id]) };
+  }
+
+  // The shapes and the connection points as the router has them: a shape with
+  // a label outside grown over it, a turned one as the box it is drawn in
+  function shapesDrawn(solve)
+  {
+    var world = { vertices: vertices, edges: solve };
+
+    ['withOutsideLabels', 'toWorldFrame'].forEach(function(name)
+    {
+      if (typeof AvoidRouting[name] === 'function')
+      {
+        world = AvoidRouting[name](world.vertices, world.edges);
+      }
+    });
+
+    return world;
   }
 
   var choice = createRouteChoice();
@@ -7011,6 +7037,12 @@ function routeWithLibavoid(graph, Avoid)
     {
       return null; // an edge would lose its route
     }
+
+    // The router keeps a constant distance to the shape where a line turns
+    // back beside it: out until the arrowhead has room
+    var drawn = shapesDrawn(solve);
+
+    routes = endRoom.widenRoutes(drawn.vertices, drawn.edges, routes);
 
     // With points of its own a straight line gets two waypoints, so that its
     // ends stay floating and still meet the shapes at these points
@@ -15874,6 +15906,13 @@ function finishDiagramXml(xml, placed)
   // onto it: off by a pixel, the router adds a jog of that size at the
   // shape, and an arrowhead on it points along the side.
   xml = snapWaypoints(xml).xml;
+  // Where a line turns back at its shape (a loop beside a flowchart's
+  // column), the lane moves out until the arrowhead and the corner behind it
+  // have room. The engine's own layouts keep that distance themselves.
+  if (placed)
+  {
+    xml = makeRoomForArrows(xml).xml;
+  }
   // Edges end at labels outside the shape (labelPerimeter=1, as on icons
   // from draw.io's sidebar): a connection from below ends under the icon's
   // name instead of crossing it. New cells only - draw.io keeps existing

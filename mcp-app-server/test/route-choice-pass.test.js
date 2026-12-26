@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRouteChoice } from "../../shared/route-choice.js";
+import { createEndRoom } from "../../shared/edge-end-room.js";
 import { MxGeometry, MxPoint } from "../../shared/mx-model.js";
 import { transformPages } from "../../shared/mx-xml.js";
 
@@ -84,7 +85,8 @@ function run(xml, computeRoutes)
 {
   const names = ["mxGeometry", "mxPoint", "mxConstants", "mxUtils", "AvoidRouting", "createRouteChoice", "getAbsoluteModelBounds",
     "getAbsoluteParentOffset", "libavoidShapeFrame", "libavoidOutsideLabel", "libavoidRoutesEdge", "libavoidFixedConstraint",
-    "libavoidJettyFor", "libavoidIsTableRow", "libavoidFacingPins", "libavoidScene", "LIBAVOID_SIDE_MIDPOINTS", "console"];
+    "libavoidJettyFor", "libavoidIsTableRow", "libavoidFacingPins", "libavoidScene", "LIBAVOID_SIDE_MIDPOINTS", "console",
+    "createEndRoom"];
   const none = function() { return null; };
   const pass = new Function(...names, extract("libavoidOffMidPin") + extract("writeLibavoidRoutes") +
     extract("routeWithLibavoid") + "return routeWithLibavoid;");
@@ -103,13 +105,15 @@ function run(xml, computeRoutes)
   pass(MxGeometry, MxPoint, { STYLE_EDGE: "edgeStyle" }, { setStyle: setStyle },
     { computeRoutes: computeRoutes }, createRouteChoice, boundsOf, function() { return { x: 0, y: 0 }; }, none, none,
     function() { return true; }, none, none, function() { return false; },
-    function() { return { source: SIDES, target: SIDES }; }, sceneOf, SIDES, { log: function() {} })(graph, {});
+    function() { return { source: SIDES, target: SIDES }; }, sceneOf, SIDES, { log: function() {} }, createEndRoom)(graph, {});
 
   Object.values(model.cells).forEach(function(cell)
   {
     if (cell.edge)
     {
-      edges[cell.id] = { style: model.getStyle(cell), points: (model.getGeometry(cell).points || []).length };
+      const points = model.getGeometry(cell).points || [];
+
+      edges[cell.id] = { style: model.getStyle(cell), points: points.length, at: points.map(function(p) { return [p.x, p.y]; }) };
     }
   });
 
@@ -122,9 +126,9 @@ function box(id, x, y)
     '" width="100" height="40" as="geometry"/></mxCell>';
 }
 
-function edge(id, from, to)
+function edge(id, from, to, style)
 {
-  return '<mxCell id="' + id + '" value="" style="edgeStyle=orthogonalEdgeStyle;" edge="1" parent="1" source="' + from +
+  return '<mxCell id="' + id + '" value="" style="edgeStyle=orthogonalEdgeStyle;' + (style || "") + '" edge="1" parent="1" source="' + from +
     '" target="' + to + '"><mxGeometry relative="1" as="geometry"/></mxCell>';
 }
 
@@ -167,4 +171,22 @@ test("an edge without a route today doesn't keep the others from a better attemp
 
   assert.equal(edges.ab.points, 1, "the attempt with fewer bends is taken");
   assert.doesNotMatch(edges.cd.style, /libavoidRouting/, "stays as the author wrote it");
+});
+
+// The router leaves 16 px beside a shape where a line turns back at it, less
+// than an arrowhead and a bit of line take (shared/edge-end-room.js)
+test("where a route turns back at its shape, the lane goes out until the arrowhead has room", function()
+{
+  function lane(style)
+  {
+    const loop = '<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>' + box("a", 0, 0) + box("b", 0, 300) +
+      edge("ba", "b", "a", style) + "</root></mxGraphModel>";
+
+    return run(loop, function() { return { ba: [{ x: -16, y: 320 }, { x: -16, y: 20 }] }; }).ba.at;
+  }
+
+  assert.deepEqual(lane(""), [[-24, 320], [-24, 20]]);
+  assert.deepEqual(lane("endArrow=block;endSize=16;strokeWidth=2;"), [[-36, 320], [-36, 20]], "by the size of the arrow");
+  assert.deepEqual(lane("endArrow=none;endSize=30;"), [[-24, 320], [-24, 20]], "without an arrow");
+  assert.deepEqual(lane("jettySize=10;"), [[-16, 320], [-16, 20]], "the author's own distance");
 });

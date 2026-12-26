@@ -260,6 +260,22 @@ function loadEdgeWaypoints()
   return edgeWaypointsPromise;
 }
 
+// shared/edge-end-room.js (where a line turns back at its shape, the lane
+// moves out until the arrowhead has room), copied into src/ by copy-shared -
+// same import. Memoized.
+let edgeEndRoomPromise = null;
+
+function loadEdgeEndRoom()
+{
+  if (!edgeEndRoomPromise)
+  {
+    edgeEndRoomPromise = import("./edge-end-room.js")
+      .catch(function() { return import("../../shared/edge-end-room.js"); });
+  }
+
+  return edgeEndRoomPromise;
+}
+
 // shared/icon-resolver.js and its table shared/icon-table.js (`icon=aws
 // lambda` in a style becomes the official icon), copied into src/ by
 // copy-shared - same import. Memoized: the resolver is built once.
@@ -594,6 +610,13 @@ async function prepareXml(content, args, notes, saved)
     const waypoints = await loadEdgeWaypoints();
 
     content = waypoints.snapWaypoints(content).xml;
+
+    // ELK draws the lines itself
+    if (xmlOptions.postLayout !== "elk")
+    {
+      content = (await loadEdgeEndRoom()).makeRoomForArrows(content).xml;
+    }
+
     content = labels.fitEdgeLabels(labels.addLabelPerimeters(content).xml).xml;
   }
   catch (error)

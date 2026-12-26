@@ -379,8 +379,9 @@ test("a flip moves a connection point only off the perimeter", async function ()
 
   assert.deepEqual(points(await routeXml(scene("exitPerimeter=0;")), "edge"),
     [[50, 120]]);
+  // It turns back on the right, 24 px out (shared/edge-end-room.js)
   assert.deepEqual(points(await routeXml(scene("")), "edge"),
-    [[420, 120], [420, 280], [50, 280]]);
+    [[424, 120], [424, 280], [50, 280]]);
 });
 
 // Routes in a process of its own, which is killed after the timeout: a solve
