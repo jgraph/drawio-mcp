@@ -5,11 +5,15 @@
  *
  *   node .github/scripts/smoke-app-server.mjs <MCP URL> [--version <x.y.z>]
  *     [--commit <full sha>] [--attempts <n>] [--delay <ms>]
+ *   node .github/scripts/smoke-app-server.mjs <MCP URL> --build
  *
  * --version and --commit are what has to answer: serverInfo.version and the
  * commit in the _buildId of the diagram. Right after a deploy the old build
  * may still answer, so it tries again until it fits or the attempts are used
  * up. Without them it only prints what is live.
+ *
+ * --build prints the _buildId alone, also of a server that fails the rest of
+ * the smoke test.
  */
 import { pathToFileURL } from "node:url";
 import { fetchToolsList, post, PROTOCOL_VERSION, readResult, TIMEOUT } from "../../mcp-app-server/src/tools-list-hash.js";
@@ -19,14 +23,8 @@ const XML = "<mxGraphModel><root><mxCell id=\"0\"/><mxCell id=\"1\" parent=\"0\"
   "<mxCell id=\"a\" value=\"Smoke test\" style=\"rounded=1;\" vertex=\"1\" parent=\"1\">" +
   "<mxGeometry x=\"40\" y=\"40\" width=\"120\" height=\"60\" as=\"geometry\"/></mxCell></root></mxGraphModel>";
 
-/**
- * One pass over the server. Resolves with { version, buildId, tools } or
- * throws an error that says what is wrong, also when it isn't through after
- * `timeout` ms.
- */
-export async function smokeTest(url, expected, timeout = TIMEOUT)
+async function initialize(url, signal)
 {
-  const signal = AbortSignal.timeout(timeout);
   const init = await post(url,
   {
     jsonrpc: "2.0",
@@ -39,7 +37,53 @@ export async function smokeTest(url, expected, timeout = TIMEOUT)
       clientInfo: { name: "release-smoke-test", version: "1.0.0" },
     },
   }, null, signal);
-  const info = readResult(init.body, 1).serverInfo;
+
+  await post(url, { jsonrpc: "2.0", method: "notifications/initialized" }, init.session, signal);
+
+  return { info: readResult(init.body, 1).serverInfo, session: init.session };
+}
+
+async function createDiagram(url, session, signal)
+{
+  const call = await post(url,
+  {
+    jsonrpc: "2.0",
+    id: 2,
+    method: "tools/call",
+    params: { name: "create_diagram", arguments: { xml: XML } },
+  }, session, signal);
+
+  return readResult(call.body, 2);
+}
+
+/**
+ * The _buildId a server answers with, whatever else is wrong with it. Throws
+ * where it says none.
+ */
+export async function readBuild(url, timeout = TIMEOUT)
+{
+  const signal = AbortSignal.timeout(timeout);
+  const { session } = await initialize(url, signal);
+  const diagram = JSON.parse((await createDiagram(url, session, signal)).content[0].text);
+  const build = (diagram == null) ? null : diagram._buildId;
+
+  if (typeof build !== "string" || !/^\S+$/.test(build))
+  {
+    throw new Error("the server says no build");
+  }
+
+  return build;
+}
+
+/**
+ * One pass over the server. Resolves with { version, buildId, tools } or
+ * throws an error that says what is wrong, also when it isn't through after
+ * `timeout` ms.
+ */
+export async function smokeTest(url, expected, timeout = TIMEOUT)
+{
+  const signal = AbortSignal.timeout(timeout);
+  const { info, session } = await initialize(url, signal);
 
   if (info.name !== "drawio-mcp-app")
   {
@@ -51,16 +95,7 @@ export async function smokeTest(url, expected, timeout = TIMEOUT)
     throw new Error("version " + info.version + " is live, expected " + expected.version);
   }
 
-  await post(url, { jsonrpc: "2.0", method: "notifications/initialized" }, init.session, signal);
-
-  const call = await post(url,
-  {
-    jsonrpc: "2.0",
-    id: 2,
-    method: "tools/call",
-    params: { name: "create_diagram", arguments: { xml: XML } },
-  }, init.session, signal);
-  const result = readResult(call.body, 2);
+  const result = await createDiagram(url, session, signal);
   const text = result.content[0].text;
 
   if (result.isError)
@@ -105,13 +140,21 @@ export async function smokeTest(url, expected, timeout = TIMEOUT)
  * smokeTest until it passes, at most `attempts` times with `delay` ms between
  * them; throws the last error.
  */
-export async function smokeTestWithRetries(url, expected, attempts, delay)
+export function smokeTestWithRetries(url, expected, attempts, delay)
+{
+  return withRetries(function()
+  {
+    return smokeTest(url, expected);
+  }, attempts, delay);
+}
+
+async function withRetries(run, attempts, delay)
 {
   for (let i = 1; ; i++)
   {
     try
     {
-      return await smokeTest(url, expected);
+      return await run();
     }
     catch (e)
     {
@@ -135,6 +178,11 @@ const MAX_DELAY = 2 ** 31 - 1; // of setTimeout, which takes a longer one as 1
 // a value is an error: an empty --commit would check nothing.
 export function parseArguments(args)
 {
+  if (args.length === 2 && args[1] === "--build")
+  {
+    return /^https?:\/\//.test(args[0]) ? { url: args[0], build: true } : null;
+  }
+
   const options = { url: args[0], attempts: "1", delay: "5000" };
 
   if (!/^https?:\/\//.test(options.url || "") || args.length % 2 === 0)
@@ -167,13 +215,22 @@ if (process.argv[1] != null && import.meta.url === pathToFileURL(process.argv[1]
 
   if (options == null)
   {
-    console.error("Usage: smoke-app-server.mjs <MCP URL> [--version <x.y.z>] [--commit <sha>] [--attempts <n>] [--delay <ms>]");
+    console.error("Usage: smoke-app-server.mjs <MCP URL> [--version <x.y.z>] [--commit <sha>] [--attempts <n>] [--delay <ms>]\n" +
+      "       smoke-app-server.mjs <MCP URL> --build");
     process.exit(2);
   }
 
-  smokeTestWithRetries(options.url, options, options.attempts, options.delay).then(function(live)
+  const run = options.build ? withRetries(function()
   {
-    console.log("Version " + live.version + ", build " + live.buildId + ", tools: " + live.tools.join(", "));
+    return readBuild(options.url);
+  }, 3, 5000) : smokeTestWithRetries(options.url, options, options.attempts, options.delay).then(function(live)
+  {
+    return "Version " + live.version + ", build " + live.buildId + ", tools: " + live.tools.join(", ");
+  });
+
+  run.then(function(line)
+  {
+    console.log(line);
   }, function(e)
   {
     console.error(e.message);
