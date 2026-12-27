@@ -7558,7 +7558,9 @@ function edgesCrossShapes(graph, found)
  * Whether a diagram was made by app server 1.16.2 (its commit in the result's
  * _buildId), live from 26 December 2026 until the edges got their version. It
  * chose between two routings for every diagram, so the chats of that time show
- * the better one and keep it.
+ * the better one and keep it. A self-hosted 1.16.2 without git (the Docker
+ * image) says 'no-git@<time>', as all its versions do: its chats can't be told
+ * apart and are routed once.
  */
 function choseRoutingUnmarked(buildId)
 {

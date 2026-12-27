@@ -18,6 +18,10 @@
 //   libavoid routings (route-choice.js), on a page whose edges all have it,
 //   since both move more than one edge.
 //
+// The key says that an edge is new, never how large something is: what a style of
+// draw.io's own can do, such as the larger jettySize of a loop between fixed
+// connection points, is written with that style and with nothing beside it.
+//
 // draw.io doesn't know the key. The servers and the viewer take it out of what
 // leaves them (`take`: files, links, copies), so a diagram is an existing one
 // from then on.

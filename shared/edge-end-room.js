@@ -24,7 +24,12 @@
 // libavoid pass in both servers. The app server's viewer gets it as text
 // (createEndRoom.toString()), so the factory refers to nothing outside itself.
 // makeRoomForArrows is the pass over the XML of a diagram the model placed:
-// edges with waypoints, and those that draw.io's own router will draw.
+// edges with waypoints, and those that draw.io's own router will draw. These get
+// a larger `jettySize`, which is draw.io's own style and all that is written:
+// both routers follow it at fixed connection points. It can't replace the rest,
+// since libavoid reads none at an open end, waypoints ignore it, and one number
+// for every edge runs into the next shape where the gap is narrow and bends
+// plain lines between neighbours.
 
 import { transformPages } from "./mx-xml.js";
 import { absoluteBounds, connectionPoint, frameOrigin } from "./edge-waypoints.js";
