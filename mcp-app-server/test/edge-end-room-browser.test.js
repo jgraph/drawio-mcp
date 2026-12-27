@@ -43,7 +43,7 @@ function shape(id, x, y, w, h, style)
 function loop(shapes, source, target, style)
 {
   return '<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>' + shapes.join("") +
-    '<mxCell id="e" value="No" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;' + style + '" edge="1" parent="1" source="' +
+    '<mxCell id="e" value="No" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;edgeVersion=1;' + style + '" edge="1" parent="1" source="' +
     source + '" target="' + target + '"><mxGeometry relative="1" as="geometry"/></mxCell></root></mxGraphModel>';
 }
 
@@ -83,13 +83,14 @@ function draw(arg)
     document.body.appendChild(div);
 
     var graph = new Graph(div);
-    var node = mxUtils.parseXml(arg.xml).documentElement;
+    var taken = createEdgeVersions().take(arg.xml);
+    var node = mxUtils.parseXml(taken.xml).documentElement;
     new mxCodec(node.ownerDocument).decode(node, graph.getModel());
     graph.view.validate();
 
     if (arg.libavoid)
     {
-      routeWithLibavoid(graph, Avoid);
+      routeWithLibavoid(graph, Avoid, { versions: taken.versions });
       graph.view.validate();
     }
 

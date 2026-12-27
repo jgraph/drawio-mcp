@@ -35,6 +35,14 @@ test("the XML reference stays under the tool-result limit", function()
   assert.ok(mermaid.length < MAX_REFERENCE_LENGTH, "Mermaid reference is " + mermaid.length + " characters");
 });
 
+test("the XML reference has the model mark the edges it draws, and only those", function()
+{
+  const xml = readReference(sharedDir, "xml-reference.md", "chat-view-xml.md");
+
+  assert.ok(xml.includes("put `edgeVersion=1` in the style of every edge you draw"));
+  assert.ok(xml.includes("Edges of an existing diagram stay without it, so their lines don't move."));
+});
+
 test("the omitted sections exist in the shared reference and are left out", function()
 {
   const shared = headings(readFileSync(sharedDir + "xml-reference.md", "utf-8"));

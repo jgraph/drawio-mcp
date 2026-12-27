@@ -73,10 +73,31 @@ test("open_drawio_xml inlines the XML essentials", async function()
 
   const essentials = readShared("xml-essentials.md").trim();
 
-  // Without the label gap, which fitEdgeLabels adds to every edge
+  // Without the label gap, which fitEdgeLabels adds to every edge, and with
+  // the mark of an edge drawn now (edge-version.js) in its place
   assert.ok(essentials.includes("defaultLabelBackgroundColor=page;"));
-  assert.ok(xmlTool.description.includes(essentials.replace("defaultLabelBackgroundColor=page;", "")));
+  assert.ok(xmlTool.description.includes(essentials.replace("defaultLabelBackgroundColor=page;", "edgeVersion=1;")));
   assert.ok(!xmlTool.description.includes("defaultLabelBackgroundColor"));
+});
+
+test("both XML tools say that only new edges get edgeVersion=1", async function()
+{
+  const { tools } = await client.listTools();
+
+  ["open_drawio_xml", "create_drawio_file"].forEach(function(name)
+  {
+    const tool = tools.find(function(t) { return t.name === name; });
+
+    assert.match(tool.inputSchema.properties.content.description,
+      /Edges you draw have edgeVersion=1 in their style; never add it to the edges of a diagram that existed before\./, name);
+  });
+
+  // The skill and the project instructions read the shared references, and
+  // nothing takes the key out of the files they write
+  ["xml-essentials.md", "xml-reference.md"].forEach(function(name)
+  {
+    assert.ok(!readShared(name).includes("edgeVersion"), name);
+  });
 });
 
 test("get_drawio_reference returns the shared references", async function()

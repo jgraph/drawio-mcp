@@ -122,9 +122,16 @@ const references =
 
 // The label gap in the edge template is for the skill and the project
 // instructions, whose files open without this server. Here fitEdgeLabels adds
-// it to every edge, so the description leaves it out to stay under the cap.
+// it to every edge, so the description leaves it out to stay under the cap. In
+// its place the template has the mark of an edge drawn now, which this server
+// reads and takes out again (shared/edge-version.js).
 const xmlEssentials = readShared("xml-essentials.md").trim()
-  .replace("defaultLabelBackgroundColor=page;", "");
+  .replace("defaultLabelBackgroundColor=page;", "edgeVersion=1;");
+
+// Without the mark an edge keeps the routing it always had, so an existing
+// diagram looks as it did when it is sent again
+const EDGE_VERSION_NOTE = "Edges you draw have edgeVersion=1 in their style; never add it to the edges of a " +
+  "diagram that existed before.";
 
 // Shape search. To keep the npm package lean, the ~4.6 MB shape index is NOT
 // bundled — it is fetched from the CDN on first use through the same
@@ -274,6 +281,23 @@ function loadEdgeEndRoom()
   }
 
   return edgeEndRoomPromise;
+}
+
+// shared/edge-version.js (`edgeVersion=1` in the style of an edge drawn now:
+// only those get what the routing learned since, an existing diagram stays as
+// it is), copied into src/ by copy-shared - same import. Memoized.
+let edgeVersionsPromise = null;
+
+function loadEdgeVersions()
+{
+  if (!edgeVersionsPromise)
+  {
+    edgeVersionsPromise = import("./edge-version.js")
+      .catch(function() { return import("../../shared/edge-version.js"); })
+      .then(function(mod) { return mod.createEdgeVersions(); });
+  }
+
+  return edgeVersionsPromise;
 }
 
 // shared/icon-resolver.js and its table shared/icon-table.js (`icon=aws
@@ -660,7 +684,9 @@ async function prepareXml(content, args, notes, saved)
     content = await routeXml(content);
   }
 
-  return content;
+  // The passes are done with the versions of the edges. From here on the
+  // diagram exists, so sending it again must not change it.
+  return (await loadEdgeVersions()).take(content).xml;
 }
 
 // Define the tools
@@ -672,10 +698,10 @@ const tools =
       "Opens the draw.io editor with a diagram from draw.io XML. " +
       "Use it for custom styling, precise positioning and stencil-based diagrams " +
       "(cloud, network, P&ID, UI mockups, floor plans); prefer open_drawio_mermaid " +
-      "for flowcharts, sequence, class, ER and the other types Mermaid covers.\n\n" +
+      "for flowcharts, sequence, class, ER and other Mermaid types.\n\n" +
       xmlEssentials + "\n" +
       "- AWS/Azure/GCP/K8s icons: icon=aws lambda in style; others: search_shapes style.\n" +
-      "- Set postLayout \"elk\" for flowcharts, process and tree diagrams (ELK places nodes and " +
+      "- postLayout \"elk\" for flowcharts, process and tree diagrams (ELK places nodes and " +
       "routes edges), or routing \"libavoid\" for hand-placed layouts whose edges would cross " +
       "shapes. Never both.\n\n" +
       "Only when the diagram needs layers, tags, metadata and placeholders, tables, " +
@@ -689,8 +715,7 @@ const tools =
         content:
         {
           type: "string",
-          description:
-            "The draw.io XML content in mxGraphModel format.",
+          description: "The draw.io XML content in mxGraphModel format. " + EDGE_VERSION_NOTE,
         },
         lightbox:
         {
@@ -953,7 +978,7 @@ tools.splice(tools.findIndex(function(tool) { return tool.name === "list_pages";
       {
         type: "string",
         description: "The draw.io XML: a single <mxGraphModel> element, saved as one page, " +
-          "or an <mxfile> with one <diagram> per page.",
+          "or an <mxfile> with one <diagram> per page. " + EDGE_VERSION_NOTE,
       },
       postLayout: xmlToolProperties.postLayout,
       direction: xmlToolProperties.direction,
@@ -1269,7 +1294,8 @@ server.setRequestHandler(CallToolRequestSchema, async (request) =>
         };
       }
 
-      const result = writePageXml(filePath, page, newContent);
+      // A page in a file is an existing diagram: no edge keeps its version
+      const result = writePageXml(filePath, page, (await loadEdgeVersions()).take(newContent).xml);
 
       return {
         content: [{ type: "text", text: `Updated page ${result.index} ("${result.name}") in ${filePath}.` }],
