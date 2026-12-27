@@ -99,3 +99,13 @@ test("what the server draws from Mermaid or a description is new", async functio
     edges.forEach(function(edge) { assert.match(edge, /edgeVersion=1;/); });
   }
 });
+
+test("a result says that lines routed before stay, only where there are some", async function()
+{
+  const xml = fixture.diagrams[0].xml;
+  const routed = xml.replace(/edgeStyle=orthogonalEdgeStyle;/g, "edgeStyle=orthogonalEdgeStyle;libavoidRouting=1;");
+
+  assert.notEqual(routed, xml);
+  assert.equal(JSON.parse((await call({ xml: routed })).content[0].text).keepRoutes, true);
+  assert.equal("keepRoutes" in JSON.parse((await call({ xml: xml })).content[0].text), false);
+});

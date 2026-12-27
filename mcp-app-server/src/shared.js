@@ -26,6 +26,7 @@ import { convertSource, serverConverts, typeName, FORMATS as CONVERT_FORMATS } f
 import { describeSelection, fitSelection } from "../../shared/selection.js";
 import { createRouteChoice } from "../../shared/route-choice.js";
 import { createEdgeVersions } from "../../shared/edge-version.js";
+import { createKeptRoutes } from "../../shared/kept-routes.js";
 import { wellFormedError } from "../../shared/xml-check.js";
 import pkg from "../package.json" with { type: "json" };
 
@@ -1080,6 +1081,10 @@ ${createEndRoom.toString()}
 // Which routing rules an edge was drawn for (shared/edge-version.js): an old
 // chat's diagram is drawn anew here and has to look as it did
 ${createEdgeVersions.toString()}
+
+// Which lines routed before stay when a diagram is routed again
+// (shared/kept-routes.js)
+${createKeptRoutes.toString()}
 
 // Table rows (rows="PK id|…") and role styles (role=step, …) expanded into
 // draw.io cells and styles, as the server does (shared/diagram-shorthand.js),
@@ -6875,8 +6880,10 @@ function libavoidOutsideLabel(graph, cell, b)
  * @param {Object} [rules] - which rules the edges were drawn for: versions,
  *   the version of each edge by id (createEdgeVersions().take; an edge without
  *   one is routed as before there were versions), and choose, true to choose
- *   between two routings also with such edges (choseRoutingUnmarked)
- * @returns {boolean} whether routes were written
+ *   between two routings also with such edges (choseRoutingUnmarked), and keep,
+ *   true where such an edge that was routed before keeps its line while it
+ *   fits the shapes (keepRoutes in the result; shared/kept-routes.js)
+ * @returns {boolean} whether the edges have routes, new ones or those they came with
  */
 function routeWithLibavoid(graph, Avoid, rules)
 {
@@ -6889,6 +6896,20 @@ function routeWithLibavoid(graph, Avoid, rules)
   var edges = [];
   var edgeCells = Object.create(null);
   var endRoom = createEndRoom();
+  var keptRoutes = createKeptRoutes();
+  var keep = rules != null && rules.keep === true;
+
+  // The waypoints of an edge in absolute coordinates
+  function lineOf(edge)
+  {
+    var geo = model.getGeometry(edge);
+    var off = getAbsoluteParentOffset(graph, edge);
+
+    return ((geo != null && geo.points) || []).map(function(p)
+    {
+      return { x: p.x + off.x, y: p.y + off.y };
+    });
+  }
 
   for (id in model.cells)
   {
@@ -6938,10 +6959,22 @@ function routeWithLibavoid(graph, Avoid, rules)
           sourceJetty: libavoidJettyFor(st, true),
           targetJetty: libavoidJettyFor(st, false),
           room: { source: endRoom.roomFor(arrows, true, false), target: endRoom.roomFor(arrows, false, false) },
-          fixed: !(versions[id] >= 1) });
+          fixed: !(versions[id] >= 1),
+          line: (keep && !(versions[id] >= 1) && keptRoutes.wasRouted(model.getStyle(c))) ? lineOf(c) : null });
         edgeCells[id] = c;
       }
     }
+  }
+
+  // The shapes as they are drawn, with their labels beside them: a line that was
+  // routed before stays where it still fits them
+  var asDrawn = (typeof AvoidRouting.toWorldFrame === 'function') ? AvoidRouting.toWorldFrame(vertices, edges) :
+    { vertices: vertices, edges: edges };
+  var fitting = keptRoutes.keep(asDrawn.vertices, asDrawn.edges);
+
+  if (edges.length > 0 && edges.every(function(e) { return fitting[e.id]; }))
+  {
+    return true;
   }
 
   // Floating ends use the sides that face the other end (see
@@ -7064,6 +7097,11 @@ function routeWithLibavoid(graph, Avoid, rules)
     // back beside it: out until the arrowhead has room (not for existing edges)
     var drawn = shapesDrawn(solve);
 
+    // Before that the kept lines take the place of their routes, and the
+    // others move off them
+    var staying = keptRoutes.keep(asDrawn.vertices, asDrawn.edges, routes);
+
+    routes = keptRoutes.apart(drawn.vertices, drawn.edges, routes, staying);
     routes = endRoom.widenRoutes(drawn.vertices, drawn.edges, routes);
 
     // With points of its own a straight line gets two waypoints, so that its
@@ -7082,6 +7120,12 @@ function routeWithLibavoid(graph, Avoid, rules)
     }
 
     routed = Object.keys(routes).length;
+
+    // Without a new route the edge gets back what it came with
+    for (var id in staying)
+    {
+      delete routes[id];
+    }
 
     if (routed > 0 || touched)
     {
@@ -10175,7 +10219,7 @@ function finalizeStreamingView(xml, opts)
   // The mark of newly drawn edges is for the routing below only: what is
   // shown, opened, copied or told to the model doesn't have it.
   var taken = createEdgeVersions().take(expandDiagramShorthand(absolutizeImageUrls(xml)).xml);
-  var rules = { versions: taken.versions, choose: opts.chooseRouting === true };
+  var rules = { versions: taken.versions, choose: opts.chooseRouting === true, keep: opts.keepRoutes === true };
 
   xml = taken.xml;
 
@@ -12796,6 +12840,7 @@ app.ontoolresult = function(result)
     var direction = null;
     var routing = null;
     var chooseRouting = false;
+    var keepRoutes = false;
     // PlantUML or CSV, converted here ('plantuml' or 'csv')
     var sourceFormat = null;
     var sourceText = null;
@@ -12835,6 +12880,7 @@ app.ontoolresult = function(result)
         direction = parsed.direction || null;
         routing = parsed.routing || null;
         chooseRouting = choseRoutingUnmarked(parsed._buildId);
+        keepRoutes = parsed.keepRoutes === true;
 
         if (typeof parsed.converted === 'string' && CONVERT_FORMAT_NAMES[parsed.converted] != null)
         {
@@ -12865,7 +12911,8 @@ app.ontoolresult = function(result)
     // converted: the result follows the preview of the same conversion,
     // whose cells it moves into place like a description's
     var layoutOpts = { skipIntroAnim: true, fadeIn: true, postLayout: postLayout, routing: routing,
-      autoRoute: mermaidText == null, chooseRouting: chooseRouting, described: (shownFromDescription || convertedFrom != null) && mermaidText == null };
+      autoRoute: mermaidText == null, chooseRouting: chooseRouting, keepRoutes: keepRoutes,
+      described: (shownFromDescription || convertedFrom != null) && mermaidText == null };
 
     // The result is drawn from here: a conversion of the tool input still
     // running is dropped (renderSourceDiagram's own shares its conversion)
@@ -16730,6 +16777,9 @@ export function createServer(html, options = {})
       if (direction) xmlPayload.direction = direction;
       if (routing) xmlPayload.routing = routing;
       if (explore === true) xmlPayload.explore = true;
+      // Lines routed before stay (shared/kept-routes.js). Said in the result,
+      // as the chats from before this key route them anew each time they open.
+      if (/libavoidRouting\s*=/.test(normalizedXml)) xmlPayload.keepRoutes = true;
       xmlPayload._buildId = buildId;
 
       var content = [

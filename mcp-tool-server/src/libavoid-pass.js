@@ -138,10 +138,15 @@ function loadShared()
       {
         return import("../../shared/edge-version.js");
       }),
+      import("./kept-routes.js").catch(function()
+      {
+        return import("../../shared/kept-routes.js");
+      }),
     ]).then(function(mods)
     {
       return { model: mods[0], xml: mods[1], choice: mods[2].createRouteChoice(), blockWidth: mods[3].blockWidth,
-        endRoom: mods[4].createEndRoom(), versions: mods[5].createEdgeVersions() };
+        endRoom: mods[4].createEndRoom(), versions: mods[5].createEdgeVersions(),
+        kept: mods[6].createKeptRoutes() };
     });
   }
 
@@ -169,6 +174,18 @@ function parentOffset(model, cell)
   }
 
   return { x: x, y: y };
+}
+
+// The waypoints of an edge in absolute coordinates.
+function lineOf(model, edge)
+{
+  var geo = model.getGeometry(edge);
+  var off = parentOffset(model, edge);
+
+  return ((geo != null && geo.points) || []).map(function(p)
+  {
+    return { x: p.x + off.x, y: p.y + off.y };
+  });
 }
 
 // Parse an mxGraph style string ("key=value;key2=value2;…") into a map.
@@ -378,18 +395,26 @@ function routeGraph(graph, Routing, Avoid, shared)
         // Fixed connection points (exitX/entryX…) route via directed pins and
         // the per-end jettySize gives their minimum stub — like the editor.
         var sm = parseStyleMap(model.getStyle(cell));
+        var fixed = shared.versions.versionOf(model.getStyle(cell)) < 1;
         edges.push({ id: id, source: s.id, target: t.id,
           sourceConstraint: fixedConstraint(Routing, sm, true),
           targetConstraint: fixedConstraint(Routing, sm, false),
           sourceJetty: jettyFor(sm, true),
           targetJetty: jettyFor(sm, false),
           room: { source: shared.endRoom.roomFor(sm, true, false), target: shared.endRoom.roomFor(sm, false, false) },
-          fixed: shared.versions.versionOf(model.getStyle(cell)) < 1 });
+          fixed: fixed,
+          line: (fixed && shared.kept.wasRouted(model.getStyle(cell))) ? lineOf(model, cell) : null });
       }
     }
   }
 
-  if (edges.length === 0) return;
+  // An edge of a diagram that was routed before keeps its line where that still
+  // fits the shapes (shared/kept-routes.js)
+  var asDrawn = (typeof Routing.toWorldFrame === "function") ? Routing.toWorldFrame(vertices, edges) :
+    { vertices: vertices, edges: edges };
+  var kept = shared.kept.keep(asDrawn.vertices, asDrawn.edges);
+
+  if (edges.every(function(e) { return kept[e.id]; })) return;
 
   // A page with an edge that was there before the rules below were made
   // (shared/edge-version.js) is routed once, as it always was.
@@ -460,6 +485,10 @@ function routeGraph(graph, Routing, Avoid, shared)
     var drawnAs = (typeof Routing.toWorldFrame === "function") ? Routing.toWorldFrame(vertices, solve) :
       { vertices: vertices, edges: solve };
 
+    // Before that the kept lines take the place of their routes, and the
+    // others move off them
+    kept = shared.kept.keep(asDrawn.vertices, asDrawn.edges, routes);
+    routes = shared.kept.apart(drawnAs.vertices, drawnAs.edges, routes, kept);
     routes = shared.endRoom.widenRoutes(drawnAs.vertices, drawnAs.edges, routes);
 
     // A straight line gets two waypoints, so that its floating ends meet the
@@ -496,7 +525,7 @@ function routeGraph(graph, Routing, Avoid, shared)
 
   edges.forEach(function(e)
   {
-    if (!Object.prototype.hasOwnProperty.call(drawn.routes, e.id)) return;
+    if (kept[e.id] || !Object.prototype.hasOwnProperty.call(drawn.routes, e.id)) return;
 
     var edge = cells[e.id];
     var route = drawn.routes[e.id];

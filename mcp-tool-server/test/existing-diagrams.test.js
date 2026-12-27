@@ -114,3 +114,25 @@ test("a file saved today opens again as it was saved", async function()
     }
   }
 });
+
+// The lines without the order of the keys in their styles
+function lines(xml)
+{
+  return drawn(xml).map(function(line)
+  {
+    const at = line.lastIndexOf(" ");
+
+    return line.slice(0, at + 1) + line.slice(at + 1).split(";").sort().join(";");
+  });
+}
+
+// Its edges have no version any more, but the lines the new rules gave them
+fixture.diagrams.forEach(function(d)
+{
+  test("a file routed today keeps its lines when it is routed again: " + d.name, async function()
+  {
+    const first = await saved(marked(d.xml), { routing: "libavoid" });
+
+    assert.deepEqual(lines(await saved(first, { routing: "libavoid" })), lines(first));
+  });
+});
