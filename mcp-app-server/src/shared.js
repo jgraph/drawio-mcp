@@ -25,6 +25,7 @@ import { readList as readSemanticList, typeName as semanticTypeName, fieldText a
 import { convertSource, serverConverts, typeName, FORMATS as CONVERT_FORMATS } from "../../shared/convert/index.js";
 import { describeSelection, fitSelection } from "../../shared/selection.js";
 import { createRouteChoice } from "../../shared/route-choice.js";
+import { createEdgeVersions } from "../../shared/edge-version.js";
 import { wellFormedError } from "../../shared/xml-check.js";
 import pkg from "../package.json" with { type: "json" };
 
@@ -1075,6 +1076,10 @@ ${createRouteChoice.toString()}
 // Room for the arrowhead where a route of the libavoid pass turns back at its
 // shape (shared/edge-end-room.js)
 ${createEndRoom.toString()}
+
+// Which routing rules an edge was drawn for (shared/edge-version.js): an old
+// chat's diagram is drawn anew here and has to look as it did
+${createEdgeVersions.toString()}
 
 // Table rows (rows="PK id|…") and role styles (role=step, …) expanded into
 // draw.io cells and styles, as the server does (shared/diagram-shorthand.js),
@@ -6861,9 +6866,22 @@ function libavoidOutsideLabel(graph, cell, b)
   return inRange ? label : null;
 }
 
-function routeWithLibavoid(graph, Avoid)
+/**
+ * Routes the edges of the diagram shown (the comment above
+ * LIBAVOID_SIDE_MIDPOINTS says how).
+ *
+ * @param {Graph} graph
+ * @param {Object} Avoid - the router
+ * @param {Object} [rules] - which rules the edges were drawn for: versions,
+ *   the version of each edge by id (createEdgeVersions().take; an edge without
+ *   one is routed as before there were versions), and choose, true to choose
+ *   between two routings also with such edges (choseRoutingUnmarked)
+ * @returns {boolean} whether routes were written
+ */
+function routeWithLibavoid(graph, Avoid, rules)
 {
   var model = graph.getModel();
+  var versions = (rules != null && rules.versions != null) ? rules.versions : {};
   var id;
 
   // Extract obstacles + edges in absolute model coordinates.
@@ -6919,7 +6937,8 @@ function routeWithLibavoid(graph, Avoid)
           targetPoints: (tc == null) ? LIBAVOID_SIDE_MIDPOINTS : null,
           sourceJetty: libavoidJettyFor(st, true),
           targetJetty: libavoidJettyFor(st, false),
-          room: { source: endRoom.roomFor(arrows, true, false), target: endRoom.roomFor(arrows, false, false) } });
+          room: { source: endRoom.roomFor(arrows, true, false), target: endRoom.roomFor(arrows, false, false) },
+          fixed: !(versions[id] >= 1) });
         edgeCells[id] = c;
       }
     }
@@ -6983,6 +7002,9 @@ function routeWithLibavoid(graph, Avoid)
   }
 
   var choice = createRouteChoice();
+  // A diagram with an edge that was there before the choice between two
+  // routings is routed once, as it always was (shared/edge-version.js)
+  var once = (rules == null || !rules.choose) && edges.some(function(e) { return e.fixed; });
   var routed = 0;
   var touched = false;
   var drawnPins;
@@ -7039,7 +7061,7 @@ function routeWithLibavoid(graph, Avoid)
     }
 
     // The router keeps a constant distance to the shape where a line turns
-    // back beside it: out until the arrowhead has room
+    // back beside it: out until the arrowhead has room (not for existing edges)
     var drawn = shapesDrawn(solve);
 
     routes = endRoom.widenRoutes(drawn.vertices, drawn.edges, routes);
@@ -7077,7 +7099,7 @@ function routeWithLibavoid(graph, Avoid)
 
     drawnPins = pins;
 
-    if (edges.length > choice.maxEdges)
+    if (once || edges.length > choice.maxEdges)
     {
       return null;
     }
@@ -7533,14 +7555,28 @@ function edgesCrossShapes(graph, found)
 }
 
 /**
+ * Whether a diagram was made by app server 1.16.2 (its commit in the result's
+ * _buildId), live from 26 December 2026 until the edges got their version. It
+ * chose between two routings for every diagram, so the chats of that time show
+ * the better one and keep it. A self-hosted 1.16.2 without git (the Docker
+ * image) says 'no-git@<time>', as all its versions do: its chats can't be told
+ * apart and are routed once.
+ */
+function choseRoutingUnmarked(buildId)
+{
+  return typeof buildId === 'string' && /^8b2ee2c/.test(buildId);
+}
+
+/**
  * Async wrapper around routeWithLibavoid: await router readiness, then route.
  * Degrades gracefully — calls onDone(false) (diagram stays unrouted) when
  * libavoid isn't present, failed to load, or routing throws.
  *
  * @param {Graph} graph
+ * @param {Object} rules - see routeWithLibavoid
  * @param {function(boolean)} [onDone] - true when routes were applied.
  */
-function applyRouting(graph, onDone)
+function applyRouting(graph, rules, onDone)
 {
   var done = function(applied)
   {
@@ -7556,7 +7592,7 @@ function applyRouting(graph, onDone)
   window.__libavoidReady.then(function(Avoid)
   {
     if (Avoid == null) { done(false); return; }
-    try { done(routeWithLibavoid(graph, Avoid)); }
+    try { done(routeWithLibavoid(graph, Avoid, rules)); }
     catch (e) { console.error('[libavoid] routing failed:', (e && e.message), e); done(false); }
   }).catch(function() { done(false); });
 }
@@ -7569,9 +7605,9 @@ function applyRouting(graph, onDone)
  * no flash of the un-faded routes. Vertices never move, so there is no
  * camera change. onComplete(applied) fires after the pass either way.
  */
-function runRoutingPass(graph, onComplete)
+function runRoutingPass(graph, rules, onComplete)
 {
-  applyRouting(graph, function(applied)
+  applyRouting(graph, rules, function(applied)
   {
     if (applied)
     {
@@ -10135,10 +10171,16 @@ var lastFinalizedKey = null;
 function finalizeStreamingView(xml, opts)
 {
   opts = opts || {};
-  xml = expandDiagramShorthand(absolutizeImageUrls(xml)).xml;
+
+  // The mark of newly drawn edges is for the routing below only: what is
+  // shown, opened, copied or told to the model doesn't have it.
+  var taken = createEdgeVersions().take(expandDiagramShorthand(absolutizeImageUrls(xml)).xml);
+  var rules = { versions: taken.versions, choose: opts.chooseRouting === true };
+
+  xml = taken.xml;
 
   var key = (xml || '') + '|' + (opts.postLayout || '') + '|' + (opts.routing || '') + '|' + (opts.replaceMode ? 'r' : '') +
-    '|' + (opts.autoRoute ? 'a' : '');
+    '|' + (opts.autoRoute ? 'a' : '') + '|' + JSON.stringify(rules);
   if (key === lastFinalizedKey)
   {
     return;
@@ -10301,7 +10343,7 @@ function finalizeStreamingView(xml, opts)
         // morph so it sees where things actually landed.
         if (opts.routing)
         {
-          runRoutingPass(streamGraph);
+          runRoutingPass(streamGraph, rules);
         }
 
         // Second-stage fit: cells have just morphed into place and
@@ -10354,7 +10396,7 @@ function finalizeStreamingView(xml, opts)
       console.log('[libavoid] an edge crosses a shape, routing');
     }
 
-    runRoutingPass(streamGraph);
+    runRoutingPass(streamGraph, rules);
   }
 
   notifySize('finalize');
@@ -12753,6 +12795,7 @@ app.ontoolresult = function(result)
     var postLayout = null;
     var direction = null;
     var routing = null;
+    var chooseRouting = false;
     // PlantUML or CSV, converted here ('plantuml' or 'csv')
     var sourceFormat = null;
     var sourceText = null;
@@ -12791,6 +12834,7 @@ app.ontoolresult = function(result)
         postLayout = parsed.postLayout || null;
         direction = parsed.direction || null;
         routing = parsed.routing || null;
+        chooseRouting = choseRoutingUnmarked(parsed._buildId);
 
         if (typeof parsed.converted === 'string' && CONVERT_FORMAT_NAMES[parsed.converted] != null)
         {
@@ -12821,7 +12865,7 @@ app.ontoolresult = function(result)
     // converted: the result follows the preview of the same conversion,
     // whose cells it moves into place like a description's
     var layoutOpts = { skipIntroAnim: true, fadeIn: true, postLayout: postLayout, routing: routing,
-      autoRoute: mermaidText == null, described: (shownFromDescription || convertedFrom != null) && mermaidText == null };
+      autoRoute: mermaidText == null, chooseRouting: chooseRouting, described: (shownFromDescription || convertedFrom != null) && mermaidText == null };
 
     // The result is drawn from here: a conversion of the tool input still
     // running is dropped (renderSourceDiagram's own shares its conversion)
@@ -15459,6 +15503,12 @@ function appendOpenUrl(content, rendersInline, hidden, data, type, postLayout, l
     data = withElkLayout(data);
   }
 
+  // The mark of newly drawn edges is for the app's viewer (edgeVersions)
+  if (type === "xml")
+  {
+    data = edgeVersions.take(data).xml;
+  }
+
   // draw.io converts Mermaid and CSV behind a #create= link, but not
   // PlantUML, which only the viewer converts here: no link, a redraw.
   if (type === "plantuml")
@@ -15870,6 +15920,9 @@ function csvProblem(text, converted)
 
   return null;
 }
+
+// Which routing rules an edge was drawn for (shared/edge-version.js)
+var edgeVersions = createEdgeVersions();
 
 /**
  * The passes every XML diagram goes through before the payload goes anywhere
@@ -16337,7 +16390,8 @@ export function createServer(html, options = {})
    */
   async function convertedResult(conversion, format, postLayout, swapNote, explore, ctx)
   {
-    var xml = absolutizeImageUrls(finishDiagramXml(conversion.xml));
+    // Drawn just now, so its edges get today's routing in the viewer
+    var xml = absolutizeImageUrls(finishDiagramXml(edgeVersions.mark(conversion.xml)));
     var payload = { xml: xml, converted: format, _buildId: buildId };
 
     if (explore === true)
@@ -16784,7 +16838,8 @@ export function createServer(html, options = {})
         // out from its description, and how to change it (modelContextText).
         // layout: what a change passes back to keep the shapes where they
         // are (shared/semantic/keep.js); the server stores nothing.
-        var payload = { xml: absolutizeImageUrls(finishDiagramXml(r.xml)), described: true, _buildId: buildId };
+        // Its edges are drawn just now and get today's routing in the viewer.
+        var payload = { xml: absolutizeImageUrls(finishDiagramXml(edgeVersions.mark(r.xml))), described: true, _buildId: buildId };
 
         if (args.explore === true)
         {

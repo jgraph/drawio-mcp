@@ -23,9 +23,11 @@ function vertex(id, x, y, w, h, style, parent)
     '" height="' + h + '" as="geometry"/></mxCell>';
 }
 
+// Edges as a model writes them today: edgeVersion=1 asks for the room
+// (shared/edge-version.js).
 function edge(id, source, target, style, points, parent)
 {
-  return '<mxCell id="' + id + '" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;' + (style || "") +
+  return '<mxCell id="' + id + '" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;edgeVersion=1;' + (style || "") +
     '" edge="1" parent="' + (parent || "1") + '" source="' + source + '" target="' + target +
     '"><mxGeometry relative="1" as="geometry">' + (points == null ? "" : '<Array as="points">' +
     points.map(function(p) { return '<mxPoint x="' + p[0] + '" y="' + p[1] + '"/>'; }).join("") + "</Array>") +

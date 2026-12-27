@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRouteChoice } from "../../shared/route-choice.js";
 import { createEndRoom } from "../../shared/edge-end-room.js";
+import { createEdgeVersions } from "../../shared/edge-version.js";
 import { MxGeometry, MxPoint } from "../../shared/mx-model.js";
 import { transformPages } from "../../shared/mx-xml.js";
 
@@ -80,9 +81,12 @@ function sceneOf(graph)
 }
 
 // Runs the pass with the routes computeRoutes gives and returns each edge's
-// style and waypoints as the view then has them
-function run(xml, computeRoutes)
+// style and waypoints as the view then has them. choose is what the viewer
+// passes for a chat whose diagrams were shown with the choice before edges had
+// a version (choseRoutingUnmarked).
+function run(xml, computeRoutes, choose)
 {
+  const taken = createEdgeVersions().take(xml);
   const names = ["mxGeometry", "mxPoint", "mxConstants", "mxUtils", "AvoidRouting", "createRouteChoice", "getAbsoluteModelBounds",
     "getAbsoluteParentOffset", "libavoidShapeFrame", "libavoidOutsideLabel", "libavoidRoutesEdge", "libavoidFixedConstraint",
     "libavoidJettyFor", "libavoidIsTableRow", "libavoidFacingPins", "libavoidScene", "LIBAVOID_SIDE_MIDPOINTS", "console",
@@ -95,7 +99,7 @@ function run(xml, computeRoutes)
   let graph = null;
 
   // Run outside of transformPages, which leaves a page whose transform throws as it is
-  transformPages(xml, function(g) { graph = g; });
+  transformPages(taken.xml, function(g) { graph = g; });
 
   const model = graph.getModel();
 
@@ -105,7 +109,8 @@ function run(xml, computeRoutes)
   pass(MxGeometry, MxPoint, { STYLE_EDGE: "edgeStyle" }, { setStyle: setStyle },
     { computeRoutes: computeRoutes }, createRouteChoice, boundsOf, function() { return { x: 0, y: 0 }; }, none, none,
     function() { return true; }, none, none, function() { return false; },
-    function() { return { source: SIDES, target: SIDES }; }, sceneOf, SIDES, { log: function() {} }, createEndRoom)(graph, {});
+    function() { return { source: SIDES, target: SIDES }; }, sceneOf, SIDES, { log: function() {} }, createEndRoom)(graph, {},
+    { versions: taken.versions, choose: choose === true });
 
   Object.values(model.cells).forEach(function(cell)
   {
@@ -126,9 +131,10 @@ function box(id, x, y)
     '" width="100" height="40" as="geometry"/></mxCell>';
 }
 
+// Edges drawn for the rules there are today (shared/edge-version.js)
 function edge(id, from, to, style)
 {
-  return '<mxCell id="' + id + '" value="" style="edgeStyle=orthogonalEdgeStyle;' + (style || "") + '" edge="1" parent="1" source="' + from +
+  return '<mxCell id="' + id + '" value="" style="edgeStyle=orthogonalEdgeStyle;edgeVersion=1;' + (style || "") + '" edge="1" parent="1" source="' + from +
     '" target="' + to + '"><mxGeometry relative="1" as="geometry"/></mxCell>';
 }
 
@@ -189,4 +195,68 @@ test("where a route turns back at its shape, the lane goes out until the arrowhe
   assert.deepEqual(lane("endArrow=block;endSize=16;strokeWidth=2;"), [[-36, 320], [-36, 20]], "by the size of the arrow");
   assert.deepEqual(lane("endArrow=none;endSize=30;"), [[-24, 320], [-24, 20]], "without an arrow");
   assert.deepEqual(lane("jettySize=10;"), [[-16, 320], [-16, 20]], "the author's own distance");
+});
+
+// Edges of a diagram that existed before: no edgeVersion in their style
+function existing(xml)
+{
+  return xml.replaceAll("edgeVersion=1;", "");
+}
+
+test("an existing diagram is routed once, and its routes stay as the router gives them", function()
+{
+  const solves = [];
+  const edges = run(existing(TWO), function(Avoid, vertices, solve)
+  {
+    solves.push(isPinned(solve));
+
+    return { ab: BENT.ab, cd: BENT.cd };
+  });
+
+  assert.deepEqual(solves, [false], "no second routing");
+  assert.deepEqual(edges.ab.at, [[200, 20], [200, 120]]);
+  assert.deepEqual(edges.cd.at, [[200, 320], [200, 420]]);
+
+  const loop = '<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>' + box("a", 0, 0) + box("b", 0, 300) +
+    edge("ba", "b", "a") + "</root></mxGraphModel>";
+  const lane = [{ x: -16, y: 320 }, { x: -16, y: 20 }];
+
+  assert.deepEqual(run(existing(loop), function() { return { ba: lane }; }).ba.at, [[-16, 320], [-16, 20]], "the lane too");
+});
+
+test("one existing edge on the page keeps the first routing for all, but not the arrowhead's room of the new ones", function()
+{
+  const solves = [];
+  const page = '<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>' + box("a", 0, 0) + box("b", 0, 300) +
+    box("c", 600, 0) + box("d", 600, 300) + edge("new", "b", "a") + existing(edge("old", "d", "c")) + "</root></mxGraphModel>";
+  const edges = run(page, function(Avoid, vertices, solve)
+  {
+    solves.push(isPinned(solve));
+
+    return { new: [{ x: -16, y: 320 }, { x: -16, y: 20 }], old: [{ x: 584, y: 320 }, { x: 584, y: 20 }] };
+  });
+
+  assert.deepEqual(solves, [false]);
+  assert.deepEqual(edges.new.at, [[-24, 320], [-24, 20]]);
+  assert.deepEqual(edges.old.at, [[584, 320], [584, 20]]);
+});
+
+test("a chat that was shown the better of two routings keeps it, without the room for the arrowhead", function()
+{
+  let attempts = 0;
+  const edges = run(existing(TWO), function(Avoid, vertices, solve)
+  {
+    attempts += isPinned(solve) ? 1 : 0;
+
+    return isPinned(solve) ? { ab: [{ x: 200, y: 70 }], cd: [{ x: 200, y: 370 }] } : { ab: BENT.ab, cd: BENT.cd };
+  }, true);
+
+  assert.ok(attempts > 0);
+  assert.equal(edges.ab.points, 1);
+
+  const loop = '<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>' + box("a", 0, 0) + box("b", 0, 300) +
+    edge("ba", "b", "a") + "</root></mxGraphModel>";
+
+  assert.deepEqual(run(existing(loop), function() { return { ba: [{ x: -16, y: 320 }, { x: -16, y: 20 }] }; }, true).ba.at,
+    [[-16, 320], [-16, 20]]);
 });

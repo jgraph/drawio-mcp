@@ -190,7 +190,7 @@ test("the result after a preview moves the cells too and drops what the last par
   assert.match(source, /streamMergeXmlDelta\(streamGraph, streamPendingEdges, doc\.documentElement, opts\.described\)/);
   assert.match(source, /if \(opts\.replaceMode \|\| opts\.described\)/);
   // (and when it follows the preview of a diagram the server converted)
-  assert.match(source, /autoRoute: mermaidText == null, described: \(shownFromDescription \|\| convertedFrom != null\) && mermaidText == null \}/);
+  assert.match(source, /autoRoute: mermaidText == null, chooseRouting: chooseRouting, described: \(shownFromDescription \|\| convertedFrom != null\) && mermaidText == null \}/);
   // and every preview of a description does
   assert.match(source, /streamMergeXmlDelta\(streamGraph, streamPendingEdges, xmlNode, true\)/);
 });
@@ -200,7 +200,7 @@ test("a result alone says that it came from a description", function()
   // a host that hands over the result without the input before it: the
   // model is still told to change the description, not "the XML as you sent it"
   assert.match(source, /if \(parsed\.described === true\)\n\s+\{\n\s+shownFromDescription = true;/);
-  assert.match(source, /var payload = \{ xml: absolutizeImageUrls\(finishDiagramXml\(r\.xml\)\), described: true, _buildId: buildId \};/);
+  assert.match(source, /var payload = \{ xml: absolutizeImageUrls\(finishDiagramXml\(edgeVersions\.mark\(r\.xml\)\)\), described: true, _buildId: buildId \};/);
   // create_diagram's payloads don't have the key
   assert.equal(source.match(/described: true/g).length, 1);
 });

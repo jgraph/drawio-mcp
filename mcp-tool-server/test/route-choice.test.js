@@ -16,7 +16,9 @@ import { wellFormedError } from "../../shared/xml-check.js";
 ROUTING_CORE.url = fileURLToPath(new URL("../vendor/libavoid/libavoid-routing.js", import.meta.url));
 
 const BOX = "rounded=1;whiteSpace=wrap;html=1;";
-const EDGE = "edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;";
+// Edges drawn for the rules there are today (shared/edge-version.js): others
+// keep the first routing.
+const EDGE = "edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;edgeVersion=1;";
 
 function vertex(id, x, y, w, h, style, label)
 {

@@ -36,7 +36,9 @@ const APP_STUB = "var App = function() { this.tools = {}; };" +
   "App.prototype.updateModelContext = function() { return Promise.resolve(); };";
 
 const BOX = "rounded=1;whiteSpace=wrap;html=1;";
-const EDGE = "edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;";
+// Edges drawn for the rules there are today (shared/edge-version.js): with
+// others the first routing stays (existing-diagrams-browser.test.js)
+const EDGE = "edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;edgeVersion=1;";
 
 function xml(cells)
 {
@@ -194,7 +196,8 @@ function route(xml)
     document.body.appendChild(div);
 
     var graph = new Graph(div);
-    var node = mxUtils.parseXml(xml).documentElement;
+    var taken = createEdgeVersions().take(xml);
+    var node = mxUtils.parseXml(taken.xml).documentElement;
     new mxCodec(node.ownerDocument).decode(node, graph.getModel());
     graph.view.validate();
 
@@ -212,7 +215,7 @@ function route(xml)
       }
 
       var start = performance.now();
-      out.applied = routeWithLibavoid(graph, Avoid);
+      out.applied = routeWithLibavoid(graph, Avoid, { versions: taken.versions });
       out.ms = performance.now() - start;
     }
     finally

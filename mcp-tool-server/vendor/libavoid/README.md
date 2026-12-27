@@ -62,3 +62,28 @@ cp package/LICENSE              vendor/libavoid/LICENSE
 `libavoid-routing.js` is NOT part of the upstream package — refresh it from
 drawio-dev (`cp ../drawio-dev/src/main/webapp/js/libavoid-js/libavoid-routing.js
 vendor/libavoid/`).
+
+**An update never changes an existing diagram** (the repository's `AGENTS.md`,
+"Existing diagrams keep their routes"). What is new in the core has to be
+behind an option of `computeRoutes` that is off by default; the passes here
+switch it on only for edges with a new number of `edgeVersion`. So before the
+copy is committed, run with the new core:
+
+```sh
+# in mcp-tool-server/, with the new libavoid-routing.js copied over
+node --test test/existing-diagrams.test.js test/libavoid-pass.test.js
+# in mcp-app-server/, needs Chrome, Edge or Chromium and the network
+LIBAVOID_PATH=<drawio-dev>/src/main/webapp/js/libavoid-js \
+  node --test test/existing-diagrams-browser.test.js
+```
+
+The recorded diagrams are few, so also route some hundred generated ones with
+the old and the new core and compare the results. If one differs, don't take
+the core over and don't record the fixture again: the change needs an option
+in drawio-dev first, before the draw.io release that ships it, since both
+servers load the released core from the CDN without a release here. Without
+`LIBAVOID_PATH` the browser test checks the core that is on the CDN.
+
+Checked this way on 27 December 2026 with 400 generated diagrams: the core of
+drawio-dev `c2ea522660` (23 December, lanes on both sides of their line) and
+this copy route all of them the same as they are called here.
