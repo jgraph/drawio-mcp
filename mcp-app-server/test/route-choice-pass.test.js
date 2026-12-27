@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { createRouteChoice } from "../../shared/route-choice.js";
 import { createEndRoom } from "../../shared/edge-end-room.js";
 import { createEdgeVersions } from "../../shared/edge-version.js";
+import { createKeptRoutes } from "../../shared/kept-routes.js";
 import { MxGeometry, MxPoint } from "../../shared/mx-model.js";
 import { transformPages } from "../../shared/mx-xml.js";
 
@@ -90,7 +91,7 @@ function run(xml, computeRoutes, choose)
   const names = ["mxGeometry", "mxPoint", "mxConstants", "mxUtils", "AvoidRouting", "createRouteChoice", "getAbsoluteModelBounds",
     "getAbsoluteParentOffset", "libavoidShapeFrame", "libavoidOutsideLabel", "libavoidRoutesEdge", "libavoidFixedConstraint",
     "libavoidJettyFor", "libavoidIsTableRow", "libavoidFacingPins", "libavoidScene", "LIBAVOID_SIDE_MIDPOINTS", "console",
-    "createEndRoom"];
+    "createEndRoom", "createKeptRoutes"];
   const none = function() { return null; };
   const pass = new Function(...names, extract("libavoidOffMidPin") + extract("writeLibavoidRoutes") +
     extract("routeWithLibavoid") + "return routeWithLibavoid;");
@@ -109,7 +110,7 @@ function run(xml, computeRoutes, choose)
   pass(MxGeometry, MxPoint, { STYLE_EDGE: "edgeStyle" }, { setStyle: setStyle },
     { computeRoutes: computeRoutes }, createRouteChoice, boundsOf, function() { return { x: 0, y: 0 }; }, none, none,
     function() { return true; }, none, none, function() { return false; },
-    function() { return { source: SIDES, target: SIDES }; }, sceneOf, SIDES, { log: function() {} }, createEndRoom)(graph, {},
+    function() { return { source: SIDES, target: SIDES }; }, sceneOf, SIDES, { log: function() {} }, createEndRoom, createKeptRoutes)(graph, {},
     { versions: taken.versions, choose: choose === true });
 
   Object.values(model.cells).forEach(function(cell)

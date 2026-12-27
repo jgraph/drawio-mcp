@@ -57,8 +57,10 @@ function notReady(seen)
 }
 
 // Runs in the page: a diagram in a graph of its own, routed as the app does
-function route(xml)
+function route(arg)
 {
+  var xml = (typeof arg === "string") ? arg : arg.xml;
+
   return window.__libavoidReady.then(function(Avoid)
   {
     var div = document.createElement("div");
@@ -70,7 +72,7 @@ function route(xml)
     var node = mxUtils.parseXml(taken.xml).documentElement;
     new mxCodec(node.ownerDocument).decode(node, graph.getModel());
     graph.view.validate();
-    routeWithLibavoid(graph, Avoid, { versions: taken.versions });
+    routeWithLibavoid(graph, Avoid, { versions: taken.versions, keep: arg.keep === true });
     div.parentNode.removeChild(div);
 
     return mxUtils.getXml(new mxCodec().encode(graph.getModel()));
@@ -295,4 +297,46 @@ inBrowser("a chat with the second routing of 1.16.2 keeps it, and a new diagram 
   assert.notDeepEqual(drawn(kept), d.viewer);
   assert.deepEqual(drawn(kept), drawn(today));
   assert.doesNotMatch(today, /edgeVersion/);
+});
+
+// A line of a drawn diagram, whatever the order of the keys in its style
+function lines(xml)
+{
+  return drawn(xml.replace(/style="([^"]*)"/g, function(all, style)
+  {
+    return 'style="' + style.split(";").filter(Boolean).sort().join(";") + '"';
+  }));
+}
+
+inBrowser("a diagram the viewer has routed keeps its lines when it is routed again", async function()
+{
+  const moved = [];
+
+  for (const d of DIAGRAMS)
+  {
+    for (const xml of [d.xml, marked(d.xml)])
+    {
+      const once = await evaluate(route, { xml: xml });
+      const again = await evaluate(route, { xml: once, keep: true });
+
+      if (lines(again).join("\n") !== lines(once).join("\n"))
+      {
+        moved.push(d.name + ((xml === d.xml) ? "" : " (drawn today)"));
+      }
+    }
+  }
+
+  assert.deepEqual(moved, []);
+});
+
+inBrowser("a routed diagram sent again is shown as it was, in a chat from before as that chat showed it", async function()
+{
+  const d = named("lanes");
+  const xml = await open({ xml: marked(d.xml), routing: "libavoid", _buildId: "1234567@2027-01-15T12:00:00.000Z" });
+  const today = await open({ xml: xml, routing: "libavoid", keepRoutes: true, _buildId: "1234567@2027-01-15T12:00:00.000Z" });
+  const before = await open({ xml: xml, routing: "libavoid", _buildId: "8b465de@2026-12-12T12:00:00.000Z" });
+
+  assert.deepEqual(lines(today), lines(xml));
+  assert.deepEqual(lines(before), lines(await evaluate(route, { xml: xml })));
+  assert.notDeepEqual(lines(before), lines(xml), "the two differ, or this shows nothing");
 });

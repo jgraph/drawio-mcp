@@ -13,6 +13,7 @@ src/label-perimeter.js
 src/edge-waypoints.js
 src/edge-end-room.js
 src/edge-version.js
+src/kept-routes.js
 src/icon-resolver.js
 src/icon-table.js
 src/xml-check.js

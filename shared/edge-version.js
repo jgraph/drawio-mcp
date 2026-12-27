@@ -24,7 +24,8 @@
 //
 // draw.io doesn't know the key. The servers and the viewer take it out of what
 // leaves them (`take`: files, links, copies), so a diagram is an existing one
-// from then on.
+// from then on. Where libavoid has drawn its lines, they stay when it is routed
+// again (kept-routes.js).
 //
 // The app server's viewer gets the factory as text
 // (createEdgeVersions.toString()), so it refers to nothing outside itself.
