@@ -1473,6 +1473,17 @@ test("a PlantUML setting of a stereotype is no message, and a message from a nam
     assert.deepEqual(sequenceOf("A -> B : m", line).texts, ["A > B : m", text], line);
   }
 
+  // no receiver a message can have: the text of the setting
+  for (const [line, title] of [["title -x (draft copy)", "-x (draft copy)"], ["title -> \"a b\" c", "-> \"a b\" c"],
+    ["title -x (draft copy) : v2", "-x (draft copy) : v2"]])
+  {
+    const t = convertPlantUml("@startuml\nA -> B : m\n" + line + "\n@enduml");
+
+    assert.equal(t.sequence && t.sequence.title, title, line + ": " + JSON.stringify(t.error));
+  }
+
+  assert.deepEqual(sequenceOf("A -> B : m", "title -x (draft)").texts, ["A > B : m", "title > (draft) : "]);
+
   // and texts that start with a dash stay settings
   for (const line of ["legend - x Api", "header -x see the Api", "caption - Api", "header - x"])
   {

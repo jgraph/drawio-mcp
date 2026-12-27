@@ -963,8 +963,10 @@ function parseSequence(lines, partial)
     let m;
 
     const arrow = SETTING_LINK.test(s) ? ARROW.exec(s) : null;
-    // one with only a cross or a circle needs no text either (`Legend -x Api`)
-    const message = arrow != null && isMessage(arrow);
+    // one with only a cross or a circle needs no text either (`Legend -x Api`);
+    // where nothing after it can be a receiver, it is the setting's text
+    // (`title -x (draft copy)`)
+    const message = arrow != null && isMessage(arrow) && readReceiver(arrow[3]).tail != null;
     const skipped = message || s !== st.text ? -1 : skipSetting(lines, i, ignored);
 
     if (skipped >= 0)
@@ -1522,6 +1524,21 @@ function parseSequence(lines, partial)
 }
 
 /**
+ * What follows the arrow of a message: its receiver with the marks after it,
+ * as RECEIVER matches them (null: no receiver), and the text after the `:`.
+ */
+function readReceiver(s)
+{
+  const rest = s.trim();
+  // a colon in the quotes of the receiver's name starts no text
+  const quoted = QUOTED_NAME.exec(rest);
+  const colon = rest.indexOf(":", quoted != null ? quoted[0].length : 0);
+  const name = (colon < 0 ? rest : rest.substring(0, colon)).trim();
+
+  return { name: name, tail: RECEIVER.exec(name), text: colon < 0 ? "" : rest.substring(colon + 1) };
+}
+
+/**
  * One message: the arrow's ends, line and color, the receiver's ++ -- ** !!
  * and the text after `:`.
  */
@@ -1529,24 +1546,13 @@ function readMessage(m, st, idOf)
 {
   const arrow = m[2];
   let from = idOf(m[1]);
-  let rest = m[3].trim();
-  let text = "";
-  // a colon in the quotes of the receiver's name starts no text
-  const quoted = QUOTED_NAME.exec(rest);
-  const colon = rest.indexOf(":", quoted != null ? quoted[0].length : 0);
-
-  if (colon >= 0)
-  {
-    text = rest.substring(colon + 1);
-    rest = rest.substring(0, colon);
-  }
 
   // the receiver, then ++ (activate it), -- (deactivate the sender),
   // ** (create it), !! (destroy it), each with an optional color, or the
   // color alone (the color of the activation `autoactivate on` makes)
-  const tail = RECEIVER.exec(rest.trim());
+  const { name, tail, text } = readReceiver(m[3]);
 
-  if (tail == null || (tail[1] === "" && !/[\])]$/.test(arrow) && !/^[\[?]/.test(rest.trim())))
+  if (tail == null || (tail[1] === "" && !/[\])]$/.test(arrow) && !/^[\[?]/.test(name)))
   {
     if (tail != null && tail[1] === "" && from !== "")
     {

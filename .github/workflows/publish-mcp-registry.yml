@@ -78,6 +78,7 @@ jobs:
     concurrency:
       group: deploy-app-server-production
       cancel-in-progress: false
+      queue: max
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment:

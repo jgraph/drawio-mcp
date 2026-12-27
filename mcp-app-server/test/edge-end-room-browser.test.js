@@ -4,6 +4,7 @@ import http from "node:http";
 import { createRequire } from "node:module";
 import { buildHtml } from "../src/shared.js";
 import { makeRoomForArrows } from "../../shared/edge-end-room.js";
+import { waitForViewer } from "./viewer-ready.js";
 
 // Whether draw.io draws the room for the arrowhead that shared/edge-end-room.js
 // asks for: its own router with the jettySize written into the style, and the
@@ -13,7 +14,7 @@ import { makeRoomForArrows } from "../../shared/edge-end-room.js";
 // Needs a browser and the network (the viewer comes from viewer.diagrams.net):
 // without a browser (CHROME_PATH, or the usual install paths), with
 // DRAWIO_TEST_BROWSER=off or when the viewer can't be loaded the tests are
-// skipped.
+// skipped. An app script that doesn't run fails them (viewer-ready.js).
 
 const require = createRequire(import.meta.url);
 const browserTools = require("../../plugins/claude-code/skills/drawio/scripts/mermaid-to-drawio.js");
@@ -123,11 +124,6 @@ function draw(arg)
   });
 }
 
-function ready()
-{
-  return typeof Graph !== "undefined" && window.__libavoidReady != null && typeof routeWithLibavoid === "function";
-}
-
 async function openPage(cdp, url)
 {
   const target = await cdp.send("Target.createTarget", { url: "about:blank" });
@@ -196,22 +192,11 @@ async function run()
       evaluate = await openPage(cdp, url);
     }
 
-    let loaded = false;
+    const skip = await waitForViewer(evaluate);
 
-    for (let i = 0; i < 300 && !loaded; i++)
+    if (skip != null)
     {
-      // The page may navigate while it is asked
-      loaded = await evaluate(ready).catch(function() { return false; });
-
-      if (!loaded)
-      {
-        await new Promise(function(resolve) { setTimeout(resolve, 100); });
-      }
-    }
-
-    if (!loaded)
-    {
-      return { skip: "the viewer could not be loaded" };
+      return { skip: skip };
     }
 
     const out = {};
@@ -222,7 +207,7 @@ async function run()
 
       out[name] = { written: await evaluate(draw, { xml: xml }),
         placed: await evaluate(draw, { xml: makeRoomForArrows(xml).xml }),
-        routed: await evaluate(draw, { xml: xml, libavoid: true }) };
+        routed: await evaluate(draw, { xml: makeRoomForArrows(xml).xml, libavoid: true }) };
     }
 
     out.open = await evaluate(draw, { xml: loop(COLUMN, "full", "choose", ""), libavoid: true });

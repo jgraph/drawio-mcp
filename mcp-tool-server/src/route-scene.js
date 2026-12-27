@@ -391,7 +391,8 @@ export function createScene(graph, vertices, cells, blockWidth, fits)
 
     if (bends.length < 2)
     {
-      var p = bends[0];
+      // (one on the border counts as inside, as in mxUtils.contains)
+      var p = bends.filter(function(q) { return q.x < b.x || q.x > b.x + b.w || q.y < b.y || q.y > b.y + b.h; })[0];
       var segment = number(style.segment, LOOP);
       var upright = style.direction === "north" || style.direction === "south";
       var dx = segment, dy = segment;
@@ -502,12 +503,15 @@ export function createScene(graph, vertices, cells, blockWidth, fits)
       return null;
     }
 
+    // An edge of one point draws nothing a label could cover
+    var drawn = lines.filter(function(line) { return line.points.length > 1; });
+
     lines.forEach(function(line)
     {
       line.labels = line.labels.map(function(c)
       {
         var label = labelOn(line, sizeOf(graph.getLabel(c), styleOf(c), 0, blockWidth), styleOf(c),
-          model.getGeometry(c), function(r) { return taken(r, placed, lines, line); });
+          model.getGeometry(c), function(r) { return taken(r, placed, drawn, line); });
 
         placed.push(label);
 

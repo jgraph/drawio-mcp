@@ -216,6 +216,7 @@ jobs:
     concurrency:
       group: deploy-app-server-production
       cancel-in-progress: false
+      queue: max
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -236,24 +237,39 @@ jobs:
       # can, as this job has the concurrency group. The build is read on its own,
       # so that a production that fails its smoke test still says it; one that
       # is down or has an unknown build doesn't keep its repair from going out.
+      # Where the traffic is split, each version that gets some is asked by its
+      # id; where the versions can't be read, whichever answers.
       - name: Check what production serves
         id: live
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
-          live=$(node .github/scripts/smoke-app-server.mjs "$PRODUCTION_URL" --build) || live=""
-          echo "Production: build ${live:-unknown}"
-          build=$(sed -nE 's/^([0-9a-f]{7,40})(-dirty)?@.*/\1/p' <<< "$live")
-          commit=""
+          active=""
 
-          if [ -n "$build" ]; then
-            commit=$(git rev-parse --verify --quiet "$build^{commit}") || commit=""
+          if (cd mcp-app-server && npx --no-install wrangler deployments status --json --env "") > "$RUNNER_TEMP/wrangler-live"; then
+            active=$(node -p 'JSON.parse(fs.readFileSync(process.argv[1], "utf8")).versions.filter((v) => v.percentage > 0).map((v) => v.version_id).join(" ")' "$RUNNER_TEMP/wrangler-live") || active=""
           fi
 
-          if [ -z "$commit" ]; then
-            echo "::warning::The commit production serves is unknown, so it could not be compared with $GITHUB_SHA."
-          elif ! git merge-base --is-ancestor "$commit" "$GITHUB_SHA"; then
-            echo "::error::Production serves $commit, which $GITHUB_SHA doesn't contain: it is newer or from another branch. Run this workflow again from main."
-            exit 1
-          fi
+          read -ra versions <<< "$active"
+
+          for version in "${versions[@]:-}"; do
+            live=$(node .github/scripts/smoke-app-server.mjs "$PRODUCTION_URL" ${version:+--worker-version "$version"} --build) || live=""
+            echo "Production${version:+, version $version}: build ${live:-unknown}"
+            build=$(sed -nE 's/^([0-9a-f]{7,40})(-dirty)?@.*/\1/p' <<< "$live")
+            commit=""
+
+            if [ -n "$build" ]; then
+              commit=$(git rev-parse --verify --quiet "$build^{commit}") || commit=""
+            fi
+
+            if [ -z "$commit" ]; then
+              echo "::warning::The commit production serves is unknown, so it could not be compared with $GITHUB_SHA."
+            elif ! git merge-base --is-ancestor "$commit" "$GITHUB_SHA"; then
+              echo "::error::Production serves $commit, which $GITHUB_SHA doesn't contain: it is newer or from another branch. Run this workflow again from main."
+              exit 1
+            fi
+          done
 
           tools=$(node mcp-app-server/src/tools-list-hash.js "$PRODUCTION_URL" | head -n 1) || tools=""
           echo "tools=$tools" >> "$GITHUB_OUTPUT"
@@ -272,12 +288,21 @@ jobs:
 
           # what is live, to go back to: each version with its share of the
           # traffic, as "<id>@<percent> <id>@<percent>"; empty where nothing was
-          # deployed yet. Where it can't be read, nothing is replaced.
+          # deployed yet. Where it can't be read, or the shares are no whole
+          # split that could be restored, nothing is replaced.
           status="$RUNNER_TEMP/wrangler-status"
+          split='
+            const v = JSON.parse(fs.readFileSync(process.argv[1], "utf8")).versions;
+            const whole = v.every((e) => typeof e.version_id === "string" && /^\w[\w-]*$/.test(e.version_id) &&
+              Number.isFinite(e.percentage) && e.percentage >= 0 && e.percentage <= 100) &&
+              new Set(v.map((e) => e.version_id)).size === v.length &&
+              Math.abs(v.reduce((sum, e) => sum + e.percentage, 0) - 100) < 0.1;
+            if (!whole) throw new Error("no versions with their shares of the traffic");
+            v.map((e) => e.version_id + "@" + e.percentage).join(" ")'
 
           for attempt in 1 2 3; do
             if npx --no-install wrangler deployments status --json --env "" > "$status" 2> "$status.err" &&
-              previous=$(node -p 'const v = JSON.parse(fs.readFileSync(process.argv[1], "utf8")).versions; if (!v.length || !v.every((e) => e.version_id && e.percentage >= 0)) throw new Error("no versions"); v.map((e) => e.version_id + "@" + e.percentage).join(" ")' "$status"); then
+              previous=$(node -p "$split" "$status"); then
               break
             elif grep -qE 'has no deployments|code: 10007' "$status" "$status.err"; then
               previous=""
