@@ -6907,7 +6907,8 @@ function routeWithLibavoid(graph, Avoid)
         // A floating end gets a pin at the middle of each side instead of the
         // shape's centre, where every edge leaving the shape would share its
         // first segment; the core nudges those apart (nudgeShapeSegments).
-        var st = graph.getCellStyle(c);
+        // The jettySize makeRoomForArrows wrote is for draw.io's own router.
+        var st = endRoom.withoutOwnJetty(graph.getCellStyle(c));
         var sc = libavoidFixedConstraint(st, true);
         var tc = libavoidFixedConstraint(st, false);
         // The resolved style never says none: without an arrow the key is gone

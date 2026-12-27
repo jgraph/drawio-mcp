@@ -373,7 +373,8 @@ function routeGraph(graph, Routing, Avoid, shared)
       {
         // Fixed connection points (exitX/entryX…) route via directed pins and
         // the per-end jettySize gives their minimum stub — like the editor.
-        var sm = parseStyleMap(model.getStyle(cell));
+        // The jettySize makeRoomForArrows wrote is for draw.io's own router.
+        var sm = shared.endRoom.withoutOwnJetty(parseStyleMap(model.getStyle(cell)));
         edges.push({ id: id, source: s.id, target: t.id,
           sourceConstraint: fixedConstraint(Routing, sm, true),
           targetConstraint: fixedConstraint(Routing, sm, false),

@@ -107,6 +107,7 @@ test("the routes of libavoid have the room too, from connection points and from 
 
   const open = pointsOf(await routeXml(column(edge("no", "full", "choose", ""))), "no");
 
+  assert.ok(open.length >= 2, "goes around: " + JSON.stringify(open));
   open.forEach(function(p)
   {
     assert.ok(p[0] <= 76 || p[0] >= 284, "at x = " + p[0]);
@@ -502,4 +503,119 @@ test("thousands of loops take seconds at most", { timeout: 60000 }, function()
 
   assert.ok(after.changed > 0);
   assert.ok(took < 20000, took + " ms");
+});
+
+test("a lane is checked where the lanes next to it have moved to", function()
+{
+  // The upright lane moves first, from x = 90 to 76, and with it the end of
+  // the one across, which was clear of the small shape before
+  const line = { id: "a", points: [{ x: 100, y: 0 }, { x: 90, y: 0 }, { x: 90, y: 100 }, { x: 300, y: 100 }, { x: 300, y: 90 }],
+    room: { source: 24, target: 24 } };
+  const shape = { x: 60, y: 110, w: 20, h: 12 };
+  const lanes = createEndRoom().widen([line], [shape]).a;
+
+  assert.deepEqual(lanes.map(function(c) { return [c.axis, c.to]; }), [["x", 76]], "the lane across stays off the shape");
+  assert.deepEqual(createEndRoom().widen([line], []).a.map(function(c) { return [c.axis, c.to]; }), [["x", 76], ["y", 114]]);
+});
+
+test("a lane stays off straight lines, which have no waypoints", async function()
+{
+  // Straight down beside the column at x = 70, between two shapes of its own
+  const small = vertex("up", 60, 60, 20, 20) + vertex("down", 60, 680, 20, 20);
+  const pins = "exitX=0.5;exitY=1;entryX=0.5;entryY=0;";
+
+  for (const ends of ["", pins])
+  {
+    const after = makeRoomForArrows(column(small + edge("line", "up", "down", ends) +
+      edge("no", "full", "choose", LEFT, [[82, 595], [82, 150]]))).xml;
+
+    assert.deepEqual(pointsOf(after, "no"), [[82, 595], [82, 150]], "12 px beside it: " + ends);
+  }
+
+  const room = createEndRoom();
+  const vertices = [{ id: "a", x: 100, y: 0, w: 100, h: 40 }, { id: "b", x: 100, y: 200, w: 100, h: 40 },
+    { id: "c", x: 66, y: -60, w: 20, h: 20 }, { id: "d", x: 66, y: 300, w: 20, h: 20 }];
+  const side = { x: 0, y: 0.5 };
+  const loop = { id: "loop", source: "b", target: "a", sourceConstraint: side, targetConstraint: side, room: { source: 24, target: 24 } };
+  const routes = { loop: [{ x: 84, y: 220 }, { x: 84, y: 20 }], line: [] };
+
+  [[null, null], [{ x: 0.5, y: 1 }, { x: 0.5, y: 0 }], [{ x: 0.5, y: 1 }, null]].forEach(function(c)
+  {
+    const line = { id: "line", source: "c", target: "d", sourceConstraint: c[0], targetConstraint: c[1], room: { source: 24, target: 24 } };
+
+    assert.deepEqual(room.widenRoutes(vertices, [loop, line], routes).loop, routes.loop, JSON.stringify(c));
+  });
+
+  assert.equal(room.widenRoutes(vertices, [loop], routes).loop[0].x, 76, "without it the lane moves");
+});
+
+test("a line with a jettySize of its own keeps its place beside a lane that moves", function()
+{
+  const inner = edge("no", "full", "choose", LEFT, [[82, 595], [82, 150]]);
+  const outer = edge("own", "full", "choose", LEFT + "jettySize=32;", [[68, 595], [68, 150]]);
+
+  for (const cells of [inner + outer, outer + inner])
+  {
+    const after = makeRoomForArrows(column(cells)).xml;
+
+    assert.deepEqual(pointsOf(after, "own"), [[68, 595], [68, 150]]);
+    assert.ok(pointsOf(after, "no")[0][0] >= 74, "not onto it");
+  }
+
+  // drawn by draw.io's router, 24 px beside the column
+  const routed = makeRoomForArrows(column(inner.replace(/82/g, "88") + edge("own", "full", "choose", LEFT + "jettySize=24;"))).xml;
+
+  assert.ok(pointsOf(routed, "no")[0][0] > 76, "at x = " + pointsOf(routed, "no")[0][0]);
+  assert.equal(jettyOf(routed, "own"), "24");
+});
+
+test("a turned shape is in the way where it is drawn", function()
+{
+  // 20 x 80 at x = 30, turned: drawn from x = 0 to 80
+  const shape = vertex("turned", 30, 460, 20, 80, "rotation=90;html=1;");
+  const loop = edge("no", "full", "choose", LEFT, [[90, 595], [90, 150]]);
+
+  assert.deepEqual(pointsOf(makeRoomForArrows(column(shape + loop)).xml, "no"), [[90, 595], [90, 150]]);
+  assert.deepEqual(pointsOf(makeRoomForArrows(column(shape.replace("rotation=90;", "") + loop)).xml, "no"), [[76, 595], [76, 150]]);
+});
+
+test("a lane on a shape finds the few places between it and the next one", function()
+{
+  const line = { id: "a", points: [{ x: 100, y: 0 }, { x: 90, y: 0 }, { x: 90, y: 200 }, { x: 100, y: 200 }], room: { source: 52, target: 52 } };
+  const on = { x: 85, y: 80, w: 10, h: 40 }, next = { x: 40, y: 80, w: 20, h: 40 };
+
+  for (const boxes of [[on, next], [next, on]])
+  {
+    const lane = createEndRoom().widen([line], boxes).a[0];
+
+    assert.equal(lane.to, 76, "8 px off the one, 16 off the other");
+  }
+});
+
+test("each end has its own jettySize=auto", function()
+{
+  // 20 px at the source, the usual 10 at the target: 60 px apart are enough
+  const near = model(vertex("a", 100, 100, 160, 40) + vertex("b", 100, 160, 160, 40) +
+    edge("no", "b", "a", LEFT + "sourceJettySize=auto;endArrow=block;endSize=30;"));
+
+  assert.equal(jettyOf(makeRoomForArrows(near).xml, "no"), "30");
+});
+
+test("libavoid gives the room itself, not the jettySize written for draw.io's router", async function()
+{
+  const cells = LEFT + "endArrow=block;endSize=14;strokeWidth=2;";
+  const plain = column(edge("no", "full", "choose", cells));
+  const placed = makeRoomForArrows(plain).xml;
+
+  assert.equal(jettyOf(placed, "no"), "42", "with the round corner");
+  assert.deepEqual(pointsOf(await routeXml(placed), "no"), pointsOf(await routeXml(plain), "no"), "its corners are square");
+  assert.equal(makeRoomForArrows(placed).xml, placed, "a second run changes nothing");
+
+  // one the author wrote, or changed later, counts
+  for (const own of [column(edge("no", "full", "choose", cells + "jettySize=42;")), placed.replace(/;jettySize=42/, ";jettySize=60")])
+  {
+    const lane = pointsOf(await routeXml(own), "no")[0][0];
+
+    assert.ok(lane <= 58, "at x = " + lane);
+  }
 });
