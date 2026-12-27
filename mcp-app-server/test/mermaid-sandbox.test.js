@@ -8,7 +8,8 @@ import { createRequire } from "node:module";
 // The plugins' scripts/mermaid-to-drawio.js relaunches the browser without
 // its sandbox when Chrome says it can't start one. Checked with a stand-in
 // for the browser that prints what Chrome prints and exits, so no browser is
-// needed.
+// needed. The same stand-in shows which arguments every copy of the script
+// starts the browser with.
 
 const require = createRequire(import.meta.url);
 const converter = require("../../plugins/claude-code/skills/drawio/scripts/mermaid-to-drawio.js");
@@ -127,3 +128,25 @@ test("as root on Linux the browser starts without its sandbox at once", { skip: 
   assert.match(runs[0], /--no-sandbox/);
   assert.equal(runs[1].split("--no-sandbox").length, 2, "--no-sandbox once: " + runs[1]);
 }));
+
+// On Linux without a desktop session Chrome waits for the desktop's password
+// store before it loads a page; every plugin's copy tells it to use none.
+["antigravity", "claude-code", "codex/drawio", "copilot", "cursor", "grok-build"].forEach(function(plugin)
+{
+  test("the browser starts without the desktop's password store: " + plugin, { skip: !posix }, withDir(async function(dir)
+  {
+    var copy = require("../../plugins/" + plugin + "/skills/drawio/scripts/mermaid-to-drawio.js");
+    var browser = fakeBrowser(dir, SANDBOX_LINES[0][1]);
+
+    await assert.rejects(copy.convertMermaid(["flowchart TD\n  A --> B"], { browser: browser.file }),
+      function(e) { return e.code === "NO_SANDBOX"; });
+
+    var runs = browser.args();
+
+    assert.equal(runs.length, 2);
+    runs.forEach(function(run)
+    {
+      assert.ok(run.split(" ").includes("--password-store=basic"), run);
+    });
+  }));
+});

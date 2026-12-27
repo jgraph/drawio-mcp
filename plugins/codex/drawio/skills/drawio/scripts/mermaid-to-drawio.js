@@ -136,9 +136,12 @@ function launch(browser, extraArgs)
     extra.push("--no-sandbox");
   }
 
+  // Without --password-store=basic, Chrome on Linux waits for the desktop's
+  // password store before it loads a page, for ever where no desktop runs
   var args = ["--headless=new", "--remote-debugging-pipe", "--user-data-dir=" + profile,
     "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-sync",
-    "--mute-audio", "--hide-scrollbars", "--window-size=1280,1000"].concat(extra, ["about:blank"]);
+    "--password-store=basic", "--mute-audio", "--hide-scrollbars",
+    "--window-size=1280,1000"].concat(extra, ["about:blank"]);
 
   var child = childProcess.spawn(browser, args, { stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"] });
   var pending = {};
