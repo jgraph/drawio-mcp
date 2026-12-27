@@ -7,6 +7,7 @@ import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import pako from "pako";
 import { buildHtml } from "../src/shared.js";
+import { startMirror } from "../test-support/viewer-mirror.js";
 
 // The user switches the finished inline diagram from the hand tool (pan, the
 // default) to the cursor tool and selects cells with the mouse: a click
@@ -17,7 +18,8 @@ import { buildHtml } from "../src/shared.js";
 // Chromium with a stand-in for the MCP Apps host, and clicks and drags with
 // the browser's own mouse, touch and pen events.
 //
-// Needs a browser and the network (the viewer comes from viewer.diagrams.net):
+// Needs a browser and the network (the viewer comes from viewer.diagrams.net,
+// through the local mirror of test-support/viewer-mirror.js):
 // without a browser (CHROME_PATH, or the usual install paths) or with
 // DRAWIO_TEST_BROWSER=off the test is skipped, and so it is when the viewer
 // can't be loaded.
@@ -2099,16 +2101,26 @@ async function run()
 
   var exportFile = path.join(dir, "export.html");
   var fullFile = path.join(dir, "full.html");
-
-  fs.writeFileSync(htmlFile, buildHtml(APP_STUB, "", null, {}));
-  fs.writeFileSync(exportFile, buildHtml(EXPORT_STUB, "", null, {}));
-  fs.writeFileSync(fullFile, buildHtml(FULL_STUB, "", null, {}));
-
   var askFile = path.join(dir, "ask.html");
   var chatGptFile = path.join(dir, "chatgpt.html");
+  var pages = [[htmlFile, APP_STUB], [exportFile, EXPORT_STUB], [fullFile, FULL_STUB], [askFile, ASK_STUB],
+    [chatGptFile, CHATGPT_STUB]];
+  var mirror = await startMirror();
 
-  fs.writeFileSync(askFile, buildHtml(ASK_STUB, "", null, {}));
-  fs.writeFileSync(chatGptFile, buildHtml(CHATGPT_STUB, "", null, {}));
+  try
+  {
+    for (var p = 0; p < pages.length; p++)
+    {
+      fs.writeFileSync(pages[p][0], await mirror.localize(buildHtml(pages[p][1], "", null, {})));
+    }
+  }
+  catch (e)
+  {
+    await mirror.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+
+    return { skip: "the viewer could not be loaded: " + e.message };
+  }
 
   var cdp = browserTools.launch(browser);
 
@@ -2305,6 +2317,7 @@ async function run()
   finally
   {
     await cdp.close();
+    await mirror.close();
     fs.rmSync(dir, { recursive: true, force: true });
   }
 }
