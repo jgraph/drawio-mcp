@@ -23,9 +23,11 @@ function vertex(id, x, y, w, h, style, parent)
     '" height="' + h + '" as="geometry"/></mxCell>';
 }
 
+// Edges as a model writes them today: edgeVersion=1 asks for the room
+// (shared/edge-version.js).
 function edge(id, source, target, style, points, parent)
 {
-  return '<mxCell id="' + id + '" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;' + (style || "") +
+  return '<mxCell id="' + id + '" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;edgeVersion=1;' + (style || "") +
     '" edge="1" parent="' + (parent || "1") + '" source="' + source + '" target="' + target +
     '"><mxGeometry relative="1" as="geometry">' + (points == null ? "" : '<Array as="points">' +
     points.map(function(p) { return '<mxPoint x="' + p[0] + '" y="' + p[1] + '"/>'; }).join("") + "</Array>") +
@@ -601,21 +603,49 @@ test("each end has its own jettySize=auto", function()
   assert.equal(jettyOf(makeRoomForArrows(near).xml, "no"), "30");
 });
 
-test("libavoid gives the room itself, not the jettySize written for draw.io's router", async function()
+test("the room is written as draw.io's own jettySize, which libavoid follows like an author's", async function()
 {
   const cells = LEFT + "endArrow=block;endSize=14;strokeWidth=2;";
-  const plain = column(edge("no", "full", "choose", cells));
-  const placed = makeRoomForArrows(plain).xml;
+  const placed = makeRoomForArrows(column(edge("no", "full", "choose", cells))).xml;
 
   assert.equal(jettyOf(placed, "no"), "42", "with the round corner");
-  assert.deepEqual(pointsOf(await routeXml(placed), "no"), pointsOf(await routeXml(plain), "no"), "its corners are square");
+  assert.equal(placed, column(edge("no", "full", "choose", cells + "jettySize=42;")), "and with no other key");
   assert.equal(makeRoomForArrows(placed).xml, placed, "a second run changes nothing");
+  assert.equal(pointsOf(await routeXml(placed), "no")[0][0], 58, "the lane draw.io's router draws");
+  assert.equal(pointsOf(await routeXml(placed.replace("jettySize=42", "jettySize=60")), "no")[0][0], 40, "changed later");
+});
 
-  // one the author wrote, or changed later, counts
-  for (const own of [column(edge("no", "full", "choose", cells + "jettySize=42;")), placed.replace(/;jettySize=42/, ";jettySize=60")])
+test("lines without the version never move, whatever is beside them", async function()
+{
+  // The places the room is made in above, with every edge from before
+  const old = function(xml) { return xml.replace(/edgeVersion=1;/g, ""); };
+  const inner = edge("no", "full", "choose", LEFT, [[82, 595], [82, 150]]);
+  const outer = edge("old", "full", "choose", LEFT, [[72, 595], [72, 150]]);
+  const small = vertex("up", 60, 60, 20, 20) + vertex("down", 60, 680, 20, 20);
+
+  for (const cells of [inner, inner + outer, small + edge("line", "up", "down") + inner,
+    vertex("turned", 30, 460, 20, 80, "rotation=90;html=1;") + inner, edge("no", "full", "choose", LEFT),
+    edge("no", "full", "choose", LEFT + "sourceJettySize=auto;endArrow=block;endSize=30;")])
   {
-    const lane = pointsOf(await routeXml(own), "no")[0][0];
-
-    assert.ok(lane <= 58, "at x = " + lane);
+    assert.ok(makeRoomForArrows(column(inner)).changed > 0);
+    unchanged(old(column(cells)));
   }
+
+  // An old line next to a new one: the new one keeps off it
+  for (const cells of [inner + old(outer), old(outer) + inner])
+  {
+    const after = makeRoomForArrows(column(cells)).xml;
+
+    assert.equal(cellOf(after, "old"), old(outer));
+    assert.ok(pointsOf(after, "no")[0][0] >= 74, "at x = " + pointsOf(after, "no")[0][0]);
+  }
+
+  // The same for a route of libavoid
+  const side = { x: 0, y: 0.5 }, room = { source: 24, target: 24 };
+  const vertices = [{ id: "a", x: 100, y: 0, w: 100, h: 40 }, { id: "b", x: 100, y: 200, w: 100, h: 40 }];
+  const loop = { id: "loop", source: "b", target: "a", sourceConstraint: side, targetConstraint: side, room: room };
+  const routes = { loop: [{ x: 84, y: 220 }, { x: 84, y: 20 }] };
+
+  assert.deepEqual(createEndRoom().widenRoutes(vertices, [Object.assign({ fixed: true }, loop)], routes).loop, routes.loop);
+  assert.equal(createEndRoom().widenRoutes(vertices, [loop], routes).loop[0].x, 76);
 });

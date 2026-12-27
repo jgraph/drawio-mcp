@@ -134,10 +134,14 @@ function loadShared()
       {
         return import("../../shared/edge-end-room.js");
       }),
+      import("./edge-version.js").catch(function()
+      {
+        return import("../../shared/edge-version.js");
+      }),
     ]).then(function(mods)
     {
       return { model: mods[0], xml: mods[1], choice: mods[2].createRouteChoice(), blockWidth: mods[3].blockWidth,
-        endRoom: mods[4].createEndRoom() };
+        endRoom: mods[4].createEndRoom(), versions: mods[5].createEdgeVersions() };
     });
   }
 
@@ -373,19 +377,23 @@ function routeGraph(graph, Routing, Avoid, shared)
       {
         // Fixed connection points (exitX/entryX…) route via directed pins and
         // the per-end jettySize gives their minimum stub — like the editor.
-        // The jettySize makeRoomForArrows wrote is for draw.io's own router.
-        var sm = shared.endRoom.withoutOwnJetty(parseStyleMap(model.getStyle(cell)));
+        var sm = parseStyleMap(model.getStyle(cell));
         edges.push({ id: id, source: s.id, target: t.id,
           sourceConstraint: fixedConstraint(Routing, sm, true),
           targetConstraint: fixedConstraint(Routing, sm, false),
           sourceJetty: jettyFor(sm, true),
           targetJetty: jettyFor(sm, false),
-          room: { source: shared.endRoom.roomFor(sm, true, false), target: shared.endRoom.roomFor(sm, false, false) } });
+          room: { source: shared.endRoom.roomFor(sm, true, false), target: shared.endRoom.roomFor(sm, false, false) },
+          fixed: shared.versions.versionOf(model.getStyle(cell)) < 1 });
       }
     }
   }
 
   if (edges.length === 0) return;
+
+  // A page with an edge that was there before the rules below were made
+  // (shared/edge-version.js) is routed once, as it always was.
+  var existing = edges.some(function(e) { return e.fixed; });
 
   // Routed twice, as before and with a connection point of its own for every
   // floating end, and the better one is kept (shared/route-choice.js). A
@@ -406,7 +414,7 @@ function routeGraph(graph, Routing, Avoid, shared)
   // can't be told: today's routes then stay.
   function sceneOf(routes)
   {
-    if (edges.length > shared.choice.maxEdges) return null;
+    if (existing || edges.length > shared.choice.maxEdges) return null;
 
     try
     {
@@ -448,7 +456,7 @@ function routeGraph(graph, Routing, Avoid, shared)
     }
 
     // The router keeps a constant distance to the shape where a line turns
-    // back beside it: out until the arrowhead has room
+    // back beside it: out until the arrowhead has room (not for existing edges)
     var drawnAs = (typeof Routing.toWorldFrame === "function") ? Routing.toWorldFrame(vertices, solve) :
       { vertices: vertices, edges: solve };
 

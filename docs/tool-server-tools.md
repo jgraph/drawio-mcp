@@ -6,7 +6,7 @@ Every `open_drawio_*` tool returns the `app.diagrams.net` URL and opens it in th
 
 Opens the draw.io editor with XML content.
 
-Mechanical slips are repaired, icon names are resolved, the model is normalized, the gap under a labeled straight edge between two shapes is widened where its label doesn't fit (not with `postLayout: "elk"`, which places the shapes itself), waypoints a pixel or two off a fixed connection point are snapped onto its line and labels outside the shape get `labelPerimeter=1` on every call (see `create_diagram` in `docs/app-server-tools.md`) — the layout itself never touches the cell hierarchy.
+Mechanical slips are repaired, icon names are resolved, the model is normalized, the gap under a labeled straight edge between two shapes is widened where its label doesn't fit (not with `postLayout: "elk"`, which places the shapes itself), a line that turns back at its shape gets room for its arrowhead (both only for new edges, marked `edgeVersion=1`, so an existing diagram stays as it is; the key is taken out again), waypoints a pixel or two off a fixed connection point are snapped onto its line and labels outside the shape get `labelPerimeter=1` on every call (see `create_diagram` in `docs/app-server-tools.md`) — the layout itself never touches the cell hierarchy.
 
 **Parameters:**
 - `content` (required): Draw.io XML content

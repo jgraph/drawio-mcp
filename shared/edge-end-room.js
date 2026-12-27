@@ -16,17 +16,24 @@
 // the next shape. Lines that don't turn back at an end stay as they are, and
 // so does an edge whose style names its own jettySize: the others keep off it.
 //
+// Only edges drawn since this exists get the room, those with edgeVersion=1 in
+// their style (edge-version.js): the lines of an existing diagram never move.
+// They count as what the others keep clear of.
+//
 // createEndRoom works on plain points and boxes, for the routes of the
 // libavoid pass in both servers. The app server's viewer gets it as text
 // (createEndRoom.toString()), so the factory refers to nothing outside itself.
 // makeRoomForArrows is the pass over the XML of a diagram the model placed:
-// edges with waypoints, and those that draw.io's own router will draw. These
-// get a jettySize with a copy of it as arrowRoom, which draw.io ignores: while
-// both are the same, the jettySize is ours, not the author's, and the libavoid
-// passes, which make the room themselves, leave it out (withoutOwnJetty).
+// edges with waypoints, and those that draw.io's own router will draw. These get
+// a larger `jettySize`, which is draw.io's own style and all that is written:
+// both routers follow it at fixed connection points. It can't replace the rest,
+// since libavoid reads none at an open end, waypoints ignore it, and one number
+// for every edge runs into the next shape where the gap is narrow and bends
+// plain lines between neighbours.
 
 import { transformPages } from "./mx-xml.js";
 import { absoluteBounds, connectionPoint, frameOrigin } from "./edge-waypoints.js";
+import { createEdgeVersions } from "./edge-version.js";
 
 export function createEndRoom()
 {
@@ -85,25 +92,6 @@ export function createEndRoom()
     var radius = round ? Math.max(0, number(style.arcSize, 20)) / 2 : 0;
 
     return Math.min(MAX_ROOM, Math.max(MIN_ROOM, Math.ceil(2 * arrow + radius)));
-  }
-
-  /**
-   * The style without the jettySize makeRoomForArrows wrote into it for
-   * draw.io's router; one that was changed since is the author's and stays.
-   */
-  function withoutOwnJetty(style)
-  {
-    if (style.arrowRoom == null || style.jettySize == null || String(style.arrowRoom) !== String(style.jettySize))
-    {
-      return style;
-    }
-
-    var copy = Object.assign({}, style);
-
-    delete copy.jettySize;
-    delete copy.arrowRoom;
-
-    return copy;
   }
 
   /**
@@ -240,7 +228,7 @@ export function createEndRoom()
    *   the source to the target, room: {source, target} (0: leave this end as
    *   it is; both 0: no lane of the line moves, the others keep off it),
    *   openSource, openTarget (the first or last point is not where the line
-   *   ends), most (how far its lanes may move) }
+   *   ends), most (how far its lanes may move), fixed (the line stays as it is) }
    * @param {Array} boxes - every shape, absolute: { x, y, w, h }
    * @returns {Object} by the id of a line the lanes that moved:
    *   [{ axis, along, from, to, lo, hi }], for moved()
@@ -263,7 +251,7 @@ export function createEndRoom()
       var copy = { id: line.id, pts: pieces(line.points), room: line.room || {}, openSource: line.openSource,
         openTarget: line.openTarget, most: (line.most != null) ? line.most : Infinity };
 
-      copy.lanes = lanesOf(copy);
+      copy.lanes = line.fixed ? Object.create(null) : lanesOf(copy);
 
       return copy;
     });
@@ -539,7 +527,7 @@ export function createEndRoom()
    *
    * @param {Array} vertices - the shapes as drawn: { id, x, y, w, h }
    * @param {Array} edges - { id, source, target, sourceConstraint,
-   *   targetConstraint, room: {source, target} }
+   *   targetConstraint, room: {source, target}, fixed (its route stays as it is) }
    * @param {Object} routes - the waypoints by the id of the edge; not changed
    * @returns {Object} the routes, with new points where a lane moved
    */
@@ -579,7 +567,8 @@ export function createEndRoom()
       var to = endAt(shapes[e.target], e.targetConstraint, route[route.length - 1]);
 
       return { id: e.id, points: (from != null ? [from] : []).concat(route, to != null ? [to] : []),
-        openSource: from == null, openTarget: to == null, room: (e.source === e.target) ? null : e.room };
+        openSource: from == null, openTarget: to == null, room: (e.source === e.target) ? null : e.room,
+        fixed: e.fixed };
     }).filter(Boolean), vertices);
 
     Object.keys(changes).forEach(function(id)
@@ -591,7 +580,7 @@ export function createEndRoom()
   }
 
   return { roomFor: roomFor, widen: widen, moved: moved, widenRoutes: widenRoutes, endAt: endAt,
-    straight: straight, withoutOwnJetty: withoutOwnJetty };
+    straight: straight };
 }
 
 // The keys of a style as written, the last one counting. Unlike getCellStyle
@@ -645,7 +634,8 @@ function routerJetty(style, source)
  * turns back at the shape. A line with waypoints gets them moved out. A line
  * without, leaving and entering on the same side, gets the jettySize that puts
  * draw.io's router there, so that it goes on routing itself when a shape moves.
- * Idempotent, and a diagram without such lines comes back byte-identical.
+ * Only edges with edgeVersion=1 change. Idempotent, and a diagram without such
+ * lines comes back byte-identical.
  *
  * @param {string} xml - mxGraphModel or mxfile XML
  * @returns {{xml: string, changed: number}} the XML and the number of cells
@@ -654,6 +644,7 @@ function routerJetty(style, source)
 export function makeRoomForArrows(xml)
 {
   var room = createEndRoom();
+  var versions = createEdgeVersions();
 
   return transformPages(xml, function(graph)
   {
@@ -761,13 +752,9 @@ export function makeRoomForArrows(xml)
       }
 
       var raw = written(model.getStyle(edge));
-
-      // Ours, for draw.io's router, says nothing about a line with waypoints
-      raw = ((geo.points || []).length > 0) ? room.withoutOwnJetty(raw) : raw;
-
       var id = String(lines.length);
       var line = { id: id, room: { source: room.roomFor(raw, true, style.rounded == 1),
-        target: room.roomFor(raw, false, style.rounded == 1) } };
+        target: room.roomFor(raw, false, style.rounded == 1) }, fixed: versions.versionOf(model.getStyle(edge)) < 1 };
       var points = (geo.points || []).map(function(p)
       {
         return (p != null) ? { x: p.x + origin.x, y: p.y + origin.y } : { x: NaN, y: NaN };
@@ -862,10 +849,10 @@ export function makeRoomForArrows(xml)
         var size = Math.round(Math.abs(changes[id][0].to - found[id].side) * 10) / 10;
         var kept = String(model.getStyle(edge) || "").split(";").filter(function(entry)
         {
-          return entry !== "" && !/^\s*(jettySize|sourceJettySize|targetJettySize|arrowRoom)\s*=/.test(entry);
+          return entry !== "" && !/^\s*(jettySize|sourceJettySize|targetJettySize)\s*=/.test(entry);
         });
 
-        model.setStyle(edge, kept.concat("jettySize=" + size, "arrowRoom=" + size).join(";") + ";");
+        model.setStyle(edge, kept.concat("jettySize=" + size).join(";") + ";");
       }
       else
       {
