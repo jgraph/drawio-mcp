@@ -191,6 +191,42 @@ test("a line added to a routed page keeps its distance to the lines that stay", 
   assert.ok(added[0].x > 320 && added[0].x < 430, "still in the gap");
 });
 
+test("a line moved off a kept one still starts and ends where it did inside its shape", function()
+{
+  const shapes = [{ id: "box", x: 0, y: 0, w: 400, h: 300 }, { id: "in", x: 250, y: 180, w: 100, h: 60 },
+    { id: "l", x: -100, y: 0, w: 60, h: 300 }, { id: "r", x: 500, y: 0, w: 60, h: 300 },
+    { id: "t", x: 250, y: -100, w: 100, h: 60 }, { id: "u", x: 250, y: 400, w: 100, h: 60 }];
+
+  // The waypoints of a line from the box to the shape in it, beside a kept one
+  function moved(route, source, target, line, back)
+  {
+    const edges = [{ id: "old", source: source, target: target, line: line },
+      { id: "new", source: back ? "in" : "box", target: back ? "box" : "in", line: null }];
+    const routes = { old: line, new: back ? route.slice().reverse() : route };
+    const out = kept.apart(shapes, edges, routes, { old: true }).new;
+
+    return back ? out.slice().reverse() : out;
+  }
+
+  for (const back of [false, true])
+  {
+    const first = moved([{ x: 60, y: 40 }, { x: 300, y: 40 }], "l", "r", [{ x: 100, y: 43 }], back);
+
+    assert.deepEqual(first.map(function(p) { return p.x; }), [60, 300], "the piece at the box moved");
+    assert.ok(Math.abs(first[0].y - 43) >= 8 && first[0].y === first[1].y, "at y = " + first[0].y);
+
+    const second = moved([{ x: 60, y: 40 }, { x: 300, y: 40 }], "t", "u", [{ x: 303, y: 100 }], back);
+
+    assert.deepEqual(second[0], { x: 60, y: 40 }, "the piece at the shape in it moved");
+    assert.ok(second.length === 2 && Math.abs(second[1].x - 303) >= 8, "at x = " + second[1].x);
+
+    const straight = moved([{ x: 60, y: 210 }], "l", "r", [{ x: 100, y: 213 }], back);
+
+    assert.ok(straight.length === 1 && straight[0].x === 60, "a straight line: " + JSON.stringify(straight));
+    assert.ok(Math.abs(straight[0].y - 213) >= 8, "at y = " + straight[0].y);
+  }
+});
+
 test("thousands of routed lines are looked through within seconds", function()
 {
   const shapes = [], edges = [];

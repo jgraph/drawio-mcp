@@ -327,6 +327,13 @@ export function createKeptRoutes()
     return out;
   }
 
+  // Whether a waypoint is the very end of its line: endAt() gives it back where
+  // it lies in the shape of a floating end
+  function isPoint(waypoint, end)
+  {
+    return waypoint != null && waypoint.x === end.x && waypoint.y === end.y;
+  }
+
   // How far two pieces that run side by side are apart, Infinity for others
   function distance(a, b)
   {
@@ -395,7 +402,9 @@ export function createKeptRoutes()
       else if (points != null)
       {
         points = corners(points);
-        free.push({ edge: e, source: source, target: target, points: points, pieces: piecesOf(points) });
+        free.push({ edge: e, source: source, target: target, points: points, pieces: piecesOf(points),
+          startsInside: e.sourceConstraint == null && isPoint(route[0], points[0]),
+          endsInside: e.targetConstraint == null && isPoint(route[route.length - 1], points[points.length - 1]) });
       }
     });
 
@@ -586,8 +595,11 @@ export function createKeptRoutes()
       {
         var a = line.points[0], b = line.points[1];
 
+        // An end in its shape is a waypoint of the route: draw.io starts the line there
+        var waypoints = line.points.slice(line.startsInside ? 0 : 1, line.points.length - (line.endsInside ? 0 : 1));
+
         // A straight line needs points on it to stay off the middle
-        out[line.edge.id] = (line.points.length > 2) ? line.points.slice(1, -1) : [1 / 3, 2 / 3].map(function(share)
+        out[line.edge.id] = (waypoints.length > 0) ? waypoints : [1 / 3, 2 / 3].map(function(share)
         {
           return { x: Math.round(a.x + share * (b.x - a.x)), y: Math.round(a.y + share * (b.y - a.y)) };
         });
