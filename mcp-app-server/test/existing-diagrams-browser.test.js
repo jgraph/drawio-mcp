@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createRequire } from "node:module";
 import { buildHtml } from "../src/shared.js";
+import { startMirror } from "../test-support/viewer-mirror.js";
 import { drawn } from "../../mcp-tool-server/test/fixtures/drawn.js";
 
 // The viewer routes a diagram anew each time a chat is opened, so a chat from
@@ -15,8 +16,9 @@ import { drawn } from "../../mcp-tool-server/test/fixtures/drawn.js";
 // them with what the viewer of 12 December 2026 drew. The one with names
 // outside its shapes is left out, as their size depends on the fonts.
 //
-// Needs a browser and the network, like route-choice-browser.test.js, and is
-// skipped without them or with DRAWIO_TEST_BROWSER=off. The routing core is the
+// Needs a browser and the network (the viewer comes from viewer.diagrams.net,
+// through the local mirror of test-support/viewer-mirror.js), and is skipped
+// without them or with DRAWIO_TEST_BROWSER=off. The routing core is the
 // one of the last draw.io release; LIBAVOID_PATH=<drawio-dev's
 // src/main/webapp/js/libavoid-js> checks another before its release.
 
@@ -131,6 +133,7 @@ let url = null;
 let skip = null;
 let cdp = null;
 let server = null;
+let mirror = null;
 
 // Waits for the app in a page: null, or why the tests are skipped
 async function loaded(page)
@@ -186,8 +189,21 @@ before(async function()
   }
 
   const core = process.env.LIBAVOID_PATH;
-  const viewer = buildHtml(APP_STUB, "", null, (core == null) ? {} : { libavoidJs: readFileSync(join(core, "libavoid.min.js"), "utf-8") +
+  const html = buildHtml(APP_STUB, "", null, (core == null) ? {} : { libavoidJs: readFileSync(join(core, "libavoid.min.js"), "utf-8") +
     "\n" + readFileSync(join(core, "libavoid-routing.js"), "utf-8") });
+  mirror = await startMirror();
+  let viewer;
+
+  try
+  {
+    viewer = await mirror.localize(html);
+  }
+  catch (e)
+  {
+    skip = "the viewer could not be loaded: " + e.message;
+    return;
+  }
+
   server = http.createServer(function(req, res)
   {
     res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
@@ -228,6 +244,11 @@ after(async function()
   if (server != null)
   {
     server.close();
+  }
+
+  if (mirror != null)
+  {
+    await mirror.close();
   }
 });
 

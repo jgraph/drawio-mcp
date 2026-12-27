@@ -4,6 +4,7 @@ import http from "node:http";
 import { createRequire } from "node:module";
 import { buildHtml } from "../src/shared.js";
 import { makeRoomForArrows } from "../../shared/edge-end-room.js";
+import { startMirror } from "../test-support/viewer-mirror.js";
 import { waitForViewer } from "./viewer-ready.js";
 
 // Whether draw.io draws the room for the arrowhead that shared/edge-end-room.js
@@ -11,7 +12,8 @@ import { waitForViewer } from "./viewer-ready.js";
 // viewer's libavoid pass. Runs the app's HTML with the real viewer and router
 // in a headless Chrome, Edge or Chromium.
 //
-// Needs a browser and the network (the viewer comes from viewer.diagrams.net):
+// Needs a browser and the network (the viewer comes from viewer.diagrams.net,
+// through the local mirror of test-support/viewer-mirror.js):
 // without a browser (CHROME_PATH, or the usual install paths), with
 // DRAWIO_TEST_BROWSER=off or when the viewer can't be loaded the tests are
 // skipped. An app script that doesn't run fails them (viewer-ready.js).
@@ -160,7 +162,20 @@ async function run()
     return { skip: "no Chrome, Edge or Chromium found (set CHROME_PATH)" };
   }
 
-  const viewer = buildHtml(APP_STUB, "", null, {});
+  const mirror = await startMirror();
+  let viewer;
+
+  try
+  {
+    viewer = await mirror.localize(buildHtml(APP_STUB, "", null, {}));
+  }
+  catch (e)
+  {
+    await mirror.close();
+
+    return { skip: "the viewer could not be loaded: " + e.message };
+  }
+
   const server = http.createServer(function(req, res)
   {
     res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
@@ -235,6 +250,7 @@ async function run()
   {
     await cdp.close();
     server.close();
+    await mirror.close();
   }
 }
 
