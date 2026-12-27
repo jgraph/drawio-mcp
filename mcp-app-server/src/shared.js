@@ -7097,6 +7097,11 @@ function routeWithLibavoid(graph, Avoid, rules)
     // back beside it: out until the arrowhead has room (not for existing edges)
     var drawn = shapesDrawn(solve);
 
+    // Before that the kept lines take the place of their routes, and the
+    // others move off them
+    var staying = keptRoutes.keep(asDrawn.vertices, asDrawn.edges, routes);
+
+    routes = keptRoutes.apart(drawn.vertices, drawn.edges, routes, staying);
     routes = endRoom.widenRoutes(drawn.vertices, drawn.edges, routes);
 
     // With points of its own a straight line gets two waypoints, so that its
@@ -7117,7 +7122,7 @@ function routeWithLibavoid(graph, Avoid, rules)
     routed = Object.keys(routes).length;
 
     // Without a new route the edge gets back what it came with
-    for (var id in keptRoutes.keep(asDrawn.vertices, asDrawn.edges, routes))
+    for (var id in staying)
     {
       delete routes[id];
     }

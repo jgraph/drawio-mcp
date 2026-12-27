@@ -56,6 +56,44 @@ test("a line through a shape stays only where a new one runs through as many", f
   assert.equal(keeps([{ x: 350, y: 30 }], {}, {}), true, "no new route");
 });
 
+// A shape was moved, so that the old line no longer meets it, and the new route
+// can't be measured either
+test("a line that doesn't fit its shapes never stays, also where the new one can't be measured", function()
+{
+  const boxes = [{ id: "a", x: 0, y: 0, w: 100, h: 60 }, { id: "b", x: 50, y: 30, w: 100, h: 60 }];
+  const edge = { id: "e", source: "a", target: "b", sourceConstraint: null, targetConstraint: null,
+    line: [{ x: 300, y: 300 }, { x: 420, y: 310 }] };
+
+  assert.deepEqual(Object.keys(kept.keep(boxes, [edge], { e: [] })), [], "overlapping shapes");
+  assert.deepEqual(Object.keys(kept.keep(boxes, [edge], {})), [], "no new route");
+});
+
+test("a line between a container and a shape in it stays while it fits both", function()
+{
+  const boxes = [{ id: "box", x: 0, y: 0, w: 400, h: 300 }, { id: "in", x: 200, y: 100, w: 100, h: 60 }];
+  const edge = { id: "e", source: "box", target: "in", sourceConstraint: null, targetConstraint: null,
+    line: [{ x: 40, y: 130 }] };
+  const routes = { e: [{ x: 60, y: 130 }] };
+
+  assert.deepEqual(Object.keys(kept.keep(boxes, [edge], routes)), ["e"]);
+  boxes[1].y = 200;
+  assert.deepEqual(Object.keys(kept.keep(boxes, [edge], routes)), [], "the shape was moved");
+});
+
+// Two edges at one connection point: the viewer's router spreads them off it
+test("a line a few pixels off its connection point stays only where a new one is off it as well", function()
+{
+  const pins = { sourceConstraint: { x: 1, y: 0.5 }, targetConstraint: { x: 0, y: 0.5 } };
+  const at = function(y) { return [{ x: 150, y: y }, { x: 150, y: 230 }]; };
+
+  assert.equal(keeps(at(30), pins), true);
+  assert.equal(keeps(at(37), pins), false, "nothing to compare with");
+  assert.equal(keeps(at(37), pins, { e: at(37) }), true);
+  assert.equal(keeps(at(37), pins, { e: at(23) }), true);
+  assert.equal(keeps(at(37), pins, { e: at(30) }), false, "the shape was moved");
+  assert.equal(keeps(at(55), pins, { e: at(37) }), false, "the shape was moved further");
+});
+
 test("points and ids that aren't what they should be keep nothing and throw nothing", function()
 {
   for (const p of [{ x: NaN, y: 30 }, { x: Infinity, y: 30 }, { x: 50, y: -Infinity }, {}, { x: undefined, y: 230 }])
@@ -126,6 +164,33 @@ test("a line added to a routed page gets its route and moves no other", async fu
   assert.match(cell(after, "n"), /libavoidRouting=1/);
 });
 
+// The waypoints of an edge, as written
+function waypoints(xml, id)
+{
+  return Array.from(cell(xml, id).matchAll(/<mxPoint x="([^"]*)" y="([^"]*)"/g), function(m)
+  {
+    return { x: Number(m[1]), y: Number(m[2]) };
+  });
+}
+
+test("a line added to a routed page keeps its distance to the lines that stay", async function()
+{
+  const drawn = await routeXml(page(shape("a", 200, 0) + shape("b", 440, 130) + shape("c", 430, 0) + shape("d", 220, 270) + shape("g", 240, 140) +
+    edge("e", "b", "a", "edgeStyle=orthogonalEdgeStyle;")));
+  const after = await routeXml(drawn.replace("</root>",
+    edge("n", "d", "c", "edgeStyle=orthogonalEdgeStyle;edgeVersion=1;") + "</root>"));
+  const old = waypoints(after, "e"), added = waypoints(after, "n");
+
+  assert.equal(cell(after, "e"), cell(drawn, "e"));
+  assert.equal(old.length, 2);
+  assert.equal(added.length, 2);
+  // Both run up the gap between the two columns, side by side
+  assert.equal(old[0].x, old[1].x);
+  assert.equal(added[0].x, added[1].x);
+  assert.ok(Math.abs(old[0].x - added[0].x) >= 10, "at x = " + old[0].x + " and " + added[0].x);
+  assert.ok(added[0].x > 320 && added[0].x < 430, "still in the gap");
+});
+
 test("thousands of routed lines are looked through within seconds", function()
 {
   const shapes = [], edges = [];
@@ -144,4 +209,28 @@ test("thousands of routed lines are looked through within seconds", function()
 
   assert.equal(Object.keys(kept.keep(shapes, edges)).length, edges.length);
   assert.ok(Date.now() - start < 5000, (Date.now() - start) + " ms");
+});
+
+test("thousands of new lines beside kept ones are moved off them within seconds", function()
+{
+  const shapes = [], edges = [], routes = {};
+
+  for (let i = 0; i < 1500; i++)
+  {
+    const y = i * 200;
+
+    shapes.push({ id: "a" + i, x: 0, y: y, w: 100, h: 60 }, { id: "b" + i, x: 300, y: y + 80, w: 100, h: 60 });
+    edges.push({ id: "old" + i, source: "a" + i, target: "b" + i, line: [{ x: 200, y: y + 20 }, { x: 200, y: y + 100 }] },
+      { id: "new" + i, source: "a" + i, target: "b" + i, line: null });
+    routes["old" + i] = [{ x: 215, y: y + 20 }, { x: 215, y: y + 100 }];
+    routes["new" + i] = [{ x: 201, y: y + 40 }, { x: 201, y: y + 120 }];
+  }
+
+  const start = Date.now();
+  const moved = kept.apart(shapes, edges, routes, kept.keep(shapes, edges, routes));
+
+  assert.ok(Date.now() - start < 10000, (Date.now() - start) + " ms");
+  assert.deepEqual(moved.old0, edges[0].line);
+  assert.ok(Math.abs(moved.new0[0].x - 200) >= 10, "at x = " + moved.new0[0].x);
+  assert.deepEqual(routes.new0[0], { x: 201, y: 40 }, "the routes given are not changed");
 });

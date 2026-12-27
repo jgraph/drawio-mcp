@@ -485,6 +485,10 @@ function routeGraph(graph, Routing, Avoid, shared)
     var drawnAs = (typeof Routing.toWorldFrame === "function") ? Routing.toWorldFrame(vertices, solve) :
       { vertices: vertices, edges: solve };
 
+    // Before that the kept lines take the place of their routes, and the
+    // others move off them
+    kept = shared.kept.keep(asDrawn.vertices, asDrawn.edges, routes);
+    routes = shared.kept.apart(drawnAs.vertices, drawnAs.edges, routes, kept);
     routes = shared.endRoom.widenRoutes(drawnAs.vertices, drawnAs.edges, routes);
 
     // A straight line gets two waypoints, so that its floating ends meet the
@@ -518,8 +522,6 @@ function routeGraph(graph, Routing, Avoid, shared)
   {
     draw(choice.pins);
   }
-
-  kept = shared.kept.keep(asDrawn.vertices, asDrawn.edges, drawn.routes);
 
   edges.forEach(function(e)
   {
