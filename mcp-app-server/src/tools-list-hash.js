@@ -52,11 +52,13 @@ export function toolsListHash(tools)
 
 // One JSON-RPC message posted to a Streamable HTTP endpoint. Also used by the
 // smoke test after a deploy (.github/scripts/smoke-app-server.mjs), like
-// readResult. The signal ends it, also while the answer still comes in.
-export async function post(url, message, session, signal)
+// readResult. The signal ends it, also while the answer still comes in; `extra`
+// are more headers.
+export async function post(url, message, session, signal, extra)
 {
   const headers =
   {
+    ...extra,
     "Content-Type": "application/json",
     "Accept": "application/json, text/event-stream",
   };

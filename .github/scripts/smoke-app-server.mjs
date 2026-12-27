@@ -5,7 +5,7 @@
  *
  *   node .github/scripts/smoke-app-server.mjs <MCP URL> [--version <x.y.z>]
  *     [--commit <full sha>] [--attempts <n>] [--delay <ms>]
- *   node .github/scripts/smoke-app-server.mjs <MCP URL> --build
+ *   node .github/scripts/smoke-app-server.mjs <MCP URL> [--worker-version <id>] --build
  *
  * --version and --commit are what has to answer: serverInfo.version and the
  * commit in the _buildId of the diagram. Right after a deploy the old build
@@ -13,17 +13,25 @@
  * up. Without them it only prints what is live.
  *
  * --build prints the _buildId alone, also of a server that fails the rest of
- * the smoke test.
+ * the smoke test. --worker-version asks the version of the Worker with this id,
+ * one of those the traffic is split between.
  */
 import { pathToFileURL } from "node:url";
 import { fetchToolsList, post, PROTOCOL_VERSION, readResult, TIMEOUT } from "../../mcp-app-server/src/tools-list-hash.js";
 
+const WORKER = "drawio-mcp-app"; // of production, in wrangler.toml
 const TOOLS = ["create_diagram", "search_shapes", "get_drawio_reference"];
 const XML = "<mxGraphModel><root><mxCell id=\"0\"/><mxCell id=\"1\" parent=\"0\"/>" +
   "<mxCell id=\"a\" value=\"Smoke test\" style=\"rounded=1;\" vertex=\"1\" parent=\"1\">" +
   "<mxGeometry x=\"40\" y=\"40\" width=\"120\" height=\"60\" as=\"geometry\"/></mxCell></root></mxGraphModel>";
 
-async function initialize(url, signal)
+// Cloudflare's header that names the version of a Worker to answer
+function versionHeaders(workerVersion)
+{
+  return (workerVersion == null) ? {} : { "Cloudflare-Workers-Version-Overrides": WORKER + "=\"" + workerVersion + "\"" };
+}
+
+async function initialize(url, signal, headers)
 {
   const init = await post(url,
   {
@@ -36,14 +44,15 @@ async function initialize(url, signal)
       capabilities: {},
       clientInfo: { name: "release-smoke-test", version: "1.0.0" },
     },
-  }, null, signal);
+  }, null, signal, headers);
+  const info = readResult(init.body, 1).serverInfo;
 
-  await post(url, { jsonrpc: "2.0", method: "notifications/initialized" }, init.session, signal);
+  await post(url, { jsonrpc: "2.0", method: "notifications/initialized" }, init.session, signal, headers);
 
-  return { info: readResult(init.body, 1).serverInfo, session: init.session };
+  return { info: info, session: init.session };
 }
 
-async function createDiagram(url, session, signal)
+async function createDiagram(url, session, signal, headers)
 {
   const call = await post(url,
   {
@@ -51,20 +60,21 @@ async function createDiagram(url, session, signal)
     id: 2,
     method: "tools/call",
     params: { name: "create_diagram", arguments: { xml: XML } },
-  }, session, signal);
+  }, session, signal, headers);
 
   return readResult(call.body, 2);
 }
 
 /**
  * The _buildId a server answers with, whatever else is wrong with it. Throws
- * where it says none.
+ * where it says none. `workerVersion` is the id of the Worker's version to ask.
  */
-export async function readBuild(url, timeout = TIMEOUT)
+export async function readBuild(url, timeout = TIMEOUT, workerVersion = null)
 {
+  const headers = versionHeaders(workerVersion);
   const signal = AbortSignal.timeout(timeout);
-  const { session } = await initialize(url, signal);
-  const diagram = JSON.parse((await createDiagram(url, session, signal)).content[0].text);
+  const { session } = await initialize(url, signal, headers);
+  const diagram = JSON.parse((await createDiagram(url, session, signal, headers)).content[0].text);
   const build = (diagram == null) ? null : diagram._buildId;
 
   if (typeof build !== "string" || !/^\S+$/.test(build))
@@ -183,6 +193,12 @@ export function parseArguments(args)
     return /^https?:\/\//.test(args[0]) ? { url: args[0], build: true } : null;
   }
 
+  if (args.length === 4 && args[1] === "--worker-version" && args[3] === "--build")
+  {
+    return (/^https?:\/\//.test(args[0]) && /^[\w-]+$/.test(args[2])) ?
+      { url: args[0], build: true, workerVersion: args[2] } : null;
+  }
+
   const options = { url: args[0], attempts: "1", delay: "5000" };
 
   if (!/^https?:\/\//.test(options.url || "") || args.length % 2 === 0)
@@ -216,13 +232,13 @@ if (process.argv[1] != null && import.meta.url === pathToFileURL(process.argv[1]
   if (options == null)
   {
     console.error("Usage: smoke-app-server.mjs <MCP URL> [--version <x.y.z>] [--commit <sha>] [--attempts <n>] [--delay <ms>]\n" +
-      "       smoke-app-server.mjs <MCP URL> --build");
+      "       smoke-app-server.mjs <MCP URL> [--worker-version <id>] --build");
     process.exit(2);
   }
 
   const run = options.build ? withRetries(function()
   {
-    return readBuild(options.url);
+    return readBuild(options.url, TIMEOUT, options.workerVersion);
   }, 3, 5000) : smokeTestWithRetries(options.url, options, options.attempts, options.delay).then(function(live)
   {
     return "Version " + live.version + ", build " + live.buildId + ", tools: " + live.tools.join(", ");

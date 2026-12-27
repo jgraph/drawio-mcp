@@ -164,13 +164,16 @@ test("production is replaced only by a commit that isn't older than its own", fu
     return git("rev-parse", "HEAD");
   }
 
+  mkdirSync(path.join(dir, "mcp-app-server"));
+
   // `live` is what the smoke script prints as the build of production, whose
-  // full test fails, as in a partial outage
-  function check(candidate, live)
+  // full test fails, as in a partial outage; `versions` what wrangler says
+  function check(candidate, live, versions)
   {
     return runScript(step.script,
     {
-      node: "case \"$*\" in *smoke*--build) " + live + ";; *smoke*) echo 'tools/list lacks search_shapes' >&2; exit 1;; " +
+      npx: (versions == null) ? "exit 1" : "echo '" + JSON.stringify({ versions: versions }) + "'",
+      node: "case \"$1\" in -p) exec '" + process.execPath + "' \"$@\";; esac\ncase \"$*\" in *smoke*--build) " + live + ";; *smoke*) echo 'tools/list lacks search_shapes' >&2; exit 1;; " +
         "*) echo tools-now; echo '3 tools';; esac",
     }, { GITHUB_SHA: candidate, PRODUCTION_URL: "https://production.invalid/mcp" }, dir);
   }
@@ -207,6 +210,17 @@ test("production is replaced only by a commit that isn't older than its own", fu
       assert.equal(result.status, 0, result.output);
       assert.doesNotMatch(result.output, /::warning::/);
       assert.match(result.outputs, /^tools=tools-now$/m);
+    }
+
+    // a split: each version that gets traffic says its own build
+    const each = "case \"$*\" in *'--worker-version newer '*) " + build(second) + ";; *) " + build(first) + ";; esac";
+
+    for (const [shares, status] of [[[90, 10], 1], [[100, 0], 0]])
+    {
+      const split = check(first, each, [{ version_id: "old", percentage: shares[0] }, { version_id: "newer", percentage: shares[1] }]);
+
+      assert.equal(split.status, status, split.output);
+      assert.match(split.outputs + split.output, status ? /::error::Production serves/ : /^tools=tools-now$/m);
     }
 
     // a production that is down or has a build nobody knows can be replaced
@@ -275,6 +289,20 @@ test("a production deploy that fails its smoke test is taken back", function()
   assert.notEqual(unknown.status, 0);
   assert.match(unknown.output, /::error::/);
   assert.doesNotMatch(unknown.calls, /wrangler deploy /);
+
+  // nor where the shares are no whole split to go back to
+  for (const versions of [[["old", null]], [["old", "100"]], [["old", 150]], [["old", -1], ["older", 101]], [["old", 60], ["older", 30]],
+    [["old", 50], ["old", 50]], [["--env", 100]], [["old x", 100]], [[7, 100]], []])
+  {
+    const result = runScript(deploy.script, { sleep: "", npx: "echo \"$*\" >> \"$RUNNER_TEMP/calls\"\n" +
+      "case \"$*\" in *'deployments status'*) echo '" + JSON.stringify({ versions: versions.map(function(v)
+      {
+        return { version_id: v[0], percentage: v[1] };
+      }) }) + "';; *) echo '{\"type\":\"deploy\",\"version_id\":\"new\"}' > \"$WRANGLER_OUTPUT_FILE_PATH\";; esac" }, secrets);
+
+    assert.notEqual(result.status, 0, JSON.stringify(versions));
+    assert.doesNotMatch(result.calls, /wrangler deploy /, JSON.stringify(versions));
+  }
 
   // and a lookup that fails once is made again
   const again = runScript(deploy.script, { sleep: "",
@@ -576,7 +604,8 @@ test("no production deploy runs between the check of the hosted server and the p
 {
   function lock(job)
   {
-    const match = /^ {4}concurrency:\n {6}group: (\S+)\n {6}cancel-in-progress: false\n/m.exec(job);
+    // (queue: max keeps every job that waits, not only the last one)
+    const match = /^ {4}concurrency:\n {6}group: (\S+)\n {6}cancel-in-progress: false\n {6}queue: max\n/m.exec(job);
 
     return match && match[1];
   }
@@ -659,6 +688,11 @@ async function withFakeServer(options, run)
     {
       const message = JSON.parse(body);
 
+      if (options.requests != null)
+      {
+        options.requests.push({ method: message.method, headers: req.headers });
+      }
+
       if (message.id == null)
       {
         res.writeHead(202).end();
@@ -689,6 +723,14 @@ async function withFakeServer(options, run)
       }
 
       res.writeHead(200, { "Content-Type": "application/json", "Mcp-Session-Id": "s" });
+
+      if (options.error != null)
+      {
+        res.end(JSON.stringify({ jsonrpc: "2.0", id: message.id, error: options.error }));
+
+        return;
+      }
+
       res.end(JSON.stringify({ jsonrpc: "2.0", id: message.id, result: result }));
     });
   });
@@ -770,6 +812,40 @@ test("the build a server says is read without the smoke test's checks", async fu
   assert.deepEqual(parseArguments(["https://a.invalid/mcp", "--build"]), { url: "https://a.invalid/mcp", build: true });
   assert.equal(parseArguments(["--build"]), null);
   assert.equal(parseArguments(["https://a.invalid/mcp", "--build", "x"]), null);
+});
+
+test("the build of one version of a split is asked for by its id", async function()
+{
+  const url = "https://a.invalid/mcp", id = "0b1c2d3e-0000-4000-8000-000000000000";
+
+  assert.deepEqual(parseArguments([url, "--worker-version", id, "--build"]), { url: url, build: true, workerVersion: id });
+
+  for (const wrong of ["", "a b", "a\"", "a\nb"])
+  {
+    assert.equal(parseArguments([url, "--worker-version", wrong, "--build"]), null, JSON.stringify(wrong));
+  }
+
+  const requests = [];
+
+  await withFakeServer({ requests: requests }, function(server) { return readBuild(server, undefined, id); });
+
+  assert.equal(requests.length, 3);
+  requests.forEach(function(r)
+  {
+    assert.equal(r.headers["cloudflare-workers-version-overrides"], "drawio-mcp-app=\"" + id + "\"", r.method);
+  });
+});
+
+test("a failed initialize is reported, not acknowledged", async function()
+{
+  const requests = [];
+
+  await withFakeServer({ requests: requests, error: { code: -32603, message: "out of order" } }, async function(url)
+  {
+    await assert.rejects(smokeTest(url, {}), /out of order/);
+  });
+
+  assert.deepEqual(requests.map(function(r) { return r.method; }), ["initialize"]);
 });
 
 test("the smoke test waits for the new build, but not forever", async function()
