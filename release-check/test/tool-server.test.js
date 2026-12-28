@@ -55,7 +55,10 @@ const DIAGRAMS = [1, 2, 3].map(function(i)
     '<mxGeometry relative="1" as="geometry"/></mxCell></root></mxGraphModel>' };
 });
 
-async function verdictOf(t, change)
+// How the last release generates: its files say so, and stay when they come again
+const BEFORE = `return xml.includes("made=1") ? xml : xml.replace("a=1", "a=1;made=1");`;
+
+async function verdictOf(t, change, before = BEFORE)
 {
   const root = mkdtempSync(join(tmpdir(), "release-check-test-"));
 
@@ -75,7 +78,7 @@ async function verdictOf(t, change)
     return join(root, name);
   }
 
-  return judge(await toolServerSections({ before: make("before", "return xml;"), after: make("after", change) },
+  return judge(await toolServerSections({ before: make("before", before), after: make("after", change) },
     { routing: "/core.js", elk: "/elk.js" }, DIAGRAMS, 4, join(root, "cache")));
 }
 
@@ -93,7 +96,46 @@ test("a release that saves everything as the last one did passes", async functio
 
   assert.deepEqual(failing(verdict), []);
   assert.equal(verdict.passed, true);
-  assert.equal(verdict.sections.length, 7);
+  assert.equal(verdict.sections.length, 5);
+});
+
+test("one that generates new diagrams differently, and leaves those that were output, passes", async function(t)
+{
+  const verdict = await verdictOf(t, `return xml.includes("made=1") ? xml : xml.replace("a=1", "a=2").replace('width="80"', 'width="120"');`);
+
+  assert.deepEqual(failing(verdict), []);
+  assert.equal(verdict.passed, true);
+  assert.deepEqual(verdict.sections.map(function(s) { return s.compared; }), [3, 3, 3, 3, 3]);
+});
+
+test("one that changes only diagrams that were output fails", async function(t)
+{
+  const verdict = await verdictOf(t, `return xml.includes("made=1") ? xml.replace('width="80"', 'width="81"') : xml;`);
+
+  assert.equal(verdict.different, 3);
+  assert.equal(failing(verdict).length, 5);
+});
+
+test("a line the last release draws anew when asked again may get another route, one it leaves may not", async function(t)
+{
+  // Routed again, the last release moves the line of the second diagram
+  const before = `return (args.routing != null && xml.includes("made=1") && xml.includes('y="2"')) ? xml.replace("a=1", "a=5") :
+    xml.includes("made=1") ? xml : xml.replace("a=1", "a=1;made=1");`;
+  const again = function(y) { return `return (args.routing != null && xml.includes('y="${y}"')) ? xml.replace("a=1", "a=7") : xml;`; };
+  const title = "a routed file whose lines stay, routed again";
+  const free = await verdictOf(t, again(2), before);
+
+  assert.deepEqual(failing(free), []);
+  assert.equal(free.sections.find(function(s) { return s.title === title; }).compared, 2);
+  assert.deepEqual(failing(await verdictOf(t, again(1), before)), [title]);
+});
+
+test("one that the last release can't generate is a failure, not left out", async function(t)
+{
+  const verdict = await verdictOf(t, "return xml;", `if (xml.includes('y="3"')) { throw new Error("no"); } ` + BEFORE);
+
+  assert.equal(verdict.passed, false);
+  assert.ok(verdict.sections.every(function(s) { return s.failed.length === 1; }));
 });
 
 test("one that writes the same drawing in other words passes", async function(t)
@@ -109,24 +151,24 @@ test("a shape that moves, in one diagram of the set, fails it", async function(t
 
   assert.equal(verdict.passed, false);
   assert.equal(verdict.different, 1);
-  assert.equal(failing(verdict).length, 7);
+  assert.equal(failing(verdict).length, 5);
 });
 
-test("a line that is routed differently fails it, only where it was routed", async function(t)
+test("a routed line that is drawn differently when it is routed again fails it, only there", async function(t)
 {
   const verdict = await verdictOf(t, `return (args.routing == null) ? xml : xml.replace('relative="1" as="geometry"/>',
     'relative="1" as="geometry"><Array as="points"><mxPoint x="5" y="5"/></Array></mxGeometry>');`);
 
   assert.equal(verdict.passed, false);
   assert.equal(verdict.different, 3);
-  assert.ok(!failing(verdict).includes("saved as it is"));
+  assert.deepEqual(failing(verdict), ["a routed file whose lines stay, routed again"]);
 });
 
-test("what a released edgeVersion does is compared too", async function(t)
+test("a file that was drawn with a released edgeVersion is compared too", async function(t)
 {
   const verdict = await verdictOf(t, `return xml.replace("edgeVersion=1;", "edgeVersion=1;b=1;");`);
 
-  assert.deepEqual(failing(verdict), ["new edges (edgeVersion=1), routed"]);
+  assert.deepEqual(failing(verdict), ["a file drawn with edgeVersion=1, saved again"]);
 });
 
 test("a release that fails, ends, or leaves out the routing or its core doesn't pass", async function(t)

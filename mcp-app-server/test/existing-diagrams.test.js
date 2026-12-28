@@ -5,13 +5,14 @@ import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { createServer } from "../src/shared.js";
 import { drawn } from "../../mcp-tool-server/test/fixtures/drawn.js";
 
-// A change to the routing never changes a diagram that exists: create_diagram
-// draws XML whose edges have no edgeVersion as it did on 12 December 2026. The
-// fixture and what to do when one of these tests fails are described in the
+// A diagram that was output keeps its drawing: a file of 1.14.0 of the tool
+// server that is sent to create_diagram comes out as it is. The
+// fixtures and what to do when one of these tests fails are described in the
 // tool server's test of the same name; the viewer's part is in
 // existing-diagrams-browser.test.js.
 
 const fixture = JSON.parse(readFileSync(new URL("../../mcp-tool-server/test/fixtures/existing-diagrams.json", import.meta.url), "utf-8"));
+const outputs = JSON.parse(readFileSync(new URL("../../mcp-tool-server/test/fixtures/output-diagrams.json", import.meta.url), "utf-8")).diagrams;
 
 let client;
 
@@ -50,14 +51,19 @@ function marked(xml)
   return xml.replace(/edgeStyle=orthogonalEdgeStyle;/g, "edgeStyle=orthogonalEdgeStyle;edgeVersion=1;");
 }
 
-fixture.diagrams.forEach(function(d)
+fixture.diagrams.forEach(function(d, i)
 {
-  test("an existing diagram stays as it is: " + d.name, async function()
+  test("a diagram that was output stays as it is: " + d.name, async function()
   {
-    const xml = await sent({ xml: d.xml });
+    assert.equal(outputs[i].name, d.name);
 
-    assert.deepEqual(drawn(xml), d.placed);
-    assert.doesNotMatch(xml, /edgeVersion/, "it isn't taken for a new one afterwards");
+    for (const [output, expected] of [[outputs[i].saved, d.placed], [outputs[i].routed, d.routed]])
+    {
+      const xml = await sent({ xml: output });
+
+      assert.deepEqual(drawn(xml), expected);
+      assert.doesNotMatch(xml, /edgeVersion/, "it isn't taken for a new one afterwards");
+    }
   });
 });
 

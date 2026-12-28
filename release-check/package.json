@@ -1,7 +1,7 @@
 {
   "name": "drawio-mcp-release-check",
   "private": true,
-  "description": "Stops a release that draws existing diagrams differently from the last one",
+  "description": "Stops a release that draws diagrams the last one has output differently",
   "license": "AGPL-3.0-only",
   "type": "module",
   "scripts": {

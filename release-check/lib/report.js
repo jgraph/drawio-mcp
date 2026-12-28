@@ -123,7 +123,7 @@ export function markdown(verdict, about)
   lines.push("", verdict.passed ? "**Passed:** every existing diagram is drawn as by the last release." :
     "**Failed, don't release this:** " + verdict.different + " existing diagrams are drawn differently" +
     (verdict.failed > 0 ? ", " + verdict.failed + " could not be compared" : "") +
-    ". A change to the routing or drawing is for new edges only (AGENTS.md, \"Existing diagrams keep their routes\").");
+    ". How new diagrams are generated may change, one that was output may not (AGENTS.md, \"Diagrams that were output keep their drawing\").");
 
   return lines.join("\n");
 }

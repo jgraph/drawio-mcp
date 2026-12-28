@@ -1,9 +1,11 @@
 // The routing rules an edge was drawn for: `edgeVersion=1` in its style.
 //
-// Changes to the routing must never change a diagram that exists: neither a
+// Changes to the routing must never change a diagram that was output: neither a
 // file somebody sends through a tool again, nor the diagram of an old chat,
-// which the app server's viewer draws anew each time the chat is opened. So a
-// new rule asks for a mark that only edges drawn from then on have. The model
+// which the app server's viewer draws anew each time the chat is opened. How a
+// new one is generated may change. Where the code can't tell the two apart, as
+// in the viewer, a new rule asks for a mark that only edges drawn from then on
+// have. The model
 // writes it on the edges of a diagram it draws (the references tell it to), the
 // converters and the semantic engine set it on theirs (`mark`). An edge without
 // it keeps the routing of 12 December 2026, and what a version does stays as it
