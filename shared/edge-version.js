@@ -6,18 +6,17 @@
 // new rule asks for a mark that only edges drawn from then on have. The model
 // writes it on the edges of a diagram it draws (the references tell it to), the
 // converters and the semantic engine set it on theirs (`mark`). An edge without
-// it keeps the routing of @drawio/mcp 1.15.3 and MCP App Server 1.16.1 (23
-// December 2026), and what a version does stays as it is once released, as
-// stored chats have edges with it: the next change to the routing is version 2,
-// for edges marked 2.
+// it keeps the routing of 12 December 2026, and what a version does stays as it
+// is once released, as stored chats have edges with it: the next change to the
+// routing is version 2, for edges marked 2.
 //
 // What version 1 has:
 // - room for the arrowhead where a line turns back at its shape
 //   (edge-end-room.js), edge by edge,
-// - the better of two libavoid routings (route-choice.js), on a page whose
-//   edges all have it, since it moves more than one edge.
-// The wider gap where an edge label doesn't fit between two shapes
-// (makeRoomForEdgeLabels in label-perimeter.js) is older: every diagram gets it.
+// - the wider gap where an edge label doesn't fit between two shapes
+//   (makeRoomForEdgeLabels in label-perimeter.js) and the better of two
+//   libavoid routings (route-choice.js), on a page whose edges all have it,
+//   since both move more than one edge.
 //
 // The key says that an edge is new, never how large something is: what a style of
 // draw.io's own can do, such as the larger jettySize of a loop between fixed

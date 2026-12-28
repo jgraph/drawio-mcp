@@ -10,13 +10,13 @@ import { drawn } from "./fixtures/drawn.js";
 
 // A change to the routing never changes a diagram that exists (the
 // repository's AGENTS.md, "Existing diagrams keep their routes"). The fixture
-// holds diagrams without edgeVersion in their edges and where @drawio/mcp
-// 1.15.3 and MCP App Server 1.16.1 (23 December 2026, 5ecb807) had their shapes,
-// waypoints and connection points, before routings were chosen between and
-// arrowheads got room. A change that makes one of these tests fail changes
-// diagrams people have: put it behind a new number of edgeVersion
-// (shared/edge-version.js), and never record the fixture again to fit it. An
-// update of the vendored routing core has to pass them as well.
+// holds diagrams without edgeVersion in their edges and where their shapes,
+// waypoints and connection points were on 12 December 2026 (8b465de), before
+// labels got room, routings were chosen between and arrowheads got room. A
+// change that makes one of these tests fail changes diagrams people have: put
+// it behind a new number of edgeVersion (shared/edge-version.js), and never
+// record the fixture again to fit it. An update of the vendored routing core
+// has to pass them as well.
 
 const fixture = JSON.parse(readFileSync(new URL("fixtures/existing-diagrams.json", import.meta.url), "utf-8"));
 

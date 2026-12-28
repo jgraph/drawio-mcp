@@ -13,9 +13,8 @@ import { drawn } from "../../mcp-tool-server/test/fixtures/drawn.js";
 // diagrams (mcp-tool-server/test/existing-diagrams.test.js says what they are
 // and what to do when one of these tests fails) in the app's HTML with the
 // real viewer and router in a headless Chrome, Edge or Chromium, and compares
-// them with what the viewer of MCP App Server 1.16.1 (23 December 2026) drew.
-// The one with names outside its shapes is left out, as their size depends on
-// the fonts.
+// them with what the viewer of 12 December 2026 drew. The one with names
+// outside its shapes is left out, as their size depends on the fonts.
 //
 // Needs a browser and the network (the viewer comes from viewer.diagrams.net,
 // through the local mirror of test-support/viewer-mirror.js), and is skipped
