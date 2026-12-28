@@ -278,11 +278,27 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
-          active=""
+          # Asked up to three times, since the next step refuses to deploy over
+          # versions this one couldn't read
+          status="$RUNNER_TEMP/wrangler-live"
 
-          if (cd mcp-app-server && npx --no-install wrangler deployments status --json --env "") > "$RUNNER_TEMP/wrangler-live"; then
-            active=$(node -p 'JSON.parse(fs.readFileSync(process.argv[1], "utf8")).versions.filter((v) => v.percentage > 0).map((v) => v.version_id).join(" ")' "$RUNNER_TEMP/wrangler-live") || active=""
-          fi
+          for attempt in 1 2 3; do
+            if (cd mcp-app-server && npx --no-install wrangler deployments status --json --env "") > "$status" 2> "$status.err" &&
+              active=$(node -p 'JSON.parse(fs.readFileSync(process.argv[1], "utf8")).versions.filter((v) => v.percentage > 0).map((v) => v.version_id).join(" ")' "$status"); then
+              break
+            fi
+
+            active=""
+
+            if grep -qE 'has no deployments|code: 10007' "$status" "$status.err"; then
+              break
+            elif [ "$attempt" = 3 ]; then
+              cat "$status" "$status.err"
+              echo "The versions production runs could not be read."
+            else
+              sleep 5
+            fi
+          done
 
           read -ra versions <<< "$active"
 

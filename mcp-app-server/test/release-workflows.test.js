@@ -172,7 +172,9 @@ test("production is replaced only by a commit that isn't older than its own", fu
   {
     return runScript(step.script,
     {
-      npx: (versions == null) ? "exit 1" : "echo '" + JSON.stringify({ versions: versions }) + "'",
+      sleep: "",
+      npx: (typeof versions === "string") ? versions :
+        (versions == null) ? "exit 1" : "echo '" + JSON.stringify({ versions: versions }) + "'",
       node: "case \"$1\" in -p) exec '" + process.execPath + "' \"$@\";; esac\ncase \"$*\" in *smoke*--build) " + live + ";; *smoke*) echo 'tools/list lacks search_shapes' >&2; exit 1;; " +
         "*) echo tools-now; echo '3 tools';; esac",
     }, { GITHUB_SHA: candidate, PRODUCTION_URL: "https://production.invalid/mcp" }, dir);
@@ -227,6 +229,24 @@ test("production is replaced only by a commit that isn't older than its own", fu
       {
         assert.match(split.outputs, /^checked=old$/m);
       }
+    }
+
+    // the versions are asked for again where that fails once or twice, or gives
+    // no JSON, not where nothing was deployed yet
+    const asked = "echo asked >> \"$RUNNER_TEMP/calls\"\n";
+    const old = "echo '" + JSON.stringify({ versions: [{ version_id: "old", percentage: 100 }] }) + "'";
+
+    for (const [answer, calls, checked] of [
+      ["[ $(wc -l < \"$RUNNER_TEMP/calls\") -gt 1 ] || exit 1\n" + old, 2, "old"],
+      ["[ $(wc -l < \"$RUNNER_TEMP/calls\") -gt 2 ] || { echo '{'; exit 0; }\n" + old, 3, "old"],
+      ["echo 'fetch failed' >&2; exit 1", 3, ""],
+      ["echo 'The Worker drawio-mcp-app has no deployments.' >&2; exit 1", 1, ""]])
+    {
+      const result = check(second, build(first.slice(0, 7)), asked + answer);
+
+      assert.equal(result.status, 0, result.output);
+      assert.equal(result.calls.trim().split("\n").length, calls, answer);
+      assert.ok(result.outputs.split("\n").includes("checked=" + checked), answer + ": " + result.outputs);
     }
 
     // a production that is down or has a build nobody knows can be replaced
