@@ -17,6 +17,10 @@ name: Publish Tool Server
 on:
   workflow_dispatch:
     inputs:
+      commit:
+        description: "The reviewed commit to release, in full; the run ends where main is another one by now"
+        type: string
+        required: true
       dry_run:
         description: "Pack and verify, but do not publish"
         type: boolean
@@ -47,6 +51,18 @@ jobs:
         working-directory: mcp-tool-server
 
     steps:
+      # A run takes main as it is when it starts, which may hold more by then
+      # than the final review has seen (Release Cycle in AGENTS.md).
+      - name: Only the reviewed commit
+        working-directory: ${{ github.workspace }}
+        env:
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          if [ "$COMMIT" != "$GITHUB_SHA" ]; then
+            echo "::error::This run is at $GITHUB_SHA, not at the reviewed commit it was started for (input commit, all 40 characters): nothing was released."
+            exit 1
+          fi
+
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
