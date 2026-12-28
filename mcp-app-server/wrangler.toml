@@ -46,7 +46,9 @@ OPENAI_APPS_CHALLENGE = "1RMejSOHTziuX6-KVs-f0s2jd-Gqdb52E4PACeZ4Res"
 
 # wrangler runs this before each deploy, so also before one by hand. The check
 # of existing diagrams against the live version comes first, and ends the
-# deploy when one is drawn differently (../release-check/AGENTS.md). Staging
+# deploy when one is drawn differently (../release-check/AGENTS.md). In
+# deploy-app-server.yml a job without secrets has compared them, and this only
+# makes sure that it did so for this commit and all that is live. Staging
 # goes without it, `wrangler rollback` builds nothing.
 [build]
 command = "node ../release-check/check.mjs app-server && node src/build-html.js"

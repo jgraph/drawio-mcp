@@ -6,7 +6,8 @@ name: Publish App Server Image
 # publish: bump and commit the version first, then run this workflow. A tag
 # that already exists on Docker Hub fails the run before anything is built, and
 # so does an existing diagram that is drawn differently from the image that is
-# `latest` now (release-check/).
+# `latest` now (release-check/). That runs the code of the last image, so it has
+# a job of its own, without the secrets and on another machine.
 #
 # One-time setup: the repository secrets DOCKERHUB_USER and DOCKERHUB_TOKEN —
 # the same pair jgraph/docker-drawio uses — holding a Docker Hub account with
@@ -31,14 +32,24 @@ permissions:
 env:
   IMAGE: jgraph/drawio-mcp
 
+# `latest` stays the image that was compared until the new one is pushed
+concurrency:
+  group: publish-app-server-image
+  cancel-in-progress: false
+
 jobs:
-  publish:
+  check:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    outputs:
+      version: ${{ steps.version.outputs.version }}
 
     steps:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0 # to compare existing diagrams with the last image's commit
+          persist-credentials: false
 
       - uses: actions/setup-node@v5
         with:
@@ -62,6 +73,14 @@ jobs:
           npm ci --prefix mcp-app-server
           node release-check/check.mjs image
 
+  # The same commit: a run has one, whatever is pushed meanwhile
+  publish:
+    needs: check
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v5
+
       - uses: docker/setup-qemu-action@v4
 
       - uses: docker/setup-buildx-action@v4
@@ -72,7 +91,7 @@ jobs:
         with:
           images: ${{ env.IMAGE }}
           tags: |
-            type=raw,value=${{ steps.version.outputs.version }}
+            type=raw,value=${{ needs.check.outputs.version }}
             type=raw,value=latest
           labels: |
             io.modelcontextprotocol.server.name=io.draw/mcp
@@ -162,12 +181,12 @@ jobs:
       - name: Summary
         run: |
           {
-            echo "### ${IMAGE}:${{ steps.version.outputs.version }}"
+            echo "### ${IMAGE}:${{ needs.check.outputs.version }}"
             echo
             if [ "${{ inputs.dry_run }}" = "true" ]; then
               echo "Dry run — built and smoke-tested, nothing was pushed."
             else
-              echo "Pushed \`${IMAGE}:${{ steps.version.outputs.version }}\` and \`${IMAGE}:latest\` for linux/amd64 and linux/arm64."
+              echo "Pushed \`${IMAGE}:${{ needs.check.outputs.version }}\` and \`${IMAGE}:latest\` for linux/amd64 and linux/arm64."
               echo
               echo "https://hub.docker.com/r/${IMAGE}/tags"
             fi

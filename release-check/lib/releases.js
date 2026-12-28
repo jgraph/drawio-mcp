@@ -11,10 +11,16 @@ const exec = promisify(execFile);
 const PACKAGE = "@drawio/mcp";
 const APP_URL = "https://mcp.draw.io/mcp";
 const IMAGE = "jgraph/drawio-mcp";
+const HUB_URL = "https://hub.docker.com/v2/repositories/" + IMAGE + "/tags?page_size=1";
 const CDN = "https://viewer.diagrams.net/js/";
 
 // What baseline.json calls the live release of a hosted server that is down
 const UNREACHABLE = "unreachable";
+
+// How often a hosted server is asked whose versions can't be read: a version
+// with a tenth of the traffic is missed about once in 70 times
+const SAMPLES = 40;
+const AT_ONCE = 8;
 
 async function run(command, args, cwd)
 {
@@ -36,7 +42,8 @@ function npm(args, cwd)
     "--workspaces=false", "--prefer-offline=false"), cwd);
 }
 
-async function get(url, headers)
+// An answer with a status in `also` is one too, not an error
+async function get(url, headers, also = [])
 {
   let error = null;
 
@@ -46,7 +53,7 @@ async function get(url, headers)
     {
       const res = await fetch(url, { headers: headers ?? {}, signal: AbortSignal.timeout(30000) });
 
-      if (res.ok)
+      if (res.ok || also.includes(res.status))
       {
         return res;
       }
@@ -68,18 +75,111 @@ export async function liveToolServer(root)
   return npm(["view", PACKAGE, "version", "--prefer-online"], root);
 }
 
+/** Whether this is what liveAppServers and the option --live name: a commit, or a server that says none. */
+export function isAppServerRelease(name)
+{
+  return name === UNREACHABLE || /^[0-9a-f]{7,40}(-dirty)?$/.test(name);
+}
+
 /**
- * The commit the hosted app server runs. One that is down doesn't say it, and
- * must not keep its repair from going out: then baseline.json has to name the
- * commit (baselineFor).
+ * The commits the hosted app server runs: one for each version of the Worker
+ * that gets traffic, since users are on all of them. One that is down doesn't
+ * say its commit, and must not keep its repair from going out: then
+ * baseline.json has to name the commit (baselineFor).
+ *
+ * Which versions there are only Cloudflare says, to whoever may deploy. Without
+ * that, whichever version answers is asked many times over; `strict` takes no
+ * such sample, and is for what decides on a deploy.
  */
-export async function liveAppServer(root, ask = askAppServer)
+export async function liveAppServers(root, { strict = false, versions = activeVersions, ask = askAppServer } = {})
+{
+  let ids = null;
+
+  try
+  {
+    ids = await versions(root);
+  }
+  catch (e)
+  {
+    if (strict)
+    {
+      throw new Error("the versions " + APP_URL + " runs could not be read: " + e.message);
+    }
+  }
+
+  const commits = new Set();
+  const add = async function(id)
+  {
+    commits.add(await liveAppServer(root, function() { return ask(root, id); }));
+  };
+
+  if (ids != null && ids.length > 0)
+  {
+    await Promise.all(ids.map(add));
+
+    return [...commits];
+  }
+
+  await add(null);
+
+  if (ids == null && !commits.has(UNREACHABLE))
+  {
+    for (let i = 1; i < SAMPLES; i += AT_ONCE)
+    {
+      await Promise.all(Array.from({ length: Math.min(AT_ONCE, SAMPLES - i) }, function() { return add(null); }));
+    }
+  }
+
+  return [...commits];
+}
+
+/** The ids of the Worker's versions that get traffic; none where nothing was deployed yet. */
+async function activeVersions(root)
+{
+  // Not the file that a deploy around this writes its result to
+  const { WRANGLER_OUTPUT_FILE_PATH, ...env } = process.env;
+  const cwd = join(root, "mcp-app-server");
+  let status;
+
+  try
+  {
+    status = (await exec(process.execPath, [join(cwd, "node_modules/wrangler/bin/wrangler.js"), "deployments", "status", "--json", "--env", ""],
+      { cwd: cwd, timeout: 60000, env: { ...env, CI: "1", WRANGLER_SEND_METRICS: "false" } })).stdout;
+  }
+  catch (e)
+  {
+    const text = String(e.stdout ?? "") + String(e.stderr || e.message);
+
+    if (/has no deployments|code: 10007/.test(text))
+    {
+      return [];
+    }
+
+    throw new Error(text.trim().slice(0, 600));
+  }
+
+  return readVersions(status);
+}
+
+export function readVersions(status)
+{
+  const ids = JSON.parse(status).versions.filter(function(v) { return !(v.percentage === 0); }).map(function(v) { return v.version_id; });
+
+  if (ids.length === 0 || !ids.every(function(id) { return typeof id === "string" && /^\w[\w-]*$/.test(id); }))
+  {
+    throw new Error("wrangler names no versions");
+  }
+
+  return ids;
+}
+
+async function liveAppServer(root, ask)
 {
   let build;
 
   try
   {
-    build = await ask(root);
+    build = await ask();
   }
   catch (e)
   {
@@ -90,7 +190,7 @@ export async function liveAppServer(root, ask = askAppServer)
 
   const commit = build.split("@")[0];
 
-  if (!/^[0-9a-f]{7,40}(-dirty)?$/.test(commit))
+  if (commit === UNREACHABLE || !isAppServerRelease(commit))
   {
     throw new Error("the hosted app server runs build " + build + ", which names no commit");
   }
@@ -98,12 +198,39 @@ export async function liveAppServer(root, ask = askAppServer)
   return commit;
 }
 
-function askAppServer(root)
+function askAppServer(root, version)
 {
-  return run(process.execPath, [join(root, ".github/scripts/smoke-app-server.mjs"), APP_URL, "--build"], root);
+  return run(process.execPath, [join(root, ".github/scripts/smoke-app-server.mjs"), APP_URL].concat((version != null) ? ["--worker-version", version] : [],
+    "--build"), root);
 }
 
-/** The commit the Docker image tagged latest was built from. */
+/** Those of the live commits that are not among the compared ones, of which either may be written short. */
+export function notCompared(live, compared)
+{
+  return live.filter(function(a)
+  {
+    return !compared.some(function(b)
+    {
+      return a === b || (/^[0-9a-f]{7,40}$/.test(a) && /^[0-9a-f]{7,40}$/.test(b) && (a.startsWith(b) || b.startsWith(a)));
+    });
+  });
+}
+
+/**
+ * Fails unless the tracked files are those of this commit, so that a result
+ * for the commit is one for the checkout.
+ */
+export async function requireCommit(root, commit)
+{
+  const head = await run("git", ["rev-parse", "HEAD"], root);
+
+  if (head !== commit || await run("git", ["status", "--porcelain", "--untracked-files=no"], root) !== "")
+  {
+    throw new Error("this checkout is not commit " + commit + " as it was compared");
+  }
+}
+
+/** The commit the Docker image tagged latest was built from; null before the first image. */
 export async function liveImage()
 {
   const token = (await (await get("https://auth.docker.io/token?service=registry.docker.io&scope=repository:" + IMAGE + ":pull")).json()).token;
@@ -111,7 +238,25 @@ export async function liveImage()
   const headers = { Authorization: "Bearer " + token, Accept: "application/vnd.oci.image.index.v1+json, " +
     "application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, " +
     "application/vnd.docker.distribution.manifest.v2+json" };
-  let manifest = await (await get(registry + "/manifests/latest", headers)).json();
+  const latest = await get(registry + "/manifests/latest", headers, [401, 404]);
+
+  if (!latest.ok)
+  {
+    // The registry answers so for a repository that doesn't exist, but also for
+    // a login that failed: only a Docker Hub that lists no image either makes
+    // this the first one
+    const tags = await get(HUB_URL, {}, [404]);
+    const { count, message } = await tags.json();
+
+    if (tags.ok ? count === 0 : message === "object not found")
+    {
+      return null;
+    }
+
+    throw new Error("the image " + IMAGE + ":latest can't be read (status " + latest.status + "), though Docker Hub doesn't say that there is none");
+  }
+
+  let manifest = await latest.json();
 
   if (manifest.manifests != null)
   {

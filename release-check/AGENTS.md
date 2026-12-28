@@ -18,11 +18,18 @@ Exit code 0: every diagram was drawn by both and is alike. 1: some differ, or on
 
 | Where | What stops |
 |---|---|
-| `prepublishOnly` in `mcp-tool-server/package.json` | `npm publish`, by hand and in `publish-tool-server.yml`, also its dry run |
-| `[build]` in `mcp-app-server/wrangler.toml` | `wrangler deploy` to production, by hand and in `deploy-app-server.yml` (not staging, not `wrangler dev`, not a rollback) |
+| `prepublishOnly` in `mcp-tool-server/package.json` | `npm publish` by hand, also with `--dry-run` |
+| `publish-tool-server.yml`, job `check` | the job that publishes; it gets the very package that was compared, by its SHA-256 |
+| `[build]` in `mcp-app-server/wrangler.toml` | `wrangler deploy` to production by hand (not staging, not `wrangler dev`, not a rollback). In `deploy-app-server.yml` it draws nothing and only makes sure that the job `check` compared this commit with every version that is live by then |
 | `deploy-app-server.yml`, job `check` | the whole run, before staging |
-| `publish-app-server-image.yml` | the image, before it is built |
+| `publish-app-server-image.yml`, job `check` | the image, before it is built |
 | `test.yml`, job "Existing diagrams" | nothing by itself: it shows a pull request that changes one long before the release |
+
+**Never in a job that can publish.** The check runs the code of a release and draw.io's current files, so in the workflows it has a job without secrets, `id-token` or environment, and the job that publishes only waits for it (`test/release-jobs.test.js`). By hand it runs as whoever releases, without the tokens in the environment.
+
+**All that is live.** Where the hosted server's traffic is split, each version with a share of it is compared with. `wrangler` names them to whoever may deploy; without a login (the job `check`, `test.yml`, a run by hand) whichever version answers is asked 40 times. A deploy never goes by such a sample: the production job reads the versions, and when one was missed it stops before it replaces anything and names the commit for a new run with `-f also_compare="<commit>"`.
+
+**The first image** has nothing to be compared with, so `image` passes then: only when the registry has no `latest` and Docker Hub says that there is no repository or no tag in it. Any other error stops the release.
 
 ## What is compared
 

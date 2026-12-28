@@ -20,7 +20,11 @@ test("reads what to check, and nothing it doesn't know", function()
   assert.deepEqual(readArguments(["core", "a.js", "--report", "out"]), { kind: "core", core: "a.js", report: "out" });
   assert.deepEqual(readArguments(["app-server", "--before", "a", "--after", "b"]), { kind: "app-server", before: "a", after: "b" });
 
-  for (const args of [[], ["all"], ["core"], ["core", "--report", "x"], ["tool-server", "--skip", "x"], ["tool-server", "--force"], ["image", "--before"],
+  assert.deepEqual(readArguments(["tool-server", "--package", "a.tgz"]), { kind: "tool-server", package: "a.tgz" });
+  assert.deepEqual(readArguments(["app-server", "--live", "d6e6e6d unreachable"]), { kind: "app-server", live: "d6e6e6d unreachable" });
+
+  for (const args of [["app-server", "--live", ""], ["app-server", "--live", "main"], ["app-server", "--live", "d6e6e6d", "--before", "a"], ["image", "--live", "d6e6e6d"],
+    ["app-server", "--package", "a.tgz"], ["tool-server", "--package", "a.tgz", "--after", "1.0.0"], [], ["all"], ["core"], ["core", "--report", "x"], ["tool-server", "--skip", "x"], ["tool-server", "--force"], ["image", "--before"],
     ["tool-server", "--before", "--after"], ["core", "a.js", "--before", "1.0.0"], ["__proto__"], ["constructor"]])
   {
     assert.equal(readArguments(args), null, args.join(" "));
@@ -107,7 +111,7 @@ test("the workflows run the check before they deploy, build an image or merge", 
     assert.ok(text.indexOf(first) < text.indexOf(then), first + " after " + then);
   };
 
-  before(deploy, "run: node release-check/check.mjs app-server", "\n  staging:\n");
+  before(deploy, "run: node release-check/check.mjs app-server --live \"$COMMITS\"", "\n  staging:\n");
   before(image, "node release-check/check.mjs image", "docker/build-push-action");
   assert.match(tests, /server: \[tool-server, app-server\]/);
   assert.match(tests, /run: node release-check\/check\.mjs \$\{\{ matrix\.server \}\}/);
