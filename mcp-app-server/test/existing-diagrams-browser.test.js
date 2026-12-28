@@ -299,26 +299,32 @@ inBrowser("the same diagrams drawn today get the new rules", async function()
   assert.ok(changed >= 10, changed + " differ");
 });
 
+// The app servers of 23 and 26 December 2026 (1.16.1 and 1.16.2). 1.16.2 was
+// live for a few days only and chose between two routings for every diagram.
+const BUILDS = ["5ecb807@2026-12-23T12:00:00.000Z", "8b2ee2c@2026-12-26T12:00:00.000Z"];
+
 inBrowser("a chat from before looks as it did when it is opened again", async function()
 {
   for (const name of ["hub", "loop without connection points"])
   {
     const d = named(name);
 
-    assert.deepEqual(drawn(await open({ xml: d.xml, routing: "libavoid", _buildId: "5ecb807@2026-12-23T12:00:00.000Z" })),
-      d.viewer, name);
+    for (const build of BUILDS)
+    {
+      assert.deepEqual(drawn(await open({ xml: d.xml, routing: "libavoid", _buildId: build })), d.viewer, name + ", " + build);
+    }
   }
 });
 
-// 1.16.2 was live for a few days only and chose between two routings for every diagram
-inBrowser("a chat of 1.16.2 is drawn as 1.16.1 drew it, and a new diagram doesn't show its mark", async function()
+inBrowser("a chat of 1.16.2 is drawn as one of 1.16.1, and a new diagram doesn't show its mark", async function()
 {
   const d = named("lanes");
-  const chat = await open({ xml: d.xml, routing: "libavoid", _buildId: "8b2ee2c@2026-12-26T12:00:00.000Z" });
+  const [first, second] = [await open({ xml: d.xml, routing: "libavoid", _buildId: BUILDS[0] }),
+    await open({ xml: d.xml, routing: "libavoid", _buildId: BUILDS[1] })];
   const today = await open({ xml: marked(d.xml), routing: "libavoid", _buildId: "1234567@2027-01-15T12:00:00.000Z" });
 
-  assert.deepEqual(drawn(chat), d.viewer);
-  assert.notDeepEqual(drawn(today), d.viewer, "the two differ, or this shows nothing");
+  assert.deepEqual(drawn(second), drawn(first));
+  assert.notDeepEqual(drawn(today), drawn(first), "the two differ, or this shows nothing");
   assert.doesNotMatch(today, /edgeVersion/);
 });
 
