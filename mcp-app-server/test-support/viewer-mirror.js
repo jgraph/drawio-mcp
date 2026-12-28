@@ -14,9 +14,13 @@ import http from "node:http";
 export const CDN = "https://viewer.diagrams.net/js/";
 export const VIEWER_FILE = "viewer-static.min.js";
 export const MERMAID_FILE = "mermaid/drawio-mermaid.min.js";
+export const ELK_FILE = "elk/drawio-elk.min.js";
+// (libavoid and its routing core)
+export const ROUTER_FILES = "libavoid-js/";
 
 const ATTEMPTS = 3;
 const STALL_MS = 20000;
+const TOTAL_MS = 120000;
 
 // An environment variable, in lower or upper case as curl reads them
 function setting(env, name)
@@ -24,43 +28,87 @@ function setting(env, name)
   return env[name] || env[name.toUpperCase()] || "";
 }
 
-// The fetch for the addresses below cdn: Node's own, or undici's through the
-// proxy that env names for them, since Node 20's fetch knows no proxy and Node
-// 22's only when it is started with NODE_USE_ENV_PROXY. close() ends the
-// connections to the proxy. The errors never quote the proxy's address, which
-// can hold a password.
+// Whether an address is asked directly: this computer, and the hosts of
+// NO_PROXY (*, a host with those below it, each also with a port)
+function isDirect(url, noProxy)
+{
+  const host = url.hostname.toLowerCase();
+  const port = url.port || ((url.protocol === "https:") ? "443" : "80");
+
+  return /^(localhost|127\.[\d.]+|\[::1\])$/.test(host) || noProxy.split(/[,\s]+/).some(function(entry)
+  {
+    const parts = /^(.+?)(?::(\d+))?$/.exec(entry.toLowerCase());
+    const name = (parts != null) ? parts[1].replace(/^\*?\./, "") : "";
+
+    return name === "*" || (name !== "" && (parts[2] == null || parts[2] === port) &&
+      (host === name || host.endsWith("." + name)));
+  });
+}
+
+// The fetch for the addresses below cdn: Node's own where the environment
+// names no proxy, else undici's, since Node 20's fetch knows no proxy and Node
+// 22's only when it is started with NODE_USE_ENV_PROXY. Every address, that of
+// a redirect too, is asked through the proxy of its own protocol, or directly.
+// close() ends the connections. The errors never quote the proxy's address,
+// which can hold a password.
 async function fetcherFor(cdn, env)
 {
-  const url = new URL(cdn);
-  const proxy = setting(env, url.protocol === "https:" ? "https_proxy" : "http_proxy");
+  const proxies = { "http:": setting(env, "http_proxy"), "https:": setting(env, "https_proxy") };
+  const noProxy = setting(env, "no_proxy");
 
-  if (proxy === "" || /^(localhost|127\.[\d.]+|\[::1\])$/.test(url.hostname))
+  if (proxies["http:"] === "" && proxies["https:"] === "")
   {
     return { fetch: fetch, close: async function() {} };
   }
 
-  const uri = proxy.includes("://") ? proxy : "http://" + proxy;
+  const undici = await import("undici");
+  const agents = new Map();
 
-  if (!URL.canParse(uri))
+  function agentFor(url)
   {
-    throw new Error("the proxy's address in the environment is not a URL");
+    const proxy = isDirect(url, noProxy) ? "" : proxies[url.protocol];
+    const uri = (proxy === "" || proxy.includes("://")) ? proxy : "http://" + proxy;
+
+    if (uri !== "" && !URL.canParse(uri))
+    {
+      throw new Error("the proxy's address in the environment is not a URL");
+    }
+
+    if (!agents.has(uri))
+    {
+      agents.set(uri, (uri === "") ? new undici.Agent() : new undici.ProxyAgent({ uri: uri, proxyTunnel: false }));
+    }
+
+    return agents.get(uri);
   }
 
-  const undici = await import("undici");
-  const agent = new undici.EnvHttpProxyAgent({ httpProxy: uri, httpsProxy: uri, noProxy: setting(env, "no_proxy"),
-    proxyTunnel: false });
+  class ByAddress extends undici.Dispatcher
+  {
+    dispatch(options, handler)
+    {
+      return agentFor(new URL(options.origin)).dispatch(options, handler);
+    }
+  }
+
+  agentFor(new URL(cdn));
+
+  const dispatcher = new ByAddress();
 
   return {
     fetch: function(address, options)
     {
-      return undici.fetch(address, { ...options, dispatcher: agent });
+      return undici.fetch(address, { ...options, dispatcher: dispatcher });
     },
-    close: function() { return agent.destroy(); }
+    close: function()
+    {
+      return Promise.all([...agents.values()].map(function(agent) { return agent.destroy(); }));
+    }
   };
 }
 
-// One download, given up once nothing has arrived for stallMs
-async function download(fetcher, url, stallMs)
+// One download, given up once nothing has arrived for stallMs, or when signal
+// says so
+async function download(fetcher, url, stallMs, signal)
 {
   const abort = new AbortController();
   let timer = null;
@@ -78,7 +126,7 @@ async function download(fetcher, url, stallMs)
 
   try
   {
-    const res = await (await fetcher).fetch(url, { signal: abort.signal });
+    const res = await (await fetcher).fetch(url, { signal: AbortSignal.any([abort.signal, signal]) });
     const chunks = [];
 
     if (res.body != null)
@@ -99,27 +147,43 @@ async function download(fetcher, url, stallMs)
 }
 
 // The CDN's answer; a failed or stalled download and a server error are tried
-// again
-async function downloadWithRetry(fetcher, url, stallMs)
+// again, until closed (a signal) or totalMs have passed for all attempts
+async function downloadWithRetry(fetcher, url, limits, closed)
 {
-  for (let attempt = 1; ; attempt++)
+  const late = new AbortController();
+  const timer = setTimeout(function()
   {
-    try
-    {
-      const answer = await download(fetcher, url, stallMs);
+    late.abort(new Error("not complete after " + limits.totalMs + " ms"));
+  }, limits.totalMs);
+  const signal = AbortSignal.any([late.signal, closed]);
 
-      if (answer.status < 500 || attempt >= ATTEMPTS)
-      {
-        return answer;
-      }
-    }
-    catch (e)
+  try
+  {
+    for (let attempt = 1; ; attempt++)
     {
-      if (attempt >= ATTEMPTS)
+      try
       {
-        throw new Error(url + " could not be downloaded: " + ((e.cause && e.cause.message) || e.message));
+        const answer = await download(fetcher, url, limits.stallMs, signal);
+
+        if (answer.status < 500 || attempt >= ATTEMPTS)
+        {
+          return answer;
+        }
+      }
+      catch (e)
+      {
+        if (attempt >= ATTEMPTS || signal.aborted)
+        {
+          const reason = signal.aborted ? signal.reason : e;
+
+          throw new Error(url + " could not be downloaded: " + ((reason.cause && reason.cause.message) || reason.message));
+        }
       }
     }
+  }
+  finally
+  {
+    clearTimeout(timer);
   }
 }
 
@@ -134,38 +198,42 @@ async function downloadWithRetry(fetcher, url, stallMs)
  * @param {string} [options.mermaidJs] - A drawio-mermaid build to serve in place of the CDN's.
  * @param {string} [options.cdn] - The folder to mirror (for the mirror's own test).
  * @param {number} [options.stallMs] - Without data for this long, a download is given up.
+ * @param {number} [options.totalMs] - A file not complete after this long, all attempts together, is given up.
  * @param {object} [options.env] - Where the proxy's variables are read (process.env).
  */
 export async function startMirror(options)
 {
   const mermaidJs = (options && options.mermaidJs) || null;
   const cdn = (options && options.cdn) || CDN;
-  const stallMs = (options && options.stallMs) || STALL_MS;
+  const limits = { stallMs: (options && options.stallMs) || STALL_MS, totalMs: (options && options.totalMs) || TOTAL_MS };
   const env = (options && options.env) || process.env;
   const cache = new Map();
+  const closing = new AbortController();
   let fetcher = null;
   const mirror = { log: [], sent: [], pending: 0, status: Object.create(null), withoutRouter: false,
     routerDelay: 0, mermaidJs: null };
 
-  function upstream(file)
+  // address is the file's path with its query, which can choose the answer
+  function upstream(address)
   {
-    if (file === MERMAID_FILE && mermaidJs != null)
+    if (address.split("?")[0] === MERMAID_FILE && mermaidJs != null)
     {
       return Promise.resolve({ status: 200, body: Buffer.from(mermaidJs) });
     }
 
-    if (!cache.has(file))
+    if (!cache.has(address))
     {
       fetcher = fetcher || fetcherFor(cdn, env);
-      cache.set(file, downloadWithRetry(fetcher, cdn + file, stallMs));
+      cache.set(address, downloadWithRetry(fetcher, cdn + address, limits, closing.signal));
     }
 
-    return cache.get(file);
+    return cache.get(address);
   }
 
   const server = http.createServer(async function(req, res)
   {
-    const file = new URL(req.url, "http://mirror/").pathname.replace(/^\/+/, "");
+    const url = new URL(req.url, "http://mirror/");
+    const file = url.pathname.replace(/^\/+/, "");
     const router = file.indexOf("libavoid-js/") === 0;
     const delay = router ? mirror.routerDelay : 0;
     const missing = router && mirror.withoutRouter;
@@ -175,7 +243,7 @@ export async function startMirror(options)
 
     try
     {
-      const answer = missing ? { status: 404, body: Buffer.alloc(0) } : await upstream(file);
+      const answer = missing ? { status: 404, body: Buffer.alloc(0) } : await upstream(file + url.search);
 
       if (delay > 0)
       {
@@ -210,24 +278,55 @@ export async function startMirror(options)
   mirror.base = "http://127.0.0.1:" + server.address().port + "/";
 
   // The app's HTML with its draw.io files from the mirror. Downloads those its
-  // script elements name first, so the page never waits for the network;
-  // rejects when one can't be downloaded.
-  mirror.localize = async function(html)
+  // script elements name first, so the page never waits for the network.
+  // Rejects when one the test needs can't be downloaded or is answered with an
+  // error; needed names them (a file, or a folder with a slash at its end), the
+  // viewer unless said otherwise. The page gets an error for any other.
+  mirror.localize = async function(html, needed)
   {
     const files = html.split('<script src="' + CDN).slice(1).map(function(rest)
     {
-      return new URL(rest.slice(0, rest.indexOf('"')), "http://mirror/").pathname.slice(1);
-    });
+      const url = new URL(rest.slice(0, rest.indexOf('"')).replaceAll("&amp;", "&"), "http://mirror/");
 
-    await Promise.all(files.map(upstream));
+      return { name: url.pathname.slice(1), address: url.pathname.slice(1) + url.search };
+    });
+    const answers = await Promise.allSettled(files.map(function(file) { return upstream(file.address); }));
+
+    for (const name of needed || [VIEWER_FILE])
+    {
+      const found = files.map(function(file, i) { return { file: file, answer: answers[i] }; }).filter(function(entry)
+      {
+        return name.endsWith("/") ? entry.file.name.startsWith(name) : entry.file.name === name;
+      });
+
+      if (found.length === 0)
+      {
+        throw new Error(name + " is not in the page");
+      }
+
+      for (const { file, answer } of found)
+      {
+        if (answer.status === "rejected")
+        {
+          throw answer.reason;
+        }
+
+        if (answer.value.status !== 200)
+        {
+          throw new Error(cdn + file.address + " could not be downloaded: HTTP " + answer.value.status);
+        }
+      }
+    }
 
     return html.replaceAll(CDN, mirror.base);
   };
 
   mirror.close = async function()
   {
+    closing.abort(new Error("the mirror is closed"));
     server.closeAllConnections();
     await new Promise(function(done) { server.close(done); });
+    await Promise.allSettled(cache.values());
 
     if (fetcher != null)
     {

@@ -4,7 +4,7 @@ import http from "node:http";
 import { createRequire } from "node:module";
 import { buildHtml } from "../src/shared.js";
 import { makeRoomForArrows } from "../../shared/edge-end-room.js";
-import { startMirror } from "../test-support/viewer-mirror.js";
+import { ROUTER_FILES, VIEWER_FILE, startMirror } from "../test-support/viewer-mirror.js";
 import { waitForViewer } from "./viewer-ready.js";
 
 // Whether draw.io draws the room for the arrowhead that shared/edge-end-room.js
@@ -162,12 +162,13 @@ async function run()
     return { skip: "no Chrome, Edge or Chromium found (set CHROME_PATH)" };
   }
 
+  const html = buildHtml(APP_STUB, "", null, {});
   const mirror = await startMirror();
   let viewer;
 
   try
   {
-    viewer = await mirror.localize(buildHtml(APP_STUB, "", null, {}));
+    viewer = await mirror.localize(html, [VIEWER_FILE, ROUTER_FILES]);
   }
   catch (e)
   {

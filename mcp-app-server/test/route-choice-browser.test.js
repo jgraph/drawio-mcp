@@ -4,7 +4,7 @@ import vm from "node:vm";
 import http from "node:http";
 import { createRequire } from "node:module";
 import { buildHtml } from "../src/shared.js";
-import { startMirror } from "../test-support/viewer-mirror.js";
+import { ROUTER_FILES, VIEWER_FILE, startMirror } from "../test-support/viewer-mirror.js";
 import { createRouteChoice } from "../../shared/route-choice.js";
 
 // The routing pass (routing: "libavoid") routes twice, as before and with a
@@ -283,12 +283,13 @@ async function run()
     return { skip: "no Chrome, Edge or Chromium found (set CHROME_PATH)" };
   }
 
+  const html = buildHtml(APP_STUB, "", null, {});
   const mirror = await startMirror();
   let viewer;
 
   try
   {
-    viewer = await mirror.localize(buildHtml(APP_STUB, "", null, {}));
+    viewer = await mirror.localize(html, [VIEWER_FILE, ROUTER_FILES]);
   }
   catch (e)
   {

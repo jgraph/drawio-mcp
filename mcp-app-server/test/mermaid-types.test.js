@@ -6,7 +6,7 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import { buildHtml } from "../src/shared.js";
-import { startMirror } from "../test-support/viewer-mirror.js";
+import { ELK_FILE, MERMAID_FILE, VIEWER_FILE, startMirror } from "../test-support/viewer-mirror.js";
 import { transformPages } from "../../shared/mx-xml.js";
 
 // Mermaid in, editable draw.io out: every Mermaid diagram type draw.io
@@ -520,17 +520,25 @@ async function convertAll()
   var examples = referenceExamples();
   var dir = fs.mkdtempSync(path.join(os.tmpdir(), "mermaid-types-"));
   var htmlFile = path.join(dir, "viewer.html");
+  var html = buildHtml(APP_STUB, "", null, {});
   var mirror = await startMirror();
 
   try
   {
     // The plugins' converter: the desktop CLI's conversion
     var plugin;
-    var html;
 
     try
     {
-      html = await mirror.localize(buildHtml(APP_STUB, "", null, {}));
+      html = await mirror.localize(html, [VIEWER_FILE, ELK_FILE, MERMAID_FILE]);
+    }
+    catch (e)
+    {
+      return { skip: "draw.io's files could not be loaded: " + e.message };
+    }
+
+    try
+    {
       plugin = await converter.convertMermaid(texts.concat(examples), { browser: browser,
         bundleBase: mirror.base });
     }

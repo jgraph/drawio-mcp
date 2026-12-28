@@ -2,8 +2,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
+import { execFile } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { buildHtml } from "../src/shared.js";
-import { CDN, VIEWER_FILE, startMirror } from "../test-support/viewer-mirror.js";
+import { CDN, MERMAID_FILE, ROUTER_FILES, VIEWER_FILE, startMirror } from "../test-support/viewer-mirror.js";
 
 // The mirror that gives the browser tests draw.io's files
 // (test-support/viewer-mirror.js), against a stand-in for the CDN that fails,
@@ -11,19 +13,20 @@ import { CDN, VIEWER_FILE, startMirror } from "../test-support/viewer-mirror.js"
 
 // Answers the nth request for a file with answers[n] (the last one from then
 // on), passes the mirror to run and closes both
-async function withCdn(answers, run)
+async function withCdn(answers, run, options)
 {
   const asked = Object.create(null);
   const server = http.createServer(function(req, res)
   {
     const n = asked[req.url] = (asked[req.url] || 0) + 1;
 
-    answers[Math.min(n, answers.length) - 1](res);
+    answers[Math.min(n, answers.length) - 1](res, req);
   });
 
   await new Promise(function(resolve) { server.listen(0, "127.0.0.1", resolve); });
 
-  const mirror = await startMirror({ cdn: "http://127.0.0.1:" + server.address().port + "/", stallMs: 300 });
+  const mirror = await startMirror({ cdn: "http://127.0.0.1:" + server.address().port + "/", stallMs: 300,
+    ...options });
 
   try
   {
@@ -104,6 +107,146 @@ test("a file that can't be downloaded is an error that names it", { timeout: 300
   });
 });
 
+// Answers `status` for the files whose path has `part` in it
+function without(part, status)
+{
+  return function(res, req)
+  {
+    res.writeHead(req.url.includes(part) ? status : 200);
+    res.end("var Graph;");
+  };
+}
+
+for (const status of [404, 503])
+{
+  test("a file the page needs that is answered " + status + " is an error with its name and status", { timeout: 30000 },
+    async function()
+  {
+    await withCdn([without(VIEWER_FILE, status)], async function(mirror)
+    {
+      await assert.rejects(mirror.localize(buildHtml("", "", null, {})), function(e)
+      {
+        assert.ok(e.message.includes(VIEWER_FILE), e.message);
+        assert.match(e.message, new RegExp("could not be downloaded: HTTP " + status));
+
+        return true;
+      });
+    });
+  });
+}
+
+for (const [name, answer] of Object.entries({ "answered 404": without("libavoid", 404),
+  "dropped": function(res, req) { return req.url.includes("libavoid") ? dropped(res) : good(res); } }))
+{
+  test("a libavoid that is " + name + " stops only the tests that ask for it", { timeout: 30000 }, async function()
+  {
+    await withCdn([answer], async function(mirror)
+    {
+      const html = buildHtml("", "", null, {});
+      const page = await mirror.localize(html);
+      const router = /<script src="([^"]*libavoid[^"]*)"/.exec(page)[1];
+
+      assert.ok(router.startsWith(mirror.base));
+      assert.ok((await fetch(router)).status >= 400, "the page gets an answer at once");
+      assert.equal((await fetch(mirror.base + VIEWER_FILE)).status, 200);
+      await assert.rejects(mirror.localize(html, [VIEWER_FILE, ROUTER_FILES]), /libavoid\S* could not be downloaded: /);
+      await mirror.localize(html, [VIEWER_FILE, MERMAID_FILE]);
+    });
+  });
+}
+
+test("a file asked for that the page doesn't load is an error", { timeout: 30000 }, async function()
+{
+  await withCdn([good], async function(mirror)
+  {
+    await assert.rejects(mirror.localize("<p></p>", [VIEWER_FILE]), /viewer-static\S* is not in the page/);
+  });
+});
+
+test("a download that trickles in is given up in the end", { timeout: 10000 }, async function()
+{
+  function trickle(res)
+  {
+    const timer = setInterval(function() { res.write("v"); }, 50);
+
+    res.on("close", function() { clearInterval(timer); });
+  }
+
+  await withCdn([trickle], async function(mirror)
+  {
+    await assert.rejects(mirror.localize(buildHtml("", "", null, {})), /could not be downloaded: .*1000 ms/);
+  }, { totalMs: 1000 });
+});
+
+test("closing the mirror ends the downloads still running", { timeout: 10000 }, async function()
+{
+  let opened = null;
+  let ended = null;
+  const open = new Promise(function(resolve) { opened = resolve; });
+  const end = new Promise(function(resolve) { ended = resolve; });
+  let asked = 0;
+
+  await withCdn([function(res)
+  {
+    asked++;
+    res.on("close", ended);
+    stalled(res);
+    opened();
+  }], async function(mirror)
+  {
+    const page = fetch(mirror.base + VIEWER_FILE).catch(function() {});
+
+    await open;
+    await mirror.close();
+    await end;
+    await page;
+    assert.equal(asked, 1, "and starts none again");
+  }, { stallMs: 60000 });
+});
+
+test("the query of a script's address reaches the CDN, and each is a file of its own", { timeout: 30000 }, async function()
+{
+  await withCdn([function(res, req) { res.end(req.url); }], async function(mirror, asked)
+  {
+    const page = await mirror.localize("<script src=\"" + CDN + VIEWER_FILE + "?v=1&amp;x=2\"></script>" +
+      "<script src=\"" + CDN + VIEWER_FILE + "?v=2\"></script>");
+
+    assert.deepEqual(Object.keys(asked), ["/" + VIEWER_FILE + "?v=1&x=2", "/" + VIEWER_FILE + "?v=2"]);
+    assert.ok(page.includes(mirror.base + VIEWER_FILE + "?v=1&amp;x=2"));
+    assert.equal(await (await fetch(mirror.base + VIEWER_FILE + "?v=1&x=2")).text(), "/" + VIEWER_FILE + "?v=1&x=2");
+    assert.equal(await (await fetch(mirror.base + VIEWER_FILE + "?v=2")).text(), "/" + VIEWER_FILE + "?v=2");
+    assert.equal(asked["/" + VIEWER_FILE + "?v=2"], 1);
+    assert.deepEqual(mirror.log, [VIEWER_FILE, VIEWER_FILE]);
+  });
+});
+
+test("a browser test is skipped only for a file that couldn't be downloaded", function()
+{
+  const dir = new URL("./", import.meta.url);
+  let checked = 0;
+
+  for (const name of fs.readdirSync(dir))
+  {
+    const source = name.endsWith("-browser.test.js") || name.startsWith("mermaid-") ? fs.readFileSync(new URL(name, dir), "utf8") : "";
+
+    for (const line of source.match(/^.*\.localize\(.*$/gm) || [])
+    {
+      // nothing but the download is in the try whose catch skips the test, and
+      // the HTML is built before it
+      const at = source.indexOf(line);
+      const before = source.slice(0, at).trimEnd().split("\n").slice(-2).map(function(l) { return l.trim(); });
+      const after = source.slice(at + line.length).trimStart();
+
+      assert.deepEqual(before, ["try", "{"], name + ": " + line.trim());
+      assert.match(after, /^\}\s*catch \(e\)/, name + ": " + line.trim());
+      assert.doesNotMatch(line, /buildHtml|readFile|writeFile|pako/, name);
+      checked++;
+    }
+  }
+
+  assert.ok(checked >= 8, String(checked));
+});
+
 test("every test that opens the app's page in a browser gets draw.io's files from the mirror", function()
 {
   const dir = new URL("./", import.meta.url);
@@ -134,7 +277,7 @@ test("every test that opens the app's page in a browser gets draw.io's files fro
 // a plain request itself and refuses a tunnel; asked logs both, auth the
 // credentials sent along. The hosts named .invalid exist nowhere, so only a
 // proxy can answer for them.
-async function throughProxy(cdn, env)
+async function throughProxy(cdn, env, answer)
 {
   const asked = [];
   const auth = [];
@@ -142,7 +285,7 @@ async function throughProxy(cdn, env)
   {
     asked.push(req.method + " " + req.url);
     auth.push(req.headers["proxy-authorization"]);
-    good(res);
+    (answer || good)(res, req);
   });
 
   server.on("connect", function(req, socket)
@@ -224,4 +367,107 @@ test("a proxy address that can't be read is an error, not a crash", { timeout: 3
   assert.equal(got.status, 502);
   assert.match(got.text, /could not be downloaded: /);
   assert.doesNotMatch(got.text, /cret/);
+});
+
+test("a malformed proxy address doesn't matter where no proxy is asked", { timeout: 30000 }, async function()
+{
+  for (const [cdn, noProxy] of [["https://cdn.invalid/js/", "*"], ["https://cdn.invalid/js/", "cdn.invalid:443"],
+    ["http://127.0.0.1:2/", ""]])
+  {
+    const got = await throughProxy(cdn, function()
+    {
+      return { HTTPS_PROXY: "http://user:cret@[", HTTP_PROXY: "http://user:cret@[", NO_PROXY: noProxy };
+    });
+
+    assert.equal(got.status, 502);
+    assert.doesNotMatch(got.text, /not a URL/, cdn + " " + noProxy);
+  }
+});
+
+test("a redirect to the other protocol goes through that protocol's proxy", { timeout: 30000 }, async function()
+{
+  const tunnels = [];
+  const other = http.createServer();
+
+  other.on("connect", function(req, socket)
+  {
+    tunnels.push(req.url);
+    socket.on("error", function() {});
+    socket.end("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n");
+  });
+
+  await new Promise(function(resolve) { other.listen(0, "127.0.0.1", resolve); });
+
+  function redirect(res)
+  {
+    res.writeHead(302, { location: "https://other.invalid/viewer.js" });
+    res.end();
+  }
+
+  try
+  {
+    const got = await throughProxy("http://cdn.invalid/js/", function(proxy)
+    {
+      return { HTTP_PROXY: "http://" + proxy, HTTPS_PROXY: "http://127.0.0.1:" + other.address().port };
+    }, redirect);
+
+    assert.equal(got.status, 502);
+    assert.ok(got.asked.every(function(line) { return line.startsWith("GET http://cdn.invalid/"); }), got.asked.join(", "));
+    assert.deepEqual([...new Set(tunnels)], ["other.invalid:443"]);
+
+    // and without one for https, through none
+    const direct = await throughProxy("http://cdn.invalid/js/", function(proxy) { return { HTTP_PROXY: proxy }; }, redirect);
+
+    assert.equal(direct.status, 502);
+    assert.ok(direct.asked.every(function(line) { return line.startsWith("GET http://cdn.invalid/"); }), direct.asked.join(", "));
+  }
+  finally
+  {
+    other.closeAllConnections();
+    await new Promise(function(resolve) { other.close(resolve); });
+  }
+});
+
+test("this computer is asked directly also where Node's fetch takes the proxy of the environment", { timeout: 30000 },
+  async function()
+{
+  // NODE_USE_ENV_PROXY is read when Node starts, so the mirror runs in a Node of its own
+  const script = "import { startMirror } from " + JSON.stringify(new URL("../test-support/viewer-mirror.js", import.meta.url).href) +
+    "; const mirror = await startMirror({ cdn: process.argv[1] }); try { await mirror.localize('<script src=\"" + CDN +
+    VIEWER_FILE + "\"></script>'); } finally { await mirror.close(); }";
+  const asked = [];
+  const proxy = http.createServer(function(req, res)
+  {
+    asked.push(req.url);
+    res.writeHead(500);
+    res.end();
+  });
+
+  await new Promise(function(resolve) { proxy.listen(0, "127.0.0.1", resolve); });
+
+  const cdn = http.createServer(function(req, res) { good(res); });
+
+  await new Promise(function(resolve) { cdn.listen(0, "127.0.0.1", resolve); });
+
+  try
+  {
+    const address = "http://127.0.0.1:" + proxy.address().port;
+    const error = await new Promise(function(resolve)
+    {
+      execFile(process.execPath, ["--input-type=module", "-e", script, "http://127.0.0.1:" + cdn.address().port + "/"],
+        { cwd: fileURLToPath(new URL("../", import.meta.url)), timeout: 20000, env: { PATH: process.env.PATH, NODE_USE_ENV_PROXY: "1", HTTP_PROXY: address,
+          HTTPS_PROXY: address } }, resolve);
+    });
+
+    assert.equal(error, null);
+    assert.deepEqual(asked, []);
+  }
+  finally
+  {
+    for (const server of [proxy, cdn])
+    {
+      server.closeAllConnections();
+      await new Promise(function(resolve) { server.close(resolve); });
+    }
+  }
 });
