@@ -334,7 +334,42 @@ function shown(facts, keys)
 }
 
 /**
- * The lines of a diagram that a release drew anew: those whose cell isn't as
+ * Whether a fact of a line says only which way it runs between its ends:
+ * waypoints, the length of its first piece (jettySize), the connection point
+ * at an end that had none, and where a connected end was last. A fixed
+ * connection point and an end at no shape are the author's.
+ *
+ * @param {string} key
+ * @param {Map<string, string>} line - the facts of the line
+ */
+function isRoute(key, line)
+{
+  const [, exit] = /^style (exit|entry)(X|Y|Dx|Dy|Perimeter)$/.exec(key) ?? [];
+  const [, end] = /^geometry (source|target)Point( |$)/.exec(key) ?? [];
+
+  return /^geometry points( |$)/.test(key) || /^style (jettySize|sourceJettySize|targetJettySize)$/.test(key) ||
+    (exit != null && !line.has("style " + exit + "X") && !line.has("style " + exit + "Y")) ||
+    (end != null && line.has(end));
+}
+
+/** The facts of a line without its route, as isRoute has it for the line before. */
+function withoutRoute(facts, line)
+{
+  const rest = new Map(Array.from(facts).filter(function([key]) { return !isRoute(key, line); }));
+
+  if (rest.has("style as written"))
+  {
+    rest.set("style as written", rest.get("style as written").split(";").filter(function(entry)
+    {
+      return !isRoute("style " + entry.split("=")[0].trim(), line);
+    }).join(";"));
+  }
+
+  return rest;
+}
+
+/**
+ * The lines of a diagram that a release drew anew: those whose route isn't as
  * it was in the XML the release got.
  *
  * @param {string} given - the XML it got
@@ -359,7 +394,7 @@ export function redrawnLines(given, made)
         continue;
       }
 
-      if (differing(facts, other).length > 0)
+      if (differing(facts, other).some(function(key) { return isRoute(key, facts); }))
       {
         redrawn.add(i + " " + id);
       }
@@ -376,10 +411,10 @@ export function redrawnLines(given, made)
 /**
  * @param {string} before - the XML of the last release
  * @param {string} after - the XML of what would be released
- * @param {Set<string>} [free] - cells that only have to be there, however they are drawn (redrawnLines)
+ * @param {Set<string>} [anew] - lines that may take another route, and differ in nothing else (redrawnLines)
  * @returns {Array<{cell: string, what: string, before: string, after: string}>} empty when both are drawn alike
  */
-export function compareXml(before, after, free = new Set())
+export function compareXml(before, after, anew = new Set())
 {
   if (before === after)
   {
@@ -413,8 +448,8 @@ export function compareXml(before, after, free = new Set())
 
     for (const id of new Set([...a[i].order, ...b[i].order]))
     {
-      const from = a[i].cells.get(id);
-      const to = b[i].cells.get(id);
+      let from = a[i].cells.get(id);
+      let to = b[i].cells.get(id);
 
       if (from == null || to == null)
       {
@@ -423,9 +458,9 @@ export function compareXml(before, after, free = new Set())
         continue;
       }
 
-      if (free.has(i + " " + id))
+      if (anew.has(i + " " + id))
       {
-        continue;
+        [from, to] = [withoutRoute(from, from), withoutRoute(to, from)];
       }
 
       const keys = differing(from, to);
@@ -441,10 +476,7 @@ export function compareXml(before, after, free = new Set())
     }
 
     // Which cell is drawn over which
-    const [order, orderAfter] = [a[i].order, b[i].order].map(function(ids)
-    {
-      return ids.filter(function(id) { return !free.has(i + " " + id); });
-    });
+    const [order, orderAfter] = [a[i].order, b[i].order];
 
     if (order.length === orderAfter.length && order.join("\n") !== orderAfter.join("\n") &&
       order.every(function(id) { return b[i].cells.has(id); }))

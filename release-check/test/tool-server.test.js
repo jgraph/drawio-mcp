@@ -58,6 +58,12 @@ const DIAGRAMS = [1, 2, 3].map(function(i)
 // How the last release generates: its files say so, and stay when they come again
 const BEFORE = `return xml.includes("made=1") ? xml : xml.replace("a=1", "a=1;made=1");`;
 
+// Gives the first line of a diagram that has no waypoints one, as routing does
+function via(x)
+{
+  return `.replace('<mxGeometry relative="1" as="geometry"/>', '<mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="${x}" y="9"/></Array></mxGeometry>')`;
+}
+
 async function verdictOf(t, change, before = BEFORE, diagrams = DIAGRAMS)
 {
   const root = mkdtempSync(join(tmpdir(), "release-check-test-"));
@@ -119,9 +125,9 @@ test("one that changes only diagrams that were output fails", async function(t)
 test("a line the last release draws anew when asked again may get another route, one it leaves may not", async function(t)
 {
   // Routed again, the last release moves the line of the second diagram
-  const before = `return (args.routing != null && xml.includes("made=1") && xml.includes('y="2"')) ? xml.replace("a=1", "a=5") :
+  const before = `return (args.routing != null && xml.includes("made=1") && xml.includes('y="2"')) ? xml${via(5)} :
     xml.includes("made=1") ? xml : xml.replace("a=1", "a=1;made=1");`;
-  const again = function(y) { return `return (args.routing != null && xml.includes('y="${y}"')) ? xml.replace("a=1", "a=7") : xml;`; };
+  const again = function(y) { return `return (args.routing != null && xml.includes('y="${y}"')) ? xml${via(7)} : xml;`; };
   const title = "a routed file whose lines stay, routed again";
   const free = await verdictOf(t, again(2), before);
 
@@ -137,16 +143,20 @@ test("beside a line the last release draws anew, the lines and shapes it leaves 
   {
     return { name: d.name, xml: d.xml.replace("</root>", '<mxCell id="f" style="b=1" edge="1" parent="1" source="s"><mxGeometry relative="1" as="geometry"/></mxCell></root>') };
   });
-  const before = `return !xml.includes("made=1") ? xml.replace("a=1", "a=1;made=1") : (args.routing != null) ? xml.replace("a=1", "a=5") : xml;`;
+  const before = `return !xml.includes("made=1") ? xml.replace("a=1", "a=1;made=1") : (args.routing != null) ? xml${via(5)} : xml;`;
   const again = function(change) { return "return (args.routing != null) ? xml" + change + " : xml;"; };
   const title = "a routed file whose lines stay, routed again";
-  const free = await verdictOf(t, again('.replace("a=1", "a=7")'), before, diagrams);
+  const free = await verdictOf(t, again(via(7)), before, diagrams);
 
   assert.deepEqual(failing(free), [], "another route for the line that is drawn anew");
 
   for (const [what, change] of Object.entries({
-    "a line that was left": '.replace("a=1", "a=7").replace("b=1", "b=2")',
-    "a shape": '.replace("a=1", "a=7").replace(\'width="80"\', \'width="81"\')',
+    "a line that was left": via(7) + '.replace("b=1", "b=2")',
+    "a shape": via(7) + '.replace(\'width="80"\', \'width="81"\')',
+    "the look of the line drawn anew": via(7) + '.replace("a=1", "a=1;endArrow=none")',
+    "its label": via(7) + '.replace(\'id="e"\', \'id="e" value="new"\')',
+    "its end": via(7) + '.replace(\'source="s"\', "")',
+    "its place in the order": via(7) + '.replace(/(<mxCell id="e".*?<\\/mxCell>)(<mxCell id="f".*?<\\/mxCell>)/, "$2$1")',
     "the line drawn anew is gone": '.replace(/<mxCell id="e".*?<\\/mxCell>/, "")' }))
   {
     const verdict = await verdictOf(t, again(change), before, diagrams);
@@ -156,9 +166,17 @@ test("beside a line the last release draws anew, the lines and shapes it leaves 
   }
 });
 
+test("a line of which the last release changes only the look keeps its route", async function(t)
+{
+  const before = `return !xml.includes("made=1") ? xml.replace("a=1", "a=1;made=1") : (args.routing != null) ? xml.replace("a=1", "a=5") : xml;`;
+
+  assert.deepEqual(failing(await verdictOf(t, before, before)), []);
+  assert.deepEqual(failing(await verdictOf(t, before.replace('"a=5")', '"a=5")' + via(7)), before)), ["a routed file whose lines stay, routed again"]);
+});
+
 test("a last release that leaves no line when asked again leaves nothing to check, which is no pass", async function(t)
 {
-  const same = `return !xml.includes("made=1") ? xml.replace("a=1", "a=1;made=1") : (args.routing != null) ? xml.replace("a=1", "a=5") : xml;`;
+  const same = `return !xml.includes("made=1") ? xml.replace("a=1", "a=1;made=1") : (args.routing != null) ? xml${via(5)} : xml;`;
 
   assert.deepEqual(failing(await verdictOf(t, same, same)), ["a routed file whose lines stay, routed again"]);
 });

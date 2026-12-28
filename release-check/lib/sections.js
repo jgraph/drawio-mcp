@@ -153,7 +153,7 @@ function effect(output, plain)
  * Outputs that are routed again. What the last release leaves as it is has to
  * stay: every shape, and each line it doesn't draw anew, also in a diagram
  * where it draws another one anew. For that one the caller gets a new route,
- * and which one may change.
+ * and which one may change; its label, look, ends and place in the order stay.
  *
  * @param {object} section - of both, for these jobs
  * @param {object[]} jobs - with the XML that was routed again
