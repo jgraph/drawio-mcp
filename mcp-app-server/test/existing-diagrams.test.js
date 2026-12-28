@@ -6,9 +6,9 @@ import { createServer } from "../src/shared.js";
 import { drawn } from "../../mcp-tool-server/test/fixtures/drawn.js";
 
 // A change to the routing never changes a diagram that exists: create_diagram
-// draws XML whose edges have no edgeVersion as it did on 12 December 2026. The
-// fixture and what to do when one of these tests fails are described in the
-// tool server's test of the same name; the viewer's part is in
+// draws XML whose edges have no edgeVersion as MCP App Server 1.16.1 did (23
+// December 2026). The fixture and what to do when one of these tests fails are
+// described in the tool server's test of the same name; the viewer's part is in
 // existing-diagrams-browser.test.js.
 
 const fixture = JSON.parse(readFileSync(new URL("../../mcp-tool-server/test/fixtures/existing-diagrams.json", import.meta.url), "utf-8"));

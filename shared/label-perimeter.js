@@ -15,7 +15,6 @@
 // Idempotent, and a diagram without such vertices comes back byte-identical.
 
 import { transformPages } from "./mx-xml.js";
-import { createEdgeVersions } from "./edge-version.js";
 
 /**
  * Whether a resolved cell style places the label outside the shape, centered
@@ -768,8 +767,6 @@ function insertSpace(graph, horizontal, at, size, span)
 /**
  * Opens the gap between two shapes where the label of a straight edge
  * between them has no room.
- * Only on a page whose edges all have edgeVersion=1 (edge-version.js), as
- * this moves shapes: an existing diagram stays as it is.
  *
  * @param {string} xml - mxGraphModel or mxfile XML
  * @returns {{xml: string, changed: number}} the XML and the number of cells
@@ -777,13 +774,10 @@ function insertSpace(graph, horizontal, at, size, span)
  */
 export function makeRoomForEdgeLabels(xml)
 {
-  var versions = createEdgeVersions();
-
   return transformPages(xml, function(graph)
   {
     var model = graph.getModel();
     var edges = [];
-    var existing = false;
 
     function collect(cell)
     {
@@ -791,14 +785,9 @@ export function makeRoomForEdgeLabels(xml)
       {
         var child = model.getChildAt(cell, i);
 
-        if (model.isEdge(child))
+        if (model.isEdge(child) && graph.getLabel(child).trim().length > 0)
         {
-          existing = existing || versions.versionOf(model.getStyle(child)) < 1;
-
-          if (graph.getLabel(child).trim().length > 0)
-          {
-            edges.push(child);
-          }
+          edges.push(child);
         }
 
         collect(child);
@@ -806,11 +795,6 @@ export function makeRoomForEdgeLabels(xml)
     }
 
     collect(model.getRoot());
-
-    if (existing)
-    {
-      return;
-    }
 
     // One edge at a time, each measured after the room the ones before it made.
     for (var i = 0; i < edges.length; i++)
