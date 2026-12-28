@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { deflateRawSync } from "node:zlib";
+import { spawnSync } from "node:child_process";
 import { routeXml } from "../src/libavoid-pass.js";
 import { ROUTING_CORE } from "../src/cdn-cache.js";
 
@@ -380,4 +381,71 @@ test("a flip moves a connection point only off the perimeter", async function ()
     [[50, 120]]);
   assert.deepEqual(points(await routeXml(scene("")), "edge"),
     [[420, 120], [420, 280], [50, 280]]);
+});
+
+// ─── Numbers libavoid can't work with ────────────────────────────
+// Each case runs in a process of its own, with a timeout, and routes a plain
+// page after the odd one.
+
+function routeInChild(xml, plain)
+{
+  const script = 'import { readFileSync } from "node:fs";' +
+    "import { routeXml } from " +
+      JSON.stringify(new URL("../src/libavoid-pass.js", import.meta.url).href) + ";" +
+    "import { ROUTING_CORE } from " +
+      JSON.stringify(new URL("../src/cdn-cache.js", import.meta.url).href) + ";" +
+    "ROUTING_CORE.url = " + JSON.stringify(ROUTING_CORE.url) + ";" +
+    "const out = [];" +
+    'for (const xml of JSON.parse(readFileSync(0, "utf8"))) out.push(await routeXml(xml));' +
+    "process.stdout.write(JSON.stringify(out));";
+  const child = spawnSync(process.execPath, ["--input-type=module", "-e", script],
+    { input: JSON.stringify([xml, plain]), encoding: "utf8", timeout: 30000, killSignal: "SIGKILL" });
+
+  assert.equal(child.error, undefined, "no result in time");
+  assert.equal(child.status, 0, child.stderr);
+
+  return JSON.parse(child.stdout);
+}
+
+const PINS = "exitX=1;exitY=0.5;entryX=0;entryY=0.5;";
+
+test("a rotation that is not a finite number is none", function ()
+{
+  function turned(rotation)
+  {
+    return model(styled("a", 0, 0, 100, 40, rotation) + vertex("b", 300, 200, 100, 40) +
+      link("edge", "a", "b", PINS));
+  }
+
+  for (const value of ["Infinity", "-Infinity", "1e999"])
+  {
+    const [odd, plain] = routeInChild(turned("rotation=" + value + ";"), turned(""));
+
+    assert.deepEqual(points(plain, "edge"), [[200, 20], [200, 220]], "the page after rotation=" + value);
+    assert.deepEqual(points(odd, "edge"), points(plain, "edge"), "rotation=" + value);
+  }
+});
+
+test("a shape out of range is left out and the other edges are routed", function ()
+{
+  // The shape "far" is in the page twice over: as an end of "lost" and as an
+  // obstacle for "edge"
+  function page(bounds)
+  {
+    return model(vertex("far", ...bounds) + vertex("a", 0, 0, 100, 40) +
+      vertex("b", 300, 200, 100, 40) + link("lost", "far", "b", PINS) + link("edge", "a", "b", PINS));
+  }
+
+  const plain = model(vertex("a", 0, 0, 100, 40) + vertex("b", 300, 200, 100, 40) +
+    link("edge", "a", "b", PINS));
+
+  for (const bounds of [["1e20", 0, 100, 40], [0, "1e20", 100, 40], ["-1e308", 0, 100, 40],
+    [0, "-1e308", 100, 40], ["Infinity", 0, 100, 40], [0, 0, "Infinity", 40], [0, 500, 100, "1e999"]])
+  {
+    const [odd, after] = routeInChild(page(bounds), plain);
+
+    assert.deepEqual(points(after, "edge"), [[200, 20], [200, 220]], "the page after " + bounds);
+    assert.deepEqual(points(odd, "edge"), points(after, "edge"), String(bounds));
+    assert.equal((odd.match(/libavoidRouting=1/g) || []).length, 1, "lost stays as written: " + bounds);
+  }
 });
