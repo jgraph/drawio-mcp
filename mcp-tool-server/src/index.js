@@ -4,7 +4,7 @@ import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { ListToolsRequestSchema, CallToolRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import pako from "pako";
-import { routeXml } from "./libavoid-pass.js";
+import { routeXmlInTime } from "./libavoid-time-limit.js";
 import { layoutXml } from "./elk-pass.js";
 import { assertPagePath, assertWritablePagePath, assertCanCreate, createDiagramFile, expandPages, listPageMeta, readDiagramFile, readPageXml, writePageXml } from "./pages.js";
 import { SHAPE_INDEX } from "./cdn-cache.js";
@@ -679,9 +679,17 @@ async function prepareXml(content, args, notes, saved)
 
   if (xmlOptions.routing === "libavoid")
   {
-    // routeXml never throws - it returns the original XML if routing isn't
-    // applicable or anything fails.
-    content = await routeXml(content);
+    // Never throws - it returns the original XML if routing isn't applicable,
+    // anything fails or the time is up.
+    const routed = await routeXmlInTime(content);
+
+    content = routed.xml;
+
+    if (routed.failed != null)
+    {
+      notes.push("NOTE: the libavoid routing did not finish (" + routed.failed + "); the diagram " +
+        shown + " with the edges as you wrote them.");
+    }
   }
 
   // The passes are done with the versions of the edges. From here on the

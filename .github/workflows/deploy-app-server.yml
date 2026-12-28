@@ -24,6 +24,14 @@ name: Deploy App Server
 #                            Routes > Write on draw.io, for the routes in
 #                            wrangler.toml
 #
+# A version that draws an existing diagram differently from the live one is not
+# deployed (release-check/). The job `check` compares them, without a secret, as
+# it runs the code of the live version; the production job only makes sure that
+# this commit was compared with every version that is live by then. The first
+# job can't ask Cloudflare for the versions, so where the traffic is split it can
+# miss one with a small share: the production job then stops before it deploys
+# and names the commit for `also_compare`.
+#
 # A production deploy that fails its smoke test is rolled back by the run, to
 # the version before or, where the traffic was split, to the same split. By
 # hand: `npx wrangler rollback --env ""` or in the Cloudflare dashboard
@@ -37,6 +45,10 @@ on:
         description: "After staging, deploy to production too (waits for approval)"
         type: boolean
         default: false
+      also_compare:
+        description: "Split traffic only: more live commits to compare existing diagrams with, as a run before named them"
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -50,13 +62,14 @@ jobs:
   check:
     name: Check and test
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     permissions:
       contents: read
       actions: read # to read the environment's protection rules
 
     outputs:
       version: ${{ steps.version.outputs.version }}
+      compared: ${{ steps.live.outputs.commits }}
 
     steps:
       - name: Only from main
@@ -109,6 +122,7 @@ jobs:
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0 # to compare existing diagrams with the live commit
           persist-credentials: false
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -130,6 +144,23 @@ jobs:
       - name: Test
         working-directory: mcp-app-server
         run: npm test
+
+      # A step of its own, so that what it says is settled before any code of
+      # the live version runs
+      - name: Read which commits production runs
+        id: live
+        env:
+          ALSO_COMPARE: ${{ inputs.also_compare }}
+        run: |
+          commits=$(node release-check/live.mjs "$ALSO_COMPARE")
+          echo "commits=$commits" >> "$GITHUB_OUTPUT"
+          echo "Production runs $commits"
+
+      # Before staging already, and only here: no other job runs that code
+      - name: Check that existing diagrams are drawn as by the live version
+        env:
+          COMMITS: ${{ steps.live.outputs.commits }}
+        run: node release-check/check.mjs app-server --live "$COMMITS"
 
   staging:
     name: Staging
@@ -210,7 +241,7 @@ jobs:
     needs: [check, staging]
     if: inputs.production
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 40
     environment:
       name: production
       url: ${{ env.PRODUCTION_URL }}
@@ -277,10 +308,13 @@ jobs:
           tools=$(node mcp-app-server/src/tools-list-hash.js "$PRODUCTION_URL" | head -n 1) || tools=""
           echo "tools=$tools" >> "$GITHUB_OUTPUT"
 
+      # The [build] command in wrangler.toml ends the deploy when a version that
+      # is live now is not among those the job `check` compared this commit with.
       - name: Deploy to production
         id: deploy
         working-directory: mcp-app-server
         env:
+          EXISTING_DIAGRAMS_COMPARED: ${{ needs.check.outputs.compared }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CHECKED: ${{ steps.live.outputs.checked }}

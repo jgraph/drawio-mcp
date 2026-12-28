@@ -832,6 +832,147 @@ test("CSV with layout none puts each row at its left and top", async function()
   assert.match(r.xml, /edge="1" parent="1" source="row1" target="row2"/);
 });
 
+test("CSV with layout none keeps connector ids distinct from row ids", async function()
+{
+  const text = '# identity: id\n# label: %name%\n# layout: none\n# connect: {"from":"uplink","to":"id","label":"uplink"}\n' +
+    "id,name,uplink\nedge1,Router,core\nedge2,Switch,core\ncore,Core,\n";
+  const r = await convertSource("csv", text);
+  const ids = Array.from(r.xml.matchAll(/\bid="([^"]+)"/g), function(m) { return m[1]; });
+
+  assert.equal(new Set(ids).size, ids.length);
+  assert.equal((r.xml.match(/<UserObject /g) || []).length, 3);
+  assert.match(r.xml, /value="uplink"[^>]*source="edge1" target="core"/);
+  assert.match(r.xml, /value="uplink"[^>]*source="edge2" target="core"/);
+});
+
+// A CSV without layout, each row [id, name, uplinks]
+function unplacedCsv(rows, directives)
+{
+  return "# identity: id\n# label: %name%\n# layout: none\n" + (directives || "") +
+    '# connect: {"from":"uplink","to":"id","label":"uplink"}\nid,name,uplink\n' +
+    rows.map(function(r) { return r[0] + "," + r[1] + ',"' + r[2] + '"\n'; }).join("");
+}
+
+// The ids of the shapes and the connectors, in the order of the document
+function idsOf(xml)
+{
+  const shapes = [];
+  const connectors = [];
+
+  for (const m of xml.matchAll(/<UserObject id="([^"]*)"[^>]*><mxCell[^>]*? (vertex|edge)="1"|<mxCell id="([^"]*)"[^>]*? (vertex|edge)="1"/g))
+  {
+    ((m[2] || m[4]) === "vertex" ? shapes : connectors).push(m[1] != null ? m[1] : m[3]);
+  }
+
+  return { shapes: shapes, connectors: connectors };
+}
+
+test("a CSV with layout none and no id twice comes out as before, to the byte", async function()
+{
+  // Recorded before connectors kept clear of the rows' ids; edge3 is the id
+  // of a row, but there is no third connector. Never record it again to fit.
+  const shape = "rounded=1;arcSize=12;whiteSpace=wrap;html=1;fillColor=#EEF4FF;strokeColor=#9DB8F2;fontColor=#1B1F24;fontSize=14;";
+  const line = "edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#5A626E;fontColor=#3B4252;fontSize=12;";
+  const r = await convertSource("csv", unplacedCsv([["router", "Router", "core"], ["edge3", "Switch", "core"], ["core", "Core", ""]]));
+
+  assert.equal(r.xml, [
+    '<mxGraphModel adaptiveColors="auto">',
+    "<root>",
+    '<mxCell id="0"/>',
+    '<mxCell id="1" parent="0"/>',
+    '<UserObject id="router" label="%name%" name="Router" uplink="core" placeholders="1"><mxCell style="' + shape +
+      '" vertex="1" parent="1"><mxGeometry x="20" y="20" width="160" height="60" as="geometry"/></mxCell></UserObject>',
+    '<UserObject id="edge3" label="%name%" name="Switch" uplink="core" placeholders="1"><mxCell style="' + shape +
+      '" vertex="1" parent="1"><mxGeometry x="20" y="120" width="160" height="60" as="geometry"/></mxCell></UserObject>',
+    '<UserObject id="core" label="%name%" name="Core" uplink="" placeholders="1"><mxCell style="' + shape +
+      '" vertex="1" parent="1"><mxGeometry x="20" y="220" width="160" height="60" as="geometry"/></mxCell></UserObject>',
+    '<mxCell id="edge1" value="uplink" style="' + line +
+      '" edge="1" parent="1" source="router" target="core"><mxGeometry relative="1" as="geometry"/></mxCell>',
+    '<mxCell id="edge2" value="uplink" style="' + line +
+      '" edge="1" parent="1" source="edge3" target="core"><mxGeometry relative="1" as="geometry"/></mxCell>',
+    "</root>",
+    "</mxGraphModel>"
+  ].join("\n"));
+});
+
+test("only a connector that would have the id of a shape gets another", async function()
+{
+  // the second connector keeps edge2, though the first can't be edge1
+  const first = idsOf((await convertSource("csv", unplacedCsv([["edge1", "A", "c"], ["b", "B", "c"], ["c", "C", ""]]))).xml);
+
+  assert.deepEqual(first.shapes, ["edge1", "b", "c"]);
+  assert.deepEqual(first.connectors, ["edge1_", "edge2"]);
+
+  // the id it would get instead is a row's too
+  const next = idsOf((await convertSource("csv", unplacedCsv([["edge1", "A", "edge1_"], ["edge1_", "B", ""]]))).xml);
+
+  assert.deepEqual(next.connectors, ["edge1__"]);
+
+  // a shape that unknownStyle draws, and rows named by the namespace
+  const extra = idsOf((await convertSource("csv", unplacedCsv([["a", "A", "edge1"]], "# unknownStyle: ellipse;\n"))).xml);
+  const spaced = idsOf((await convertSource("csv", unplacedCsv([["1", "A", "2"], ["2", "B", ""]], "# namespace: edge\n"))).xml);
+
+  assert.deepEqual(extra, { shapes: ["a", "edge1"], connectors: ["edge1_"] });
+  assert.equal(new Set(spaced.shapes.concat(spaced.connectors)).size, 3);
+});
+
+test("generated CSV with layout none: connector ids are edge1, edge2, … but where a shape has that id", async function()
+{
+  let seed = 217;
+
+  function random(n)
+  {
+    seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
+
+    return (seed >>> 16) % n;
+  }
+
+  const names = ["edge1", "edge2", "edge3", "edge5", "edge1_", "Edge1", "edge01", "edge", "a", "b", "c", "__proto__", "constructor", "edge&1"];
+  let same = 0;
+  let changed = 0;
+
+  for (let run = 0; run < 300; run++)
+  {
+    const picked = names.filter(function() { return random(2) === 0; });
+    const rows = picked.map(function(id)
+    {
+      return [id, "N" + id, picked.filter(function() { return random(4) === 0; }).join(",")];
+    });
+
+    if (rows.length === 0)
+    {
+      continue;
+    }
+
+    const text = unplacedCsv(rows);
+    const r = await convertSource("csv", text);
+    const ids = idsOf(r.xml);
+    const all = ids.shapes.concat(ids.connectors);
+
+    assert.equal(ids.shapes.length, rows.length, text);
+    assert.equal(ids.connectors.length, r.stats.edges, text);
+    assert.equal(new Set(all).size, all.length, "an id twice:\n" + text);
+    assert.equal((r.xml.match(/ value="uplink"/g) || []).length, r.stats.edges, "a label is lost:\n" + text);
+
+    ids.connectors.forEach(function(id, i)
+    {
+      const before = "edge" + (i + 1);
+
+      if (ids.shapes.includes(before))
+      {
+        changed++;
+      }
+      else
+      {
+        assert.equal(id, before, text);
+        same++;
+      }
+    });
+  }
+
+  assert.ok(same > 100 && changed > 100, same + " kept, " + changed + " changed");
+});
+
 test("a CSV error names its line and how to fix it", async function()
 {
   const cases =

@@ -1,0 +1,218 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { startServer } from "../lib/server.js";
+import { edgeVersionsOf, toolServerSections, withEdgeVersion } from "../lib/sections.js";
+import { judge } from "../lib/report.js";
+
+// A stand-in for @drawio/mcp that a test can make wrong: CHANGE is code that
+// gets the XML and the tool's arguments and returns what is saved
+const SERVER = `
+import { writeFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+import { Worker } from "node:worker_threads";
+
+let said = "Saved";
+const change = async function(xml, args) { CHANGE };
+
+createInterface({ input: process.stdin }).on("line", async function(line)
+{
+  const message = JSON.parse(line);
+  const answer = function(result) { console.log(JSON.stringify({ jsonrpc: "2.0", id: message.id, result: result })); };
+
+  if (message.method === "initialize")
+  {
+    answer({ protocolVersion: message.params.protocolVersion, capabilities: {}, serverInfo: { name: "stand-in", version: "0" } });
+  }
+  else if (message.method === "tools/call")
+  {
+    const args = message.params.arguments;
+    let xml = args.content;
+
+    // Its routing and its layout change something, as the real ones do
+    xml = (args.routing != null && !xml.includes("libavoidRouting")) ? xml.replace('style="a', 'style="libavoidRouting=1;a') : xml;
+    xml = (args.postLayout != null) ? xml.replace('x="10"', 'x="20"') : xml;
+    writeFileSync(args.path, await change(xml, args));
+    answer({ content: [{ type: "text", text: said }] });
+  }
+});
+`;
+const EDGE_VERSION = `export function createEdgeVersions()
+{
+  return { take: function(xml) { return { xml: xml, versions: { e: 1 } }; } };
+}`;
+// Says how far its clock goes in 300 ms; the real servers route in such a thread
+const THREAD = `import { parentPort } from "node:worker_threads";
+const start = Date.now();
+setTimeout(function() { parentPort.postMessage(Date.now() - start); }, 300);`;
+const DIAGRAMS = [1, 2, 3].map(function(i)
+{
+  return { name: "written:" + i, xml: '<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="s" vertex="1" parent="1">' +
+    '<mxGeometry x="10" y="' + i + '" width="80" height="40" as="geometry"/></mxCell><mxCell id="e" style="a=1" edge="1" parent="1" source="s">' +
+    '<mxGeometry relative="1" as="geometry"/></mxCell></root></mxGraphModel>' };
+});
+
+async function verdictOf(t, change)
+{
+  const root = mkdtempSync(join(tmpdir(), "release-check-test-"));
+
+  t.after(function() { rmSync(root, { recursive: true, force: true }); });
+
+  function make(name, code)
+  {
+    const src = join(root, name, "src");
+
+    mkdirSync(src, { recursive: true });
+    writeFileSync(join(root, name, "package.json"), '{ "type": "module" }');
+    writeFileSync(join(src, "cdn-cache.js"), 'export const ROUTING_CORE = { url: "" }; export const ELK_BUNDLE = { url: "" };');
+    writeFileSync(join(src, "index.js"), SERVER.replace("CHANGE", function() { return code; }));
+    writeFileSync(join(src, "edge-version.js"), EDGE_VERSION);
+    writeFileSync(join(src, "thread.js"), THREAD);
+
+    return join(root, name);
+  }
+
+  return judge(await toolServerSections({ before: make("before", "return xml;"), after: make("after", change) },
+    { routing: "/core.js", elk: "/elk.js" }, DIAGRAMS, 4, join(root, "cache")));
+}
+
+function failing(verdict)
+{
+  return verdict.sections.filter(function(s)
+  {
+    return s.different.length + s.failed.length > 0 || s.problem != null;
+  }).map(function(s) { return s.title; });
+}
+
+test("a release that saves everything as the last one did passes", async function(t)
+{
+  const verdict = await verdictOf(t, "return xml;");
+
+  assert.deepEqual(failing(verdict), []);
+  assert.equal(verdict.passed, true);
+  assert.equal(verdict.sections.length, 7);
+});
+
+test("one that writes the same drawing in other words passes", async function(t)
+{
+  const verdict = await verdictOf(t, `return xml.replace(' edge="1"', "").replace('<mxCell id="e"', '<mxCell edge="1" id="e"').replace(/></g, ">\\n<");`);
+
+  assert.deepEqual(failing(verdict), []);
+});
+
+test("a shape that moves, in one diagram of the set, fails it", async function(t)
+{
+  const verdict = await verdictOf(t, `return xml.replace('y="2"', 'y="3"');`);
+
+  assert.equal(verdict.passed, false);
+  assert.equal(verdict.different, 1);
+  assert.equal(failing(verdict).length, 7);
+});
+
+test("a line that is routed differently fails it, only where it was routed", async function(t)
+{
+  const verdict = await verdictOf(t, `return (args.routing == null) ? xml : xml.replace('relative="1" as="geometry"/>',
+    'relative="1" as="geometry"><Array as="points"><mxPoint x="5" y="5"/></Array></mxGeometry>');`);
+
+  assert.equal(verdict.passed, false);
+  assert.equal(verdict.different, 3);
+  assert.ok(!failing(verdict).includes("saved as it is"));
+});
+
+test("what a released edgeVersion does is compared too", async function(t)
+{
+  const verdict = await verdictOf(t, `return xml.replace("edgeVersion=1;", "edgeVersion=1;b=1;");`);
+
+  assert.deepEqual(failing(verdict), ["new edges (edgeVersion=1), routed"]);
+});
+
+test("a release that fails, ends, or leaves out the routing or its core doesn't pass", async function(t)
+{
+  const cases = {
+    fails: `throw new Error("no");`,
+    ends: "process.exit(0);",
+    "routes nothing": `return xml.replace("libavoidRouting=1;", "");`,
+    "gives up routing": `said = "NOTE: the libavoid routing did not finish (timeout)"; return xml;`,
+    "gives up the layout": `said = "NOTE: the ELK layout pass could not run (timeout)"; return xml;`,
+    "uses another core": `if (args.routing != null) { console.error("CDN unavailable"); await new Promise((r) => setTimeout(r, 200)); } return xml;`
+  };
+
+  await Promise.all(Object.entries(cases).map(async function([name, change])
+  {
+    assert.equal((await verdictOf(t, change)).passed, false, name);
+  }));
+});
+
+test("the clock is slow in the servers' threads too, so that no time limit decides a route", async function(t)
+{
+  // Saves another style where the clock of a thread goes on in 300 ms
+  const change = `if (args.routing == null) { return xml; }
+    const worker = new Worker(new URL("./thread.js", import.meta.url));
+    const ms = await new Promise(function(resolve) { worker.on("message", resolve); });
+    return (ms > 5) ? xml.replace("a=1", "a=2") : xml;`;
+
+  assert.deepEqual(failing(await verdictOf(t, change)), []);
+});
+
+test("a server that doesn't answer is given up", async function(t)
+{
+  const dir = mkdtempSync(join(tmpdir(), "release-check-test-"));
+
+  t.after(function() { rmSync(dir, { recursive: true, force: true }); });
+  writeFileSync(join(dir, "silent.mjs"), `import { createInterface } from "node:readline";
+    createInterface({ input: process.stdin }).on("line", function(line)
+    {
+      const m = JSON.parse(line);
+      if (m.method === "initialize") { console.log("no JSON"); console.log(JSON.stringify({ jsonrpc: "2.0", id: m.id, result: {} })); }
+    });`);
+
+  const server = startServer({ args: [join(dir, "silent.mjs")] });
+
+  await assert.rejects(server.call("create_diagram", {}, 200));
+  server.close();
+});
+
+test("marks every edge, and nothing else, as newly drawn", function()
+{
+  const mark = function(cell) { return withEdgeVersion(cell, 2); };
+
+  assert.equal(mark('<mxCell id="a" style="b=1" edge="1"/>'), '<mxCell id="a" style="b=1;edgeVersion=2;" edge="1"/>');
+  assert.equal(mark("<mxCell edge='1' style='b=1;;'>"), "<mxCell edge='1' style='b=1;edgeVersion=2;'>");
+  assert.equal(mark('<mxCell value="a>b $1 $&" edge="1" style="">'), '<mxCell value="a>b $1 $&" edge="1" style="edgeVersion=2;">');
+  assert.equal(mark('<mxCell value="x" edge="1">'), '<mxCell style="edgeVersion=2;" value="x" edge="1">');
+  assert.equal(mark('<mxCell value=" edge=1" style="c=$&" vertex="1">'), '<mxCell value=" edge=1" style="c=$&" vertex="1">');
+  assert.equal(mark('<mxCell edge="1" style="c=$&"/>'), '<mxCell edge="1" style="c=$&;edgeVersion=2;"/>');
+});
+
+test("reads from a release which edgeVersion it knows", async function(t)
+{
+  const folder = mkdtempSync(join(tmpdir(), "release-check-test-"));
+
+  t.after(function() { rmSync(folder, { recursive: true, force: true }); });
+
+  const without = function(name, version)
+  {
+    writeFileSync(join(folder, "package.json"), JSON.stringify({ name: name, version: version }));
+
+    return edgeVersionsOf(join(folder, "edge-version.js"), join(folder, "package.json"));
+  };
+
+  assert.deepEqual(await without("@drawio/mcp", "1.15.4"), [], "from before the first number");
+  assert.deepEqual(await without("@drawio/mcp", "1.9.12"), []);
+  assert.deepEqual(await without("@drawio/mcp-app", "1.16.2"), []);
+
+  // One that has to have it: a file that was moved must not end the comparison
+  for (const [name, version] of [["@drawio/mcp", "1.15.5"], ["@drawio/mcp", "2.0.0"], ["@drawio/mcp-app", "1.16.3"], ["@drawio/other", "1.0.0"], ["__proto__", "1.0.0"],
+    ["@drawio/mcp", undefined]])
+  {
+    await assert.rejects(without(name, version), /edgeVersion/, name + " " + version);
+  }
+
+  const now = await edgeVersionsOf(fileURLToPath(new URL("../../shared/edge-version.js", import.meta.url)), null);
+
+  assert.ok(now.length >= 1);
+  assert.deepEqual(now, now.map(function(_, i) { return i + 1; }));
+});

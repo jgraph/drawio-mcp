@@ -1,0 +1,12 @@
+diagrams.json.br holds diagrams from two other repositories of draw.io, under
+the Apache License, Version 2.0 (https://www.apache.org/licenses/LICENSE-2.0):
+
+- https://github.com/jgraph/drawio-diagrams
+  commit 844e04e13de45dec8e5c57b503b66ef859517bca
+  the entries whose name starts with "diagram:"
+- https://github.com/jgraph/drawio
+  commit cdf72adce764bcc945fab900b1213df3013418ec, src/main/webapp/templates
+  the entries whose name starts with "template:"
+
+Changes: pages that were compressed are stored as plain XML. The rest of this
+folder has the license of this repository.

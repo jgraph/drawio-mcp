@@ -226,11 +226,31 @@ function fixedConstraint(Routing, styleMap, source)
 // draws its connection point. Legacy stencilFlipH/V need to know whether the
 // shape is a stencil, which only a renderer does; they are ignored here. A
 // core from before rotation support has no shapeFrame: the shape then
-// routes unrotated, as it always did.
+// routes unrotated, as it always did. A rotation that is not finite is none,
+// as in the renderer and the newer cores.
 function shapeFrame(Routing, style)
 {
+  if (style != null && Math.abs(parseFloat(style.rotation)) === Infinity)
+  {
+    style = Object.assign({}, style, { rotation: 0 });
+  }
+
   return (typeof Routing.shapeFrame === "function") ?
     Routing.shapeFrame(style, false) : null;
+}
+
+// Largest absolute value in px of the coordinates and sizes of a shape that is
+// routed, as in the newer cores (AvoidRouting.maxCoordinate). Beyond it lie no
+// real diagrams, and coordinates are no longer exact.
+const MAX_COORDINATE = 1e9;
+
+// Whether the box {x, y, w, h} is in that range. Written so that NaN fails.
+function inRange(box)
+{
+  return [box.x, box.y, box.w, box.h].every(function(value)
+  {
+    return Math.abs(value) <= MAX_COORDINATE;
+  });
 }
 
 // Resolved jetty size (minimum first/last segment length, px) for one end,
@@ -380,9 +400,14 @@ function routeGraph(graph, Routing, Avoid, shared)
         // Unrotated bounds plus the style's transform (named styles
         // resolved by getCellStyle): the core turns them into the drawn box.
         var off = parentOffset(model, cell);
-        vertices.push({ id: id, x: geo.x + off.x, y: geo.y + off.y,
-          w: geo.width, h: geo.height,
-          frame: shapeFrame(Routing, graph.getCellStyle(cell)) });
+        var box = { id: id, x: geo.x + off.x, y: geo.y + off.y, w: geo.width, h: geo.height };
+
+        // One out of range is no obstacle, and its edges stay as written
+        if (inRange(box))
+        {
+          box.frame = shapeFrame(Routing, graph.getCellStyle(cell));
+          vertices.push(box);
+        }
       }
     }
     else if (model.isEdge(cell))

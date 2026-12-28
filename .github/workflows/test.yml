@@ -51,6 +51,8 @@ jobs:
           # No engines; update-search-index.yml runs it on 22.
           - package: shape-search
             node: "22"
+          - package: release-check
+            node: "22"
 
     defaults:
       run:
@@ -85,6 +87,36 @@ jobs:
           DRAWIO_TEST_BROWSER: ${{ matrix.browser }}
           DRAWIO_PARITY_REQUIRED: ${{ matrix.package == 'mcp-tool-server' && matrix.node == '22' && '1' || '' }}
 
+  # What every release does first: existing diagrams, drawn by the last release
+  # and by this checkout. Here a pull request that changes one already fails.
+  existing-diagrams:
+    name: Existing diagrams (${{ matrix.server }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    strategy:
+      fail-fast: false
+      matrix:
+        server: [tool-server, app-server]
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the last release's commit is compared with
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        if: matrix.server == 'app-server'
+        working-directory: mcp-app-server
+        run: npm ci
+
+      - name: Compare with the last release
+        run: node release-check/check.mjs ${{ matrix.server }}
+
   windows-package:
     name: Installed @drawio/mcp (Windows, Node 22)
     runs-on: windows-latest
@@ -99,6 +131,9 @@ jobs:
         with:
           node-version: "22"
           package-manager-cache: false
+
+      - name: Check that the check of existing diagrams can run npm
+        run: node --test release-check/test/npm.test.js
 
       - name: Install the packed tool server and check the Windows npm shim
         working-directory: mcp-tool-server

@@ -397,7 +397,7 @@ npx wrangler login        # One-time: authenticate with Cloudflare
 npm run deploy             # Build + deploy to Workers
 ```
 
-The deploy script runs `node src/build-html.js` (pre-inlines the SDK bundles into the HTML) then `wrangler deploy`.
+The deploy script runs `node src/build-html.js` (pre-inlines the SDK bundles into the HTML) then `wrangler deploy`, which first checks that existing diagrams are drawn as by the live version ([`release-check/`](../release-check/AGENTS.md)) and deploys nothing when one isn't. A Worker of your own gets an environment of its own in `wrangler.toml`, with its own `routes` and `build`, as `[env.staging]` has.
 
 To open diagrams in a self-hosted draw.io, set `DRAWIO_BASE_URL` in the shell that deploys, since the HTML is built before the upload (a `[vars]` entry in `wrangler.toml` would come too late):
 

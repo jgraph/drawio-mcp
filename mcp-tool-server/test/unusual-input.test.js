@@ -95,6 +95,22 @@ test("create_drawio_file breaks a ring of parents, which draw.io doesn't open, a
   }
 });
 
+test("create_drawio_file saves an edge that contains the container of its ends at once, also with ELK or libavoid", async function()
+{
+  const cells = EDGE + vertex("g", "e") + vertex("2", "g") + vertex("3", "g", 200);
+
+  for (const options of [{}, { postLayout: "elk" }, { routing: "libavoid" }])
+  {
+    const name = "around-" + (options.postLayout || options.routing || "none") + ".drawio";
+    const result = await call("create_drawio_file", { path: name, content: model(cells), ...options });
+    const text = readFileSync(join(folder, name), "utf8");
+
+    assert.equal(result.isError, false, result.text);
+    assert.match(cellTag(text, "e"), /parent="1"/, name);
+    assert.match(cellTag(text, "g"), /parent="e"/, name);
+  }
+});
+
 test("open_drawio_xml returns at once for a cell that is its own parent", async function()
 {
   const result = await call("open_drawio_xml", { content: model(vertex("2", "2") + vertex("3", "1", 200) + EDGE) });

@@ -383,63 +383,69 @@ test("a flip moves a connection point only off the perimeter", async function ()
     [[420, 120], [420, 280], [50, 280]]);
 });
 
-// Routes in a process of its own, which is killed after the timeout: a solve
-// that does not end would block this run.
-function routeInChild(xml, timeout)
+// ─── Numbers libavoid can't work with ────────────────────────────
+// Each case runs in a process of its own, with a timeout, and routes a plain
+// page after the odd one.
+
+function routeInChild(xml, plain)
 {
   const script = 'import { readFileSync } from "node:fs";' +
-    'import { routeXml } from ' +
+    "import { routeXml } from " +
       JSON.stringify(new URL("../src/libavoid-pass.js", import.meta.url).href) + ";" +
-    'import { ROUTING_CORE } from ' +
+    "import { ROUTING_CORE } from " +
       JSON.stringify(new URL("../src/cdn-cache.js", import.meta.url).href) + ";" +
     "ROUTING_CORE.url = " + JSON.stringify(ROUTING_CORE.url) + ";" +
-    'process.stdout.write(await routeXml(readFileSync(0, "utf8")));';
-  const child = spawnSync(process.execPath,
-    ["--input-type=module", "-e", script],
-    { input: xml, encoding: "utf8", timeout: timeout, killSignal: "SIGKILL" });
+    "const out = [];" +
+    'for (const xml of JSON.parse(readFileSync(0, "utf8"))) out.push(await routeXml(xml));' +
+    "process.stdout.write(JSON.stringify(out));";
+  const child = spawnSync(process.execPath, ["--input-type=module", "-e", script],
+    { input: JSON.stringify([xml, plain]), encoding: "utf8", timeout: 30000, killSignal: "SIGKILL" });
 
-  assert.equal(child.error, undefined, "no result within " + timeout + "ms");
+  assert.equal(child.error, undefined, "no result in time");
   assert.equal(child.status, 0, child.stderr);
 
-  return child.stdout;
+  return JSON.parse(child.stdout);
 }
+
+const PINS = "exitX=1;exitY=0.5;entryX=0;entryY=0.5;";
 
 test("a rotation that is not a finite number is none", function ()
 {
-  function scene(rotation)
+  function turned(rotation)
   {
     return model(styled("a", 0, 0, 100, 40, rotation) + vertex("b", 300, 200, 100, 40) +
-      link("edge", "a", "b", "exitX=1;exitY=0.5;entryX=0;entryY=0.5;"));
+      link("edge", "a", "b", PINS));
   }
-
-  const plain = points(routeInChild(scene(""), 30000), "edge");
 
   for (const value of ["Infinity", "-Infinity", "1e999"])
   {
-    assert.deepEqual(points(routeInChild(scene("rotation=" + value + ";"), 30000),
-      "edge"), plain, "rotation=" + value);
+    const [odd, plain] = routeInChild(turned("rotation=" + value + ";"), turned(""));
+
+    assert.deepEqual(points(plain, "edge"), [[200, 20], [200, 220]], "the page after rotation=" + value);
+    assert.deepEqual(points(odd, "edge"), points(plain, "edge"), "rotation=" + value);
   }
 });
 
-test("many connectors that compete for the same channels end in seconds", function ()
+test("a shape out of range is left out and the other edges are routed", function ()
 {
-  let cells = "";
-  let count = 0;
-
-  for (let i = 0; i < 20; i++)
+  // The shape "far" is in the page twice over: as an end of "lost" and as an
+  // obstacle for "edge"
+  function page(bounds)
   {
-    cells += vertex("s" + i, 0, i * 60, 100, 40) + vertex("t" + i, 400, i * 60, 100, 40);
+    return model(vertex("far", ...bounds) + vertex("a", 0, 0, 100, 40) +
+      vertex("b", 300, 200, 100, 40) + link("lost", "far", "b", PINS) + link("edge", "a", "b", PINS));
   }
 
-  for (let i = 0; i < 20; i++)
+  const plain = model(vertex("a", 0, 0, 100, 40) + vertex("b", 300, 200, 100, 40) +
+    link("edge", "a", "b", PINS));
+
+  for (const bounds of [["1e20", 0, 100, 40], [0, "1e20", 100, 40], ["-1e308", 0, 100, 40],
+    [0, "-1e308", 100, 40], ["Infinity", 0, 100, 40], [0, 0, "Infinity", 40], [0, 500, 100, "1e999"]])
   {
-    for (let j = 0; j < 4; j++)
-    {
-      cells += link("e" + (count++), "s" + i, "t" + ((i * 7 + j * 3) % 20), "");
-    }
+    const [odd, after] = routeInChild(page(bounds), plain);
+
+    assert.deepEqual(points(after, "edge"), [[200, 20], [200, 220]], "the page after " + bounds);
+    assert.deepEqual(points(odd, "edge"), points(after, "edge"), String(bounds));
+    assert.equal((odd.match(/libavoidRouting=1/g) || []).length, 1, "lost stays as written: " + bounds);
   }
-
-  const routed = routeInChild(model(cells), 30000);
-
-  assert.equal((routed.match(/libavoidRouting=1/g) || []).length, count);
 });

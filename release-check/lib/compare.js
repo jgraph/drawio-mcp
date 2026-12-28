@@ -1,0 +1,406 @@
+// What of a diagram's XML decides how it is drawn, cell by cell, so that two
+// versions of it can be compared: every attribute and style of a cell and its
+// geometry. Left out is only what draws nothing: the order of attributes and
+// style keys, how a number is written (40.0 and 40), a coordinate of 0 that is
+// written or not, the white space between elements, the scroll position of a
+// page and what the file says about itself.
+//
+// It has its own small reader on purpose: with the readers in shared/, a
+// mistake there would be on both sides of the comparison, or hide itself.
+
+const TOKEN = /<!--[\s\S]*?-->|<!\[CDATA\[([\s\S]*?)\]\]>|<\?[\s\S]*?\?>|<\/([^\s>]+)\s*>|<([^\s\/>!?]+)((?:\s+[^\s=\/>]+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*(\/?)>|[^<]+|</g;
+const ATTRIBUTE = /([^\s=\/>]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+const ENTITIES = { lt: "<", gt: ">", amp: "&", quot: '"', apos: "'" };
+const PAGE_NOISE = new Set(["dx", "dy"]);
+const DEEPEST = 200;
+const NAME = /^[\p{L}_:][\p{L}\p{N}_:.\-]*$/u;
+const REFERENCE = /&(?:#(\d+)|#x([0-9a-fA-F]+)|(lt|gt|amp|quot|apos));/g;
+const NOT_XML = /[^\t\n\r\u{20}-\u{D7FF}\u{E000}-\u{FFFD}\u{10000}-\u{10FFFF}]/u;
+const NUMBERS = new Set(["mxGeometry", "mxPoint", "mxRectangle"]);
+
+function decode(text)
+{
+  return text.replace(REFERENCE, function(all, dec, hex, name)
+  {
+    if (name != null)
+    {
+      return ENTITIES[name];
+    }
+
+    const code = (dec != null) ? parseInt(dec, 10) : parseInt(hex, 16);
+
+    return (code <= 0x10ffff) ? String.fromCodePoint(code) : all;
+  });
+}
+
+// A browser shows nothing of XML that isn't well-formed, however much of it
+// can be read here
+function badText(text)
+{
+  if (text.replace(REFERENCE, "").includes("&"))
+  {
+    return "a & that is no entity";
+  }
+
+  return NOT_XML.test(decode(text)) ? "a character XML can't hold" : null;
+}
+
+/**
+ * @param {string} xml
+ * @returns {{name: string, attributes: Map<string, string>, children: Array, text: string, problem: ?string}} the
+ * document, whose children are its root elements, and the first reason why it is not well-formed. Throws where it is
+ * nested too deeply to be a diagram.
+ */
+export function parse(xml)
+{
+  const top = { name: "", attributes: new Map(), children: [], text: "", problem: null };
+  const open = [top];
+
+  function problem(what)
+  {
+    top.problem = top.problem ?? what;
+  }
+
+  // Line ends as a parser reads them
+  for (const m of xml.replace(/\r\n?/g, "\n").matchAll(TOKEN))
+  {
+    const parent = open[open.length - 1];
+
+    if (m[2] != null)
+    {
+      // An end tag closes the nearest element of its name, if there is one
+      const at = open.findLastIndex(function(element) { return element.name === m[2]; });
+
+      if (at !== open.length - 1 || at < 1)
+      {
+        problem("</" + m[2] + "> closes nothing, or not the last element");
+      }
+
+      if (at > 0)
+      {
+        open.length = at;
+      }
+    }
+    else if (m[3] != null)
+    {
+      const element = { name: m[3], attributes: new Map(), children: [], text: "" };
+
+      for (const a of m[4].matchAll(ATTRIBUTE))
+      {
+        const raw = a[2] ?? a[3];
+
+        if (element.attributes.has(a[1]) || !NAME.test(a[1]) || raw.includes("<") || badText(raw) != null)
+        {
+          problem("the attribute " + a[1] + " of <" + m[3] + ">: " + (element.attributes.has(a[1]) ? "there twice" :
+            raw.includes("<") ? "a raw <" : badText(raw) ?? "its name"));
+        }
+
+        // A line break or tab as written is a space there, &#10; is a line break
+        element.attributes.set(a[1], decode(raw.replace(/[\n\t]/g, " ")));
+      }
+
+      if (!NAME.test(m[3]) || (parent === top && top.children.length > 0))
+      {
+        problem("<" + m[3] + ">: " + (NAME.test(m[3]) ? "a second root" : "its name"));
+      }
+
+      parent.children.push(element);
+
+      if (m[5] !== "/")
+      {
+        // No diagram is nested like this, and the functions below recurse
+        if (open.push(element) > DEEPEST)
+        {
+          throw new Error("the XML is nested more than " + DEEPEST + " deep");
+        }
+      }
+    }
+    else if (m[1] != null)
+    {
+      parent.text += m[1];
+
+      if (parent === top || NOT_XML.test(m[1]))
+      {
+        problem("a CDATA section outside the diagram, or a character XML can't hold in it");
+      }
+    }
+    else if (m[0].startsWith("<!--"))
+    {
+      if (/--|-$/.test(m[0].slice(4, -3)))
+      {
+        problem("-- in a comment");
+      }
+    }
+    else if (m[0].startsWith("<?"))
+    {
+      if (/^<\?xml\s/i.test(m[0]) && m.index > 0)
+      {
+        problem("an XML declaration that is not at the start");
+      }
+    }
+    else
+    {
+      parent.text += decode(m[0]);
+
+      if (m[0] === "<" || m[0].includes("]]>") || badText(m[0]) != null || (parent === top && m[0].trim() !== ""))
+      {
+        problem((m[0] === "<") ? "a < that starts no element" : badText(m[0]) ?? "text outside the diagram, or ]]>");
+      }
+    }
+  }
+
+  if (open.length > 1 || top.children.length === 0)
+  {
+    problem((open.length > 1) ? "<" + open[open.length - 1].name + "> is never closed" : "no element");
+  }
+
+  return top;
+}
+
+// The last of several entries for a key counts, as in draw.io; names without a
+// value (stylesheet names such as ellipse) keep their order. A name is written
+// over the keys before it, and a style that starts with a semicolon has no
+// default style under it: there the order counts, so the text is a fact too.
+function addStyle(facts, style)
+{
+  const names = [];
+  const entries = style.split(";").map(function(entry) { return entry.trim(); });
+  const firstKey = entries.findIndex(function(entry) { return entry.indexOf("=") > 0; });
+
+  if ((style.startsWith(";") && style !== ";") || (firstKey >= 0 && entries.some(function(entry, i)
+  {
+    return i > firstKey && entry !== "" && entry.indexOf("=") <= 0;
+  })))
+  {
+    facts.set("style as written", style.replace(/;+$/, ""));
+  }
+
+  for (const entry of style.split(";"))
+  {
+    const at = entry.indexOf("=");
+
+    if (at > 0)
+    {
+      facts.set("style " + entry.slice(0, at), entry.slice(at + 1));
+    }
+    else if (entry.trim() !== "")
+    {
+      names.push(entry.trim());
+    }
+  }
+
+  if (names.length > 0)
+  {
+    facts.set("style", names.join(";"));
+  }
+}
+
+function addFacts(facts, element, path)
+{
+  const numeric = NUMBERS.has(element.name);
+
+  for (const [name, value] of element.attributes)
+  {
+    if (element.name === "mxCell" && name === "style")
+    {
+      addStyle(facts, value);
+    }
+    else if (name === "as" && path !== "")
+    {
+      // In the path already
+    }
+    else if (numeric && value.trim() !== "" && Number.isFinite(Number(value)))
+    {
+      if (Number(value) !== 0)
+      {
+        facts.set(path + name, String(Number(value)));
+      }
+    }
+    else
+    {
+      facts.set(path + name, value);
+    }
+  }
+
+  if (element.text.trim() !== "")
+  {
+    facts.set(path + "text", element.text);
+  }
+
+  element.children.forEach(function(child, i)
+  {
+    // The mxCell in an <object> is the same cell
+    if (child.name === "mxCell")
+    {
+      addFacts(facts, child, path);
+      return;
+    }
+
+    // Such as "geometry points 0 x"; the element itself is a fact as well, as
+    // one at 0,0 has no other
+    const step = path + (child.attributes.get("as") ?? ((child.name === "mxPoint") ? i : child.name + " " + i));
+
+    facts.set(step, child.name);
+    addFacts(facts, child, step + " ");
+  });
+}
+
+function find(element, name, found)
+{
+  for (const child of element.children)
+  {
+    if (child.name === name)
+    {
+      found.push(child);
+    }
+    else
+    {
+      find(child, name, found);
+    }
+  }
+
+  return found;
+}
+
+/**
+ * @param {string|object} xml - an mxfile or an mxGraphModel, or what parse makes of it
+ * @returns {Array<{facts: Map, order: string[], cells: Map<string, Map<string, string>>}>} one entry per page
+ */
+export function pages(xml)
+{
+  const top = (typeof xml === "string") ? parse(xml) : xml;
+  const diagrams = find(top, "diagram", []);
+
+  return ((diagrams.length > 0) ? diagrams : [top]).map(function(diagram)
+  {
+    const page = { facts: new Map(), order: [], cells: new Map() };
+
+    // A page that is compressed or not a graph is compared as it is
+    page.facts.set("name", diagram.attributes.get("name") ?? "");
+    page.facts.set("text", diagram.text.trim());
+
+    for (const model of find(diagram, "mxGraphModel", []))
+    {
+      for (const [name, value] of model.attributes)
+      {
+        if (!PAGE_NOISE.has(name))
+        {
+          page.facts.set("page " + name, value);
+        }
+      }
+
+      for (const root of find(model, "root", []))
+      {
+        for (const element of root.children)
+        {
+          const facts = new Map();
+          let id = element.attributes.get("id") ?? element.name;
+
+          addFacts(facts, element, "");
+
+          while (page.cells.has(id))
+          {
+            id += "'";
+          }
+
+          page.cells.set(id, facts);
+          page.order.push(id);
+        }
+      }
+    }
+
+    return page;
+  });
+}
+
+function differing(a, b)
+{
+  return Array.from(new Set([...a.keys(), ...b.keys()])).filter(function(key)
+  {
+    return a.get(key) !== b.get(key);
+  });
+}
+
+function shown(facts, keys)
+{
+  return keys.filter(function(key)
+  {
+    // An element that is new or gone says it with what it holds
+    return !keys.some(function(other) { return other.startsWith(key + " "); });
+  }).map(function(key)
+  {
+    return key + ": " + (facts.has(key) ? JSON.stringify(facts.get(key)) : "none");
+  }).join(", ").slice(0, 300);
+}
+
+/**
+ * @param {string} before - the XML of the last release
+ * @param {string} after - the XML of what would be released
+ * @returns {Array<{cell: string, what: string, before: string, after: string}>} empty when both are drawn alike
+ */
+export function compareXml(before, after)
+{
+  if (before === after)
+  {
+    return [];
+  }
+
+  const [from, to] = [parse(before), parse(after)];
+  const a = pages(from);
+  const b = pages(to);
+  const found = [];
+
+  if ((from.problem == null) !== (to.problem == null))
+  {
+    found.push({ cell: "the diagram", what: "XML", before: from.problem ?? "well-formed", after: to.problem ?? "well-formed" });
+  }
+
+  if (a.length !== b.length)
+  {
+    found.push({ cell: "", what: "pages", before: String(a.length), after: String(b.length) });
+  }
+
+  for (let i = 0; i < Math.min(a.length, b.length); i++)
+  {
+    const where = (a.length > 1) ? "page " + (i + 1) + ", " : "";
+    const changed = differing(a[i].facts, b[i].facts);
+
+    if (changed.length > 0)
+    {
+      found.push({ cell: where + "the page", what: "page", before: shown(a[i].facts, changed), after: shown(b[i].facts, changed) });
+    }
+
+    for (const id of new Set([...a[i].order, ...b[i].order]))
+    {
+      const from = a[i].cells.get(id);
+      const to = b[i].cells.get(id);
+
+      if (from == null || to == null)
+      {
+        found.push({ cell: where + id, what: (to == null) ? "missing" : "new", before: (from == null) ? "none" : "there",
+          after: (to == null) ? "none" : "there" });
+        continue;
+      }
+
+      const keys = differing(from, to);
+
+      if (keys.length > 0)
+      {
+        const line = from.get("edge") === "1";
+        const moved = keys.some(function(key) { return key.startsWith("geometry"); });
+
+        found.push({ cell: where + id, what: moved ? (line ? "line" : "shape") : keys.every(function(key) { return key.startsWith("style"); }) ?
+          "style" : "cell", before: shown(from, keys), after: shown(to, keys) });
+      }
+    }
+
+    // Which cell is drawn over which
+    if (a[i].order.length === b[i].order.length && a[i].order.join("\n") !== b[i].order.join("\n") &&
+      a[i].order.every(function(id) { return b[i].cells.has(id); }))
+    {
+      found.push({ cell: where + "the page", what: "order", before: a[i].order.join(",").slice(0, 200), after: b[i].order.join(",").slice(0, 200) });
+    }
+  }
+
+  return found;
+}

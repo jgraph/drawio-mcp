@@ -1,6 +1,6 @@
 {
   "name": "@drawio/mcp",
-  "version": "1.15.4",
+  "version": "1.15.5",
   "mcpName": "io.draw/mcp",
   "description": "Official draw.io MCP server for LLMs - Open diagrams in draw.io editor",
   "type": "module",
@@ -13,6 +13,7 @@
     "start": "node src/index.js",
     "prestart": "npm run copy-shared",
     "prepack": "npm run copy-shared && cp ../LICENSE LICENSE",
+    "prepublishOnly": "node ../release-check/check.mjs tool-server",
     "postinstall": "node src/postinstall.js",
     "test": "node --test"
   },

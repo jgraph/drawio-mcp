@@ -24,11 +24,23 @@ on:
 
 permissions:
   contents: read
-  id-token: write # required for Trusted Publishing
+
+# The version on npm stays the one that was compared until the new one is there
+concurrency:
+  group: publish-tool-server
+  cancel-in-progress: false
 
 jobs:
-  publish:
+  # Tests, packs and compares, without a right to publish: the comparison runs
+  # the code of the last release and draw.io's current files.
+  check:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      package: ${{ steps.pack.outputs.package }}
+      sha256: ${{ steps.pack.outputs.sha256 }}
 
     defaults:
       run:
@@ -36,16 +48,12 @@ jobs:
 
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@v5
         with:
           node-version: "22"
-
-      # Trusted Publishing needs npm >= 11.5.1; Node 22 ships an older npm.
-      # No registry-url / NODE_AUTH_TOKEN here on purpose — a token-shaped
-      # .npmrc would take precedence over the OIDC exchange.
-      - name: Update npm
-        run: npm install -g npm@latest
 
       - name: Install dependencies
         run: npm ci
@@ -68,22 +76,85 @@ jobs:
 
       # prepack runs copy-shared, so the shared references and helpers land in
       # src/ before the tarball is built (see mcp-tool-server/AGENTS.md).
-      - name: Publish
-        if: ${{ !inputs.dry_run }}
-        run: npm publish
+      #
+      # Its hash is an output, and the file kept, before the comparison starts:
+      # nothing that runs there can change what is published.
+      - name: Pack
+        id: pack
+        run: |
+          mkdir "$RUNNER_TEMP/package"
+          npm pack --pack-destination "$RUNNER_TEMP/package"
+          cd "$RUNNER_TEMP/package"
+          package=$(ls)
+          echo "package=$package" >> "$GITHUB_OUTPUT"
+          echo "sha256=$(sha256sum "$package" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
 
-      - name: Pack only (dry run)
-        if: ${{ inputs.dry_run }}
-        run: npm publish --dry-run
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package
+          path: ${{ runner.temp }}/package/
+          if-no-files-found: error
+
+      # One existing diagram that this package draws differently from the
+      # @drawio/mcp that is on npm now ends the run (release-check/).
+      - name: Check that existing diagrams are drawn as by the last release
+        env:
+          PACKAGE: ${{ steps.pack.outputs.package }}
+        run: node ../release-check/check.mjs tool-server --package "$RUNNER_TEMP/package/$PACKAGE"
 
       - name: Summary
+        if: ${{ inputs.dry_run }}
         run: |
           {
             echo "### @drawio/mcp@${{ steps.version.outputs.version }}"
             echo
-            if [ "${{ inputs.dry_run }}" = "true" ]; then
-              echo "Dry run — nothing was published."
-            else
-              echo "Published to https://www.npmjs.com/package/@drawio/mcp/v/${{ steps.version.outputs.version }}"
-            fi
+            echo "Dry run — nothing was published."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # Has the right to publish, and so runs nothing but npm: no checkout, no
+  # dependencies, no script of the package.
+  publish:
+    needs: check
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      id-token: write # required for Trusted Publishing
+
+    steps:
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          package-manager-cache: false
+
+      # Trusted Publishing needs npm >= 11.5.1; Node 22 ships an older npm.
+      # No registry-url / NODE_AUTH_TOKEN here on purpose — a token-shaped
+      # .npmrc would take precedence over the OIDC exchange.
+      - name: Update npm
+        run: npm install -g npm@latest
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: package
+          path: package
+
+      # A tarball is published as it is; prepublishOnly, which compares existing
+      # diagrams before a publish by hand, runs only for a folder.
+      - name: Publish
+        working-directory: package
+        env:
+          PACKAGE: ${{ needs.check.outputs.package }}
+          SHA256: ${{ needs.check.outputs.sha256 }}
+        run: |
+          echo "$SHA256  $PACKAGE" | sha256sum --check --strict
+          npm publish "./$PACKAGE"
+
+      - name: Summary
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          {
+            echo "### @drawio/mcp@$VERSION"
+            echo
+            echo "Published to https://www.npmjs.com/package/@drawio/mcp/v/$VERSION"
           } >> "$GITHUB_STEP_SUMMARY"
