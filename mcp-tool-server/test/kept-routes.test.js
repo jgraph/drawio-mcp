@@ -49,31 +49,26 @@ test("a line stays where it fits its shapes", function()
   assert.equal(keeps([{ x: 50, y: 230 }], { sourceConstraint: { x: 0.2, y: 1 } }), false, "away from its connection point");
 });
 
-// Where the router started a line at the outline of its shape, not in it
-test("a line with its first or last waypoint on the border of its shape stays", function()
+// As @drawio/mcp 1.15.5 and app server 1.16.3 did: a saved diagram has nothing
+// that says which release drew it, so keeping such a line would change it
+test("a line with its first or last waypoint on the border of its shape is routed again", function()
 {
-  assert.equal(keeps([{ x: 100, y: 30 }, { x: 150, y: 30 }, { x: 150, y: 230 }]), true, "away from the shape");
-  assert.equal(keeps([{ x: 150, y: 30 }, { x: 150, y: 230 }, { x: 300, y: 230 }]), true, "at its end");
-  assert.equal(keeps([{ x: 50, y: 60 }, { x: 50, y: 230 }]), true);
-  assert.equal(keeps([{ x: 100, y: 30 }, { x: 100, y: 230 }]), true, "along the side");
-  assert.equal(keeps([{ x: 0, y: 30 }, { x: 150, y: 30 }, { x: 150, y: 230 }]), false, "back through its own shape");
-  assert.equal(keeps([{ x: 100, y: 30 }, { x: 150, y: 90 }, { x: 150, y: 230 }]), false, "slanted from there");
-  assert.equal(keeps([{ x: 100, y: 30 }, { x: 150, y: 30 }, { x: 150, y: 230 }],
-    { sourceConstraint: { x: 0.5, y: 1 } }), false, "away from its connection point");
+  assert.equal(keeps([{ x: 100, y: 30 }, { x: 150, y: 30 }, { x: 150, y: 230 }]), false, "away from the shape");
+  assert.equal(keeps([{ x: 150, y: 30 }, { x: 150, y: 230 }, { x: 300, y: 230 }]), false, "at its end");
+  assert.equal(keeps([{ x: 50, y: 60 }, { x: 50, y: 230 }]), false);
+  assert.equal(keeps([{ x: 100, y: 30 }, { x: 100, y: 230 }]), false, "along the side");
+  assert.equal(keeps([{ x: 150, y: 30 }, { x: 150, y: 230 }]), true, "any other line stays");
 });
 
-// The chats of app server 1.16.3, whose viewer routed such lines again
-test("a line on the border of its shape is routed again where the chat is from before that", function()
+test("a saved file with such a line gets the route the release gave it", async function()
 {
-  const before = createKeptRoutes(true);
-  const keptThen = function(line)
-  {
-    return before.keep(SHAPES, [{ id: "e", source: "a", target: "b", sourceConstraint: null, targetConstraint: null, line: line }]).e === true;
-  };
+  const saved = page(shape("a", 0, 0) + shape("b", 300, 200) +
+    '<mxCell id="e" style="edgeStyle=orthogonalEdgeStyle;libavoidRouting=1;" edge="1" parent="1" source="a" target="b">' +
+    '<mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="100" y="30"/><mxPoint x="150" y="30"/>' +
+    '<mxPoint x="150" y="230"/></Array></mxGeometry></mxCell>');
+  const fresh = page(shape("a", 0, 0) + shape("b", 300, 200) + edge("e", "a", "b", "edgeStyle=orthogonalEdgeStyle;"));
 
-  assert.equal(keptThen([{ x: 100, y: 30 }, { x: 150, y: 30 }, { x: 150, y: 230 }]), false);
-  assert.equal(keptThen([{ x: 50, y: 60 }, { x: 50, y: 230 }]), false);
-  assert.equal(keptThen([{ x: 150, y: 30 }, { x: 150, y: 230 }]), true, "any other line stays");
+  assert.deepEqual(waypoints(await routeXml(saved), "e"), waypoints(await routeXml(fresh), "e"));
 });
 
 test("a line through a shape stays only where a new one runs through as many", function()

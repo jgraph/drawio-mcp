@@ -16,10 +16,7 @@
 // The app server's viewer gets the factory as text
 // (createKeptRoutes.toString()), so it refers to nothing outside itself.
 
-// leaveBorders: a line that starts on the border of its shape is routed again,
-// as app server 1.16.3 did: chats made with it look like that (keepBorders in
-// the result says that a chat is newer)
-export function createKeptRoutes(leaveBorders)
+export function createKeptRoutes()
 {
   // How far a point may lie off a line and still count as on it, and how deep
   // a line may run into a shape along its border
@@ -86,7 +83,6 @@ export function createKeptRoutes(leaveBorders)
   // (draw.io ends a line there). Null where it doesn't meet it at a right angle.
   // A line whose first point lies in its shape starts right there: from a
   // container to a shape in it, or where the router led it from the middle.
-  // One whose first point lies on the outline (a waypoint there) starts at it.
   // Where several lines share a connection point, the viewer's router spreads
   // them a few pixels off it: `miss` then says how far the line is off.
   function endAt(box, pin, next)
@@ -106,12 +102,6 @@ export function createKeptRoutes(leaveBorders)
 
     if (next.x > box.x && next.x < box.x + box.w &&
       next.y > box.y && next.y < box.y + box.h)
-    {
-      return { x: next.x, y: next.y };
-    }
-
-    if (!leaveBorders && near(next.x, Math.min(Math.max(next.x, box.x), box.x + box.w)) &&
-      near(next.y, Math.min(Math.max(next.y, box.y), box.y + box.h)))
     {
       return { x: next.x, y: next.y };
     }

@@ -6881,8 +6881,7 @@ function libavoidOutsideLabel(graph, cell, b)
  *   the version of each edge by id (createEdgeVersions().take; an edge without
  *   one is routed as before there were versions), and keep, true where such an
  *   edge that was routed before keeps its line while it fits the shapes
- *   (keepRoutes in the result; shared/kept-routes.js), and keepBorders, true
- *   where that goes for a line starting on the border of its shape too
+ *   (keepRoutes in the result; shared/kept-routes.js)
  * @returns {boolean} whether the edges have routes, new ones or those they came with
  */
 function routeWithLibavoid(graph, Avoid, rules)
@@ -6896,7 +6895,7 @@ function routeWithLibavoid(graph, Avoid, rules)
   var edges = [];
   var edgeCells = Object.create(null);
   var endRoom = createEndRoom();
-  var keptRoutes = createKeptRoutes(rules == null || rules.keepBorders !== true);
+  var keptRoutes = createKeptRoutes();
   var keep = rules != null && rules.keep === true;
 
   // The waypoints of an edge in absolute coordinates
@@ -10219,8 +10218,7 @@ function finalizeStreamingView(xml, opts)
   // The mark of newly drawn edges is for the routing below only: what is
   // shown, opened, copied or told to the model doesn't have it.
   var taken = createEdgeVersions().take(expandDiagramShorthand(absolutizeImageUrls(xml)).xml);
-  var rules = { versions: taken.versions, keep: opts.keepRoutes === true,
-    keepBorders: opts.keepBorders === true };
+  var rules = { versions: taken.versions, keep: opts.keepRoutes === true };
 
   xml = taken.xml;
 
@@ -12841,7 +12839,6 @@ app.ontoolresult = function(result)
     var direction = null;
     var routing = null;
     var keepRoutes = false;
-    var keepBorders = false;
     // PlantUML or CSV, converted here ('plantuml' or 'csv')
     var sourceFormat = null;
     var sourceText = null;
@@ -12881,7 +12878,6 @@ app.ontoolresult = function(result)
         direction = parsed.direction || null;
         routing = parsed.routing || null;
         keepRoutes = parsed.keepRoutes === true;
-        keepBorders = parsed.keepBorders === true;
 
         if (typeof parsed.converted === 'string' && CONVERT_FORMAT_NAMES[parsed.converted] != null)
         {
@@ -12912,7 +12908,7 @@ app.ontoolresult = function(result)
     // converted: the result follows the preview of the same conversion,
     // whose cells it moves into place like a description's
     var layoutOpts = { skipIntroAnim: true, fadeIn: true, postLayout: postLayout, routing: routing,
-      autoRoute: mermaidText == null, keepRoutes: keepRoutes, keepBorders: keepBorders,
+      autoRoute: mermaidText == null, keepRoutes: keepRoutes,
       described: (shownFromDescription || convertedFrom != null) && mermaidText == null };
 
     // The result is drawn from here: a conversion of the tool input still
@@ -15973,21 +15969,6 @@ function csvProblem(text, converted)
 var edgeVersions = createEdgeVersions();
 
 /**
- * Whether a diagram has lines that libavoid drew before, with the key read as
- * XML reads it: a character of it can be written as a reference.
- *
- * @param {string} xml - draw.io XML
- * @returns {boolean}
- */
-function hasRoutedLines(xml)
-{
-  return /libavoidRouting\s*=/.test(xml.replace(/&#(?:x0*([0-9a-f]{1,2})|0*([0-9]{1,3}));/gi, function(all, hex, dec)
-  {
-    return String.fromCharCode((hex != null) ? parseInt(hex, 16) : parseInt(dec, 10));
-  }));
-}
-
-/**
  * The passes every XML diagram goes through before the payload goes anywhere
  * (create_diagram after the repair and the shorthand expansion, and
  * create_semantic_diagram).
@@ -16795,12 +16776,10 @@ export function createServer(html, options = {})
       if (explore === true) xmlPayload.explore = true;
       // Lines routed before stay (shared/kept-routes.js). Said in the result,
       // as the chats from before this key route them anew each time they open.
-      // keepBorders came later: also those that start on their shape's border.
-      if (hasRoutedLines(normalizedXml))
-      {
-        xmlPayload.keepRoutes = true;
-        xmlPayload.keepBorders = true;
-      }
+      // The key is looked for in the text as written, as 1.16.3 did: read with
+      // its character references, more saved diagrams would keep lines that it
+      // routed again.
+      if (/libavoidRouting\s*=/.test(normalizedXml)) xmlPayload.keepRoutes = true;
       xmlPayload._buildId = buildId;
 
       var content = [
