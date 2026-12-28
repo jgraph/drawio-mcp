@@ -34,7 +34,7 @@ export function judge(sections)
 
       try
       {
-        found = section.compare(before.value, after.value);
+        found = section.compare(before.value, after.value, i);
       }
       catch (e)
       {

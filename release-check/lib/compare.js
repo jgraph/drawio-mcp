@@ -334,11 +334,52 @@ function shown(facts, keys)
 }
 
 /**
+ * The lines of a diagram that a release drew anew: those whose cell isn't as
+ * it was in the XML the release got.
+ *
+ * @param {string} given - the XML it got
+ * @param {string} made - what it made of it
+ * @returns {{redrawn: Set<string>, left: number}} the page and ID of each (for compareXml), and how many lines it left
+ */
+export function redrawnLines(given, made)
+{
+  const a = pages(given);
+  const b = pages(made);
+  const redrawn = new Set();
+  let left = 0;
+
+  a.forEach(function(page, i)
+  {
+    for (const [id, facts] of page.cells)
+    {
+      const other = b[i]?.cells.get(id);
+
+      if (facts.get("edge") !== "1" || other == null)
+      {
+        continue;
+      }
+
+      if (differing(facts, other).length > 0)
+      {
+        redrawn.add(i + " " + id);
+      }
+      else
+      {
+        left++;
+      }
+    }
+  });
+
+  return { redrawn: redrawn, left: left };
+}
+
+/**
  * @param {string} before - the XML of the last release
  * @param {string} after - the XML of what would be released
+ * @param {Set<string>} [free] - cells that only have to be there, however they are drawn (redrawnLines)
  * @returns {Array<{cell: string, what: string, before: string, after: string}>} empty when both are drawn alike
  */
-export function compareXml(before, after)
+export function compareXml(before, after, free = new Set())
 {
   if (before === after)
   {
@@ -382,6 +423,11 @@ export function compareXml(before, after)
         continue;
       }
 
+      if (free.has(i + " " + id))
+      {
+        continue;
+      }
+
       const keys = differing(from, to);
 
       if (keys.length > 0)
@@ -395,10 +441,15 @@ export function compareXml(before, after)
     }
 
     // Which cell is drawn over which
-    if (a[i].order.length === b[i].order.length && a[i].order.join("\n") !== b[i].order.join("\n") &&
-      a[i].order.every(function(id) { return b[i].cells.has(id); }))
+    const [order, orderAfter] = [a[i].order, b[i].order].map(function(ids)
     {
-      found.push({ cell: where + "the page", what: "order", before: a[i].order.join(",").slice(0, 200), after: b[i].order.join(",").slice(0, 200) });
+      return ids.filter(function(id) { return !free.has(i + " " + id); });
+    });
+
+    if (order.length === orderAfter.length && order.join("\n") !== orderAfter.join("\n") &&
+      order.every(function(id) { return b[i].cells.has(id); }))
+    {
+      found.push({ cell: where + "the page", what: "order", before: order.join(",").slice(0, 200), after: orderAfter.join(",").slice(0, 200) });
     }
   }
 

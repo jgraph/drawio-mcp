@@ -58,7 +58,7 @@ const DIAGRAMS = [1, 2, 3].map(function(i)
 // How the last release generates: its files say so, and stay when they come again
 const BEFORE = `return xml.includes("made=1") ? xml : xml.replace("a=1", "a=1;made=1");`;
 
-async function verdictOf(t, change, before = BEFORE)
+async function verdictOf(t, change, before = BEFORE, diagrams = DIAGRAMS)
 {
   const root = mkdtempSync(join(tmpdir(), "release-check-test-"));
 
@@ -79,7 +79,7 @@ async function verdictOf(t, change, before = BEFORE)
   }
 
   return judge(await toolServerSections({ before: make("before", before), after: make("after", change) },
-    { routing: "/core.js", elk: "/elk.js" }, DIAGRAMS, 4, join(root, "cache")));
+    { routing: "/core.js", elk: "/elk.js" }, diagrams, 4, join(root, "cache")));
 }
 
 function failing(verdict)
@@ -126,8 +126,41 @@ test("a line the last release draws anew when asked again may get another route,
   const free = await verdictOf(t, again(2), before);
 
   assert.deepEqual(failing(free), []);
-  assert.equal(free.sections.find(function(s) { return s.title === title; }).compared, 2);
+  assert.equal(free.sections.find(function(s) { return s.title === title; }).compared, 3);
   assert.deepEqual(failing(await verdictOf(t, again(1), before)), [title]);
+});
+
+test("beside a line the last release draws anew, the lines and shapes it leaves still have to stay", async function(t)
+{
+  // A second line, f, in every diagram. Routed again, the last release moves e in all of them and leaves f
+  const diagrams = DIAGRAMS.map(function(d)
+  {
+    return { name: d.name, xml: d.xml.replace("</root>", '<mxCell id="f" style="b=1" edge="1" parent="1" source="s"><mxGeometry relative="1" as="geometry"/></mxCell></root>') };
+  });
+  const before = `return !xml.includes("made=1") ? xml.replace("a=1", "a=1;made=1") : (args.routing != null) ? xml.replace("a=1", "a=5") : xml;`;
+  const again = function(change) { return "return (args.routing != null) ? xml" + change + " : xml;"; };
+  const title = "a routed file whose lines stay, routed again";
+  const free = await verdictOf(t, again('.replace("a=1", "a=7")'), before, diagrams);
+
+  assert.deepEqual(failing(free), [], "another route for the line that is drawn anew");
+
+  for (const [what, change] of Object.entries({
+    "a line that was left": '.replace("a=1", "a=7").replace("b=1", "b=2")',
+    "a shape": '.replace("a=1", "a=7").replace(\'width="80"\', \'width="81"\')',
+    "the line drawn anew is gone": '.replace(/<mxCell id="e".*?<\\/mxCell>/, "")' }))
+  {
+    const verdict = await verdictOf(t, again(change), before, diagrams);
+
+    assert.deepEqual(failing(verdict), [title], what);
+    assert.equal(verdict.different, 3, what);
+  }
+});
+
+test("a last release that leaves no line when asked again leaves nothing to check, which is no pass", async function(t)
+{
+  const same = `return !xml.includes("made=1") ? xml.replace("a=1", "a=1;made=1") : (args.routing != null) ? xml.replace("a=1", "a=5") : xml;`;
+
+  assert.deepEqual(failing(await verdictOf(t, same, same)), ["a routed file whose lines stay, routed again"]);
 });
 
 test("one that the last release can't generate is a failure, not left out", async function(t)

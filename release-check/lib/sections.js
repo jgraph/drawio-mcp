@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { compareXml } from "./compare.js";
+import { compareXml, redrawnLines } from "./compare.js";
 import { appServer, runAll, toolServer } from "./server.js";
 import { startViewers } from "./viewer.js";
 import { kindOf } from "./diagrams.js";
@@ -12,7 +12,8 @@ import { kindOf } from "./diagrams.js";
 // it made is then given to both, the last release (before) and the new one
 // (after). Each section is one way an output is opened again:
 // { title, names, before, after, compare }, where before and after hold
-// { value } or { error } per diagram (runAll).
+// { value } or { error } per diagram (runAll), and compare gets the two values
+// and the number of the diagram.
 
 // The first releases that know edgeVersion
 const FIRST_MARKED = new Map([["@drawio/mcp", [1, 15, 5]], ["@drawio/mcp-app", [1, 16, 3]]]);
@@ -46,6 +47,12 @@ async function both(sides, jobs, workers, jobsAfter)
 function jobsOf(diagrams, options)
 {
   return diagrams.map(function(d) { return { name: d.name, xml: d.xml, source: d.source, options: options }; });
+}
+
+// Every cell counts, whatever the number of the diagram, which judge gives too
+function compareAll(before, after)
+{
+  return compareXml(before, after);
 }
 
 /** What the last release makes of the diagrams. The new one isn't asked: what it would generate is its own affair. */
@@ -143,21 +150,23 @@ function effect(output, plain)
 }
 
 /**
- * The outputs that the last release leaves as they are when it is asked to
- * route them again. Those have to stay. Where it draws a line anew, the caller
- * gets a new route, and which one may change.
+ * Outputs that are routed again. What the last release leaves as it is has to
+ * stay: every shape, and each line it doesn't draw anew, also in a diagram
+ * where it draws another one anew. For that one the caller gets a new route,
+ * and which one may change.
+ *
+ * @param {object} section - of both, for these jobs
+ * @param {object[]} jobs - with the XML that was routed again
  */
-export function leftAlone(section, jobs)
+function routedAgain(section, jobs)
 {
-  const kept = jobs.map(function(job, i) { return i; }).filter(function(i)
+  const lines = section.before.map(function(result, i)
   {
-    const { value } = section.before[i];
-
-    return value == null || compareXml(jobs[i].xml, value).length === 0;
+    return (result.value != null) ? redrawnLines(jobs[i].xml, result.value) : null;
   });
-  const pick = function(list) { return kept.map(function(i) { return list[i]; }); };
 
-  return { names: pick(section.names), before: pick(section.before), after: pick(section.after) };
+  return { ...section, effect: lines.filter(function(l) { return l == null || l.left > 0; }).length,
+    compare: function(before, after, i) { return compareXml(before, after, lines[i].redrawn); } };
 }
 
 /**
@@ -181,7 +190,7 @@ export async function toolServerSections(dirs, files, diagrams, workers, cache)
     { title: "a saved file, saved again", ...await both(sides, madeOf(plain, asIs, { options: {} }), workers) },
     { title: "a routed file, saved again", ...await both(sides, madeOf(routed, asIs, { options: {} }), workers), effect: effect(routed, plain) },
     { title: "a file laid out with ELK, saved again", ...await both(sides, madeOf(elk, asIs, { options: {} }), workers), effect: effect(elk, plain) },
-    { title: "a routed file whose lines stay, routed again", ...leftAlone(await both(sides, again, workers), again) }
+    { title: "a routed file whose lines stay, routed again", ...routedAgain(await both(sides, again, workers), again) }
   ];
 
   for (const number of await edgeVersionsOf(join(dirs.before, "src/edge-version.js"), join(dirs.before, "package.json")))
@@ -191,7 +200,7 @@ export async function toolServerSections(dirs, files, diagrams, workers, cache)
     sections.push({ title: "a file drawn with edgeVersion=" + number + ", saved again", ...await both(sides, madeOf(marked, asIs, { options: {} }), workers) });
   }
 
-  return sections.map(function(section) { return { ...section, compare: compareXml }; });
+  return sections.map(function(section) { return { compare: compareAll, ...section }; });
 }
 
 /**
@@ -207,7 +216,7 @@ export async function coreSections(dir, files, core, diagrams, workers, cache)
     jobsOf(drawn, { routing: "libavoid" }), workers);
   const plain = await outputs(now, jobsOf(drawn, {}), workers);
 
-  return [{ title: "routed (libavoid)", ...routed, effect: effect({ made: routed.before }, plain), compare: compareXml }];
+  return [{ title: "routed (libavoid)", ...routed, effect: effect({ made: routed.before }, plain), compare: compareAll }];
 }
 
 // A key the last release didn't have is no difference by itself. What the
@@ -244,9 +253,9 @@ export function asPage(payload)
 
 /**
  * The results of a section that are opened as chats, each in a page of its
- * own, which takes the time of many routes: a part of them, and more where
- * today's result of the same XML has a key that the last release's didn't have,
- * since only the viewer shows what that does.
+ * own, which takes the time of many routes: a part of them (none with first:
+ * -1), and more where today's result of the same XML has a key that the last
+ * release's didn't have, since only the viewer shows what that does.
  *
  * @param {{names: string[], before: Array, after: ?Array, first: ?number, whole: ?boolean, argsOf: ?function(number)}} way -
  * a section, or what the last release alone made (no after), with where its part starts (none: at 0, and with every recorded diagram) or that it is opened whole, and
@@ -361,13 +370,35 @@ async function openChats(viewers, jobs, jobsAfter, workers)
   return shown;
 }
 
+// Of the results of a text, those the server converted. The others hold the
+// text, which the viewer converts, so there is no XML to send again.
+function converted(output)
+{
+  const kept = output.made.map(function(_, i) { return i; }).filter(function(i)
+  {
+    const { value } = output.made[i];
+
+    return value == null || value.xml != null;
+  });
+
+  return { names: kept.map(function(i) { return output.names[i]; }), made: kept.map(function(i) { return output.made[i]; }) };
+}
+
+// The XML of a result as it leaves the chat: the viewer takes out edgeVersion,
+// which says that an edge is new
+function sentXml(payload)
+{
+  return payload.xml?.replace(/edgeVersion=\d+;?/g, "");
+}
+
 /**
  * The app server: the chats of the last release drawn by the viewer, and their
  * diagrams sent to create_diagram again.
  *
  * @param {{before: string, after: string}} dirs - the mcp-app-server folders
+ * @param {function} start - startViewers, or a test's stand-in for it
  */
-export async function appServerSections(root, dirs, diagrams, workers)
+export async function appServerSections(root, dirs, diagrams, workers, start = startViewers)
 {
   const drawn = diagrams.filter(function(d) { return d.xml != null; });
   const texts = diagrams.filter(function(d) { return d.source != null; });
@@ -377,8 +408,6 @@ export async function appServerSections(root, dirs, diagrams, workers)
   const routed = await outputs(servers.before, jobsOf(drawn, { routing: "libavoid" }), workers);
   const elk = await outputs(servers.before, jobsOf(drawn, { postLayout: "elk" }), workers);
   const text = await outputs(servers.before, jobsOf(texts, {}), workers);
-  const resent = await both(servers, madeOf(plain, xmlOf, { options: {} }), workers);
-  const sections = [{ title: "a result, sent again", ...resent, compare: comparePayloads }];
   const marks = [];
 
   for (const number of await edgeVersionsOf(join(dirs.before, "../shared/edge-version.js"), join(dirs.before, "package.json")))
@@ -386,7 +415,17 @@ export async function appServerSections(root, dirs, diagrams, workers)
     marks.push(await outputs(servers.before, markedJobs(drawn, number, {}), workers));
   }
 
-  const viewers = await startViewers(root, dirs);
+  // Every kind of result, sent to create_diagram again with nothing asked for
+  const resent = [];
+
+  for (const [title, output] of [["a result", plain], ["a routed result", routed], ["a result laid out with ELK", elk], ["a result converted from text", converted(text)],
+    ...marks.map(function(marked, i) { return ["a result drawn with edgeVersion=" + (i + 1), marked]; })])
+  {
+    resent.push({ title: title + ", sent again", ...await both(servers, madeOf(output, sentXml, { options: {} }), workers), compare: comparePayloads });
+  }
+
+  const sections = [...resent];
+  const viewers = await start(root, dirs);
 
   try
   {
@@ -403,15 +442,18 @@ export async function appServerSections(root, dirs, diagrams, workers)
     // The whole way of a result through the app. Another part of the set for
     // each way, so that together they open more of it.
     const wayOf = function(output, more) { return { names: output.names, before: output.made, ...more }; };
-    const ways = [wayOf(plain, { first: 5 }), wayOf(routed), wayOf(elk, { first: 10 }), wayOf(text, { whole: true,
-      argsOf: function(i) { return texts[i].source; } }), { ...resent, first: 12 }, ...marks.map(function(marked) { return wayOf(marked, { first: 15 }); })];
+    // Of the results sent again only the plain ones have such a part (the others
+    // are opened where they have a new key).
+    const ways = [wayOf(plain, { first: 5, how: "" }), wayOf(routed, { how: " (routing)" }), wayOf(elk, { first: 10, how: " (ELK)" }),
+      wayOf(text, { whole: true, how: "", argsOf: function(i) { return texts[i].source; } }),
+      ...resent.map(function(section, i) { return { ...section, first: (i === 0) ? 12 : -1, how: " (" + section.title + ")" }; }),
+      ...marks.map(function(marked) { return wayOf(marked, { first: 15, how: " (new edges)" }); })];
     const jobs = [];
     const again = [];
 
-    ways.forEach(function(way, i)
+    ways.forEach(function(way)
     {
-      const how = ["", " (routing)", " (ELK)", "", " (sent again)"][i] ?? " (new edges)";
-      const named = function(job) { return { ...job, name: job.name + how }; };
+      const named = function(job) { return { ...job, name: job.name + way.how }; };
       const { chats, more } = chatsOf(way);
 
       jobs.push(...chats.map(named));
