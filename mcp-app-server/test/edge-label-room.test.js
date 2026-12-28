@@ -34,7 +34,7 @@ function cell(id, value, style, x, y, w, h)
 
 function edge(id, value, source, target)
 {
-  return '<mxCell id="' + id + '" value="' + value + '" style="edgeStyle=orthogonalEdgeStyle;html=1;edgeVersion=1;" edge="1" parent="1" source="' +
+  return '<mxCell id="' + id + '" value="' + value + '" style="edgeStyle=orthogonalEdgeStyle;html=1;edgeVersion=2;" edge="1" parent="1" source="' +
     source + '" target="' + target + '"><mxGeometry relative="1" as="geometry"/></mxCell>';
 }
 
@@ -93,7 +93,7 @@ test("a change made from the XML sent last leaves the shapes where they were sho
 
   assert.deepEqual(await placesOf(changed), before);
   // One earlier edge without its mark, and the gaps would close again
-  assert.notDeepEqual(await placesOf(changed.replace("edgeVersion=1;", "")), before);
+  assert.notDeepEqual(await placesOf(changed.replace("edgeVersion=2;", "")), before);
 });
 
 test("with postLayout elk the viewer gets the sizes the model declared", async function()

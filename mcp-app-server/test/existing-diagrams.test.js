@@ -44,10 +44,10 @@ async function sent(args)
   return JSON.parse((await call(args)).content[0].text).xml;
 }
 
-// Edges as a model writes them today
-function marked(xml)
+// Edges as a model writes them today, or wrote them with an earlier version
+function marked(xml, version)
 {
-  return xml.replace(/edgeStyle=orthogonalEdgeStyle;/g, "edgeStyle=orthogonalEdgeStyle;edgeVersion=1;");
+  return xml.replace(/edgeStyle=orthogonalEdgeStyle;/g, "edgeStyle=orthogonalEdgeStyle;edgeVersion=" + (version || 2) + ";");
 }
 
 fixture.diagrams.forEach(function(d)
@@ -58,6 +58,7 @@ fixture.diagrams.forEach(function(d)
 
     assert.deepEqual(drawn(xml), d.placed);
     assert.doesNotMatch(xml, /edgeVersion/, "it isn't taken for a new one afterwards");
+    assert.deepEqual(drawn(await sent({ xml: marked(d.xml, 1) })), d.version1.placed, "with edgeVersion=1");
   });
 });
 
@@ -80,11 +81,13 @@ test("the viewer gets the version of the edges, the link to draw.io doesn't", as
   const link = result.content.map(function(block) { return block.text; }).join("\n").match(/https:\/\/app\.diagrams\.net\/[^\s)]*#R([^\s)]*)/);
   const opened = decodeURIComponent(zlib.inflateRawSync(Buffer.from(decodeURIComponent(link[1]), "base64")).toString("latin1"));
 
-  assert.match(JSON.parse(result.content[0].text).xml, /edgeVersion=1;/);
+  assert.match(JSON.parse(result.content[0].text).xml, /edgeVersion=2;/);
   assert.match(opened, /<mxCell [^>]*edge="1"/);
   assert.doesNotMatch(opened, /edgeVersion/);
 });
 
+// With the number it was released with, so that the same text gives the same
+// diagram again
 test("what the server draws from Mermaid or a description is new", async function()
 {
   const fromMermaid = await sent({ mermaid: "flowchart TD\n  a[Start] -->|go| b[End]\n" });
@@ -107,6 +110,8 @@ test("a result says that lines routed before stay, only where there are some", a
 
   assert.notEqual(routed, xml);
   assert.equal(JSON.parse((await call({ xml: routed })).content[0].text).keepRoutes, true);
+  assert.equal(JSON.parse((await call({ xml: routed })).content[0].text).keepBorders, true, "and those from its shape's border");
+  assert.equal("keepBorders" in JSON.parse((await call({ xml: xml })).content[0].text), false);
   assert.equal("keepRoutes" in JSON.parse((await call({ xml: xml })).content[0].text), false);
 
   // Sent again as it came back, so that no other pass writes its styles anew

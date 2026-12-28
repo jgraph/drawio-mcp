@@ -16,7 +16,10 @@
 // The app server's viewer gets the factory as text
 // (createKeptRoutes.toString()), so it refers to nothing outside itself.
 
-export function createKeptRoutes()
+// leaveBorders: a line that starts on the border of its shape is routed again,
+// as app server 1.16.3 did: chats made with it look like that (keepBorders in
+// the result says that a chat is newer)
+export function createKeptRoutes(leaveBorders)
 {
   // How far a point may lie off a line and still count as on it, and how deep
   // a line may run into a shape along its border
@@ -107,7 +110,7 @@ export function createKeptRoutes()
       return { x: next.x, y: next.y };
     }
 
-    if (near(next.x, Math.min(Math.max(next.x, box.x), box.x + box.w)) &&
+    if (!leaveBorders && near(next.x, Math.min(Math.max(next.x, box.x), box.x + box.w)) &&
       near(next.y, Math.min(Math.max(next.y, box.y), box.y + box.h)))
     {
       return { x: next.x, y: next.y };

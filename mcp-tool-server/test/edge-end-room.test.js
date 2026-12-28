@@ -23,11 +23,11 @@ function vertex(id, x, y, w, h, style, parent)
     '" height="' + h + '" as="geometry"/></mxCell>';
 }
 
-// Edges as a model writes them today: edgeVersion=1 asks for the room
+// Edges as a model writes them today: edgeVersion=2 asks for the room
 // (shared/edge-version.js).
 function edge(id, source, target, style, points, parent)
 {
-  return '<mxCell id="' + id + '" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;edgeVersion=1;' + (style || "") +
+  return '<mxCell id="' + id + '" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;edgeVersion=2;' + (style || "") +
     '" edge="1" parent="' + (parent || "1") + '" source="' + source + '" target="' + target +
     '"><mxGeometry relative="1" as="geometry">' + (points == null ? "" : '<Array as="points">' +
     points.map(function(p) { return '<mxPoint x="' + p[0] + '" y="' + p[1] + '"/>'; }).join("") + "</Array>") +
@@ -610,11 +610,16 @@ test("a lane that would push the next one onto a shape still moves as far as it 
 
   for (const wanted of [26, 44, 50])
   {
-    const changes = createEndRoom().widen([loop("inner", 90, wanted), outer], [shape]);
+    const changes = createEndRoom().widen([loop("inner", 90, wanted), outer], [shape], true);
 
     assert.ok(changes.inner != null, "wanted " + wanted);
     assert.ok(changes.inner[0].to <= 76 && changes.inner[0].to > 60, wanted + ": " + changes.inner[0].to);
     assert.equal(changes.outer, undefined);
+
+    // Diagrams with edgeVersion=1 keep what they got
+    const released = createEndRoom().widen([loop("inner", 90, wanted), outer], [shape]);
+
+    assert.deepEqual([released.inner?.[0].to, released.outer], [(wanted === 26) ? 74 : undefined, undefined], "version 1");
   }
 
   // Far enough, the outer one gets past the shape
@@ -647,6 +652,13 @@ test("a lane stays off lines without an edge style too, where they are drawn str
   }
 
   assert.equal(lane("edgeStyle=elbowEdgeStyle;"), 76, "another router's line is not known here");
+
+  // Neither edgeVersion=1 nor a page that has some such edges keeps off them
+  const page = column(small + edge("line", "up", "down").replace("edgeStyle=orthogonalEdgeStyle;", "") + loop);
+
+  assert.equal(pointsOf(makeRoomForArrows(page.replaceAll("edgeVersion=2", "edgeVersion=1")).xml, "no")[0][0], 76, "version 1");
+  assert.equal(pointsOf(makeRoomForArrows(page.replace("edgeVersion=2", "edgeVersion=1")).xml, "no")[0][0], 76, "both versions");
+  assert.equal(pointsOf(makeRoomForArrows(page.replace("edgeVersion=2;", "")).xml, "no")[0][0], 82, "a line without a version is in the way too");
 });
 
 test("each end has its own jettySize=auto", function()
@@ -673,7 +685,7 @@ test("the room is written as draw.io's own jettySize, which libavoid follows lik
 test("lines without the version never move, whatever is beside them", async function()
 {
   // The places the room is made in above, with every edge from before
-  const old = function(xml) { return xml.replace(/edgeVersion=1;/g, ""); };
+  const old = function(xml) { return xml.replace(/edgeVersion=2;/g, ""); };
   const inner = edge("no", "full", "choose", LEFT, [[82, 595], [82, 150]]);
   const outer = edge("old", "full", "choose", LEFT, [[72, 595], [72, 150]]);
   const small = vertex("up", 60, 60, 20, 20) + vertex("down", 60, 680, 20, 20);

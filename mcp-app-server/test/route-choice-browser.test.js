@@ -40,7 +40,7 @@ const APP_STUB = "var App = function() { this.tools = {}; };" +
 const BOX = "rounded=1;whiteSpace=wrap;html=1;";
 // Edges drawn for the rules there are today (shared/edge-version.js): with
 // others the first routing stays (existing-diagrams-browser.test.js)
-const EDGE = "edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;edgeVersion=1;";
+const EDGE = "edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;edgeVersion=2;";
 
 function xml(cells)
 {

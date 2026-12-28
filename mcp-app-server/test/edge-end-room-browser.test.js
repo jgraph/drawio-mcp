@@ -49,7 +49,7 @@ function loop(shapes, source, target, style, points)
     points.map(function(p) { return '<mxPoint x="' + p[0] + '" y="' + p[1] + '"/>'; }).join("") + "</Array></mxGeometry>";
 
   return '<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>' + shapes.join("") +
-    '<mxCell id="e" value="No" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;edgeVersion=1;' + style + '" edge="1" parent="1" source="' +
+    '<mxCell id="e" value="No" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;edgeVersion=2;' + style + '" edge="1" parent="1" source="' +
     source + '" target="' + target + '">' + geometry + "</mxCell></root></mxGraphModel>";
 }
 
@@ -233,7 +233,7 @@ async function run()
     for (const [name, c] of Object.entries(JETTY))
     {
       const xml = loop(c[0], "full", "choose", c[1], c[2]);
-      const old = xml.replace("edgeVersion=1;", "");
+      const old = xml.replace("edgeVersion=2;", "");
       const seen = out.jetty[name] = {};
 
       for (const libavoid of [false, true])

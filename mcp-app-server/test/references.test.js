@@ -39,7 +39,7 @@ test("the XML reference has the model mark the edges it draws, and only those", 
 {
   const xml = readReference(sharedDir, "xml-reference.md", "chat-view-xml.md");
 
-  assert.ok(xml.includes("put `edgeVersion=1` in the style of every edge you draw"));
+  assert.ok(xml.includes("put `edgeVersion=2` in the style of every edge you draw"));
   assert.ok(xml.includes("Never add it to an existing edge, so its line doesn't move."));
 
   // The edges of the XML it sent last were drawn with the mark: without it their
@@ -47,8 +47,8 @@ test("the XML reference has the model mark the edges it draws, and only those", 
   const change = xml.slice(xml.indexOf("## Changing a diagram")).split("\n## ")[0];
 
   assert.match(change, /the diagram as the viewer shows it when that was sent back to you, else the XML you sent last/);
-  assert.doesNotMatch(change, /Take `edgeVersion=1` off/);
-  assert.match(change, /styles \(`edgeVersion=1` too, where it is there\) of everything the request doesn't touch/);
+  assert.doesNotMatch(change, /Take `edgeVersion/);
+  assert.match(change, /styles \(`edgeVersion` too, where it is there\) of everything the request doesn't touch/);
 });
 
 test("the omitted sections exist in the shared reference and are left out", function()

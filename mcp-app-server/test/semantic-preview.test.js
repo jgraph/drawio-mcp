@@ -190,7 +190,7 @@ test("the result after a preview moves the cells too and drops what the last par
   assert.match(source, /streamMergeXmlDelta\(streamGraph, streamPendingEdges, doc\.documentElement, opts\.described\)/);
   assert.match(source, /if \(opts\.replaceMode \|\| opts\.described\)/);
   // (and when it follows the preview of a diagram the server converted)
-  assert.match(source, /autoRoute: mermaidText == null, keepRoutes: keepRoutes,\s+described: \(shownFromDescription \|\| convertedFrom != null\) && mermaidText == null \}/);
+  assert.match(source, /autoRoute: mermaidText == null, keepRoutes: keepRoutes, keepBorders: keepBorders,\s+described: \(shownFromDescription \|\| convertedFrom != null\) && mermaidText == null \}/);
   // and every preview of a description does
   assert.match(source, /streamMergeXmlDelta\(streamGraph, streamPendingEdges, xmlNode, true\)/);
 });

@@ -62,6 +62,20 @@ test("a line with its first or last waypoint on the border of its shape stays", 
     { sourceConstraint: { x: 0.5, y: 1 } }), false, "away from its connection point");
 });
 
+// The chats of app server 1.16.3, whose viewer routed such lines again
+test("a line on the border of its shape is routed again where the chat is from before that", function()
+{
+  const before = createKeptRoutes(true);
+  const keptThen = function(line)
+  {
+    return before.keep(SHAPES, [{ id: "e", source: "a", target: "b", sourceConstraint: null, targetConstraint: null, line: line }]).e === true;
+  };
+
+  assert.equal(keptThen([{ x: 100, y: 30 }, { x: 150, y: 30 }, { x: 150, y: 230 }]), false);
+  assert.equal(keptThen([{ x: 50, y: 60 }, { x: 50, y: 230 }]), false);
+  assert.equal(keptThen([{ x: 150, y: 30 }, { x: 150, y: 230 }]), true, "any other line stays");
+});
+
 test("a line through a shape stays only where a new one runs through as many", function()
 {
   assert.equal(keeps([{ x: 350, y: 30 }], {}, { e: [{ x: 50, y: 230 }] }), false);
@@ -171,7 +185,7 @@ test("a line added to a routed page gets its route and moves no other", async fu
 {
   const drawn = await routeXml(page(shape("a", 0, 0) + shape("b", 300, 200) + edge("e", "a", "b", "edgeStyle=orthogonalEdgeStyle;")));
   const after = await routeXml(drawn.replace("</root>", shape("c", 0, 400) +
-    edge("n", "b", "c", "edgeStyle=orthogonalEdgeStyle;edgeVersion=1;") + "</root>"));
+    edge("n", "b", "c", "edgeStyle=orthogonalEdgeStyle;edgeVersion=2;") + "</root>"));
 
   assert.equal(cell(after, "e"), cell(drawn, "e"));
   assert.match(cell(after, "n"), /libavoidRouting=1/);
@@ -191,7 +205,7 @@ test("a line added to a routed page keeps its distance to the lines that stay", 
   const drawn = await routeXml(page(shape("a", 200, 0) + shape("b", 440, 130) + shape("c", 430, 0) + shape("d", 220, 270) + shape("g", 240, 140) +
     edge("e", "b", "a", "edgeStyle=orthogonalEdgeStyle;")));
   const after = await routeXml(drawn.replace("</root>",
-    edge("n", "d", "c", "edgeStyle=orthogonalEdgeStyle;edgeVersion=1;") + "</root>"));
+    edge("n", "d", "c", "edgeStyle=orthogonalEdgeStyle;edgeVersion=2;") + "</root>"));
   const old = waypoints(after, "e"), added = waypoints(after, "n");
 
   assert.equal(cell(after, "e"), cell(drawn, "e"));

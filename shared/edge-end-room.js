@@ -16,7 +16,7 @@
 // the next shape. Lines that don't turn back at an end stay as they are, and
 // so does an edge whose style names its own jettySize: the others keep off it.
 //
-// Only edges drawn since this exists get the room, those with edgeVersion=1 in
+// Only edges drawn since this exists get the room, those with an edgeVersion in
 // their style (edge-version.js): the lines of an existing diagram never move.
 // They count as what the others keep clear of.
 //
@@ -230,10 +230,12 @@ export function createEndRoom()
    *   openSource, openTarget (the first or last point is not where the line
    *   ends), most (how far its lanes may move), fixed (the line stays as it is) }
    * @param {Array} boxes - every shape, absolute: { x, y, w, h }
+   * @param {boolean} [second] - whether the page has what edgeVersion=2 has:
+   *   a lane goes as far as it can without pushing the next one onto a shape
    * @returns {Object} by the id of a line the lanes that moved:
    *   [{ axis, along, from, to, lo, hi }], for moved()
    */
-  function widen(lines, boxes)
+  function widen(lines, boxes, second)
   {
     var out = Object.create(null);
     var work = 0;
@@ -480,7 +482,7 @@ export function createEndRoom()
         search(false);
       }
 
-      if (plan == null && stopped)
+      if (plan == null && stopped && second)
       {
         search(true);
       }
@@ -552,9 +554,10 @@ export function createEndRoom()
    * @param {Array} edges - { id, source, target, sourceConstraint,
    *   targetConstraint, room: {source, target}, fixed (its route stays as it is) }
    * @param {Object} routes - the waypoints by the id of the edge; not changed
+   * @param {boolean} [second] - as for widen
    * @returns {Object} the routes, with new points where a lane moved
    */
-  function widenRoutes(vertices, edges, routes)
+  function widenRoutes(vertices, edges, routes, second)
   {
     var shapes = Object.create(null);
     var result = Object.create(null);
@@ -592,7 +595,7 @@ export function createEndRoom()
       return { id: e.id, points: (from != null ? [from] : []).concat(route, to != null ? [to] : []),
         openSource: from == null, openTarget: to == null, room: (e.source === e.target) ? null : e.room,
         fixed: e.fixed };
-    }).filter(Boolean), vertices);
+    }).filter(Boolean), vertices, second);
 
     Object.keys(changes).forEach(function(id)
     {
@@ -657,7 +660,7 @@ function routerJetty(style, source)
  * turns back at the shape. A line with waypoints gets them moved out. A line
  * without, leaving and entering on the same side, gets the jettySize that puts
  * draw.io's router there, so that it goes on routing itself when a shape moves.
- * Only edges with edgeVersion=1 change. Idempotent, and a diagram without such
+ * Only edges with an edgeVersion change. Idempotent, and a diagram without such
  * lines comes back byte-identical.
  *
  * @param {string} xml - mxGraphModel or mxfile XML
@@ -675,6 +678,7 @@ export function makeRoomForArrows(xml)
     var boxes = [];
     var lines = [];
     var found = Object.create(null);
+    var second = false;
 
     function boxOf(cell)
     {
@@ -775,7 +779,7 @@ export function makeRoomForArrows(xml)
       }
 
       // Drawn without a router: it never moves, the lanes of the others keep off it
-      if ((style.edgeStyle == null || style.edgeStyle === "none") && (geo.points || []).length === 0)
+      if (second && (style.edgeStyle == null || style.edgeStyle === "none") && (geo.points || []).length === 0)
       {
         var level = straightEnds(edge, style);
 
@@ -860,6 +864,8 @@ export function makeRoomForArrows(xml)
       lines.push(line);
     }
 
+    var edges = [];
+
     (function visit(cell)
     {
       for (var i = 0; i < model.getChildCount(cell); i++)
@@ -868,7 +874,7 @@ export function makeRoomForArrows(xml)
 
         if (model.isEdge(child))
         {
-          add(child);
+          edges.push(child);
         }
         else if (model.isVertex(child))
         {
@@ -879,7 +885,13 @@ export function makeRoomForArrows(xml)
       }
     })(model.getRoot());
 
-    var changes = room.widen(lines, boxes);
+    second = versions.pageHas(2, edges.map(function(edge)
+    {
+      return versions.versionOf(model.getStyle(edge));
+    }));
+    edges.forEach(add);
+
+    var changes = room.widen(lines, boxes, second);
 
     Object.keys(changes).forEach(function(id)
     {

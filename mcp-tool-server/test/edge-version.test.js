@@ -39,8 +39,10 @@ test("only a whole number is a version, and never more than the newest one", fun
     "rounded=1;edgeVersion=1;html=1;": 1,
     " edgeVersion = 1 ;": 1,
     "edgeVersion=01;": 1,
-    "edgeVersion=99;": 1,
-    "edgeVersion=99999999999999999999999999999999;": 1,
+    "edgeVersion=2;": 2,
+    "edgeVersion=3;": 2,
+    "edgeVersion=99;": 2,
+    "edgeVersion=99999999999999999999999999999999;": 2,
     "edgeVersion=0;": 0,
     "edgeVersion=-1;": 0,
     "edgeVersion=1.5;": 0,
@@ -58,7 +60,8 @@ test("only a whole number is a version, and never more than the newest one", fun
     "label=edgeVersion=1;": 0,
     // The last one counts, as in draw.io
     "edgeVersion=1;edgeVersion=0;": 0,
-    "edgeVersion=0;edgeVersion=1;": 1
+    "edgeVersion=0;edgeVersion=1;": 1,
+    "edgeVersion=2;edgeVersion=1;": 1
   };
 
   for (const style of Object.keys(styles))
@@ -232,18 +235,18 @@ test("thousands of cells, long styles and quotes that don't close take no time",
 
 test("what looks like a cell in a comment or a CDATA section is text", function()
 {
-  const text = "<!-- " + edge("e", "rounded=1;") + " " + edge("c", "edgeVersion=1;") + " --><![CDATA[" +
+  const text = "<!-- " + edge("e", "rounded=1;") + " " + edge("c", "edgeVersion=2;") + " --><![CDATA[" +
     edge("e", "edgeVersion=0;") + "]]>";
-  const { xml, versions: found } = versions.take(model(text + edge("e", "html=1;edgeVersion=1;") + text));
+  const { xml, versions: found } = versions.take(model(text + edge("e", "html=1;edgeVersion=2;") + text));
 
-  assert.deepEqual(Object.assign({}, found), { e: 1 });
+  assert.deepEqual(Object.assign({}, found), { e: 2 });
   assert.equal(xml, model(text + edge("e", "html=1;") + text));
   assert.equal(versions.mark(model(text + edge("e", "html=1;"))), model(text + edge("e", "html=1;edgeVersion=1;")));
 
   // Not closed (still streaming in): all that follows is part of it
-  const open = "<mxGraphModel><root>" + edge("a", "edgeVersion=1;") + "<!-- " + edge("b", "edgeVersion=1;");
+  const open = "<mxGraphModel><root>" + edge("a", "edgeVersion=2;") + "<!-- " + edge("b", "edgeVersion=2;");
 
-  assert.deepEqual(taken(open), { a: 1 });
+  assert.deepEqual(taken(open), { a: 2 });
 
   // Many that are not closed take no longer than one
   const start = Date.now();
@@ -254,21 +257,53 @@ test("what looks like a cell in a comment or a CDATA section is text", function(
 
 test("a style with character references is read as XML reads it, and keeps those of its other entries", function()
 {
-  const cases = [["html=1;edgeVersion=&#49;;", "html=1;"], ["edgeVersio&#110;=1;html=1;", "html=1;"],
-    ["html=1&#59;edgeVersion=1&#x3b;", "html=1&#59;"], ["&#101;dgeVersion&#x3D;1", ""],
-    ["fontFamily=&quot;A&amp;B&quot;;edgeVersion=&#x31;;a=&lt;&#10;;", "fontFamily=&quot;A&amp;B&quot;;a=&lt;&#10;;"]];
+  const cases = [["html=1;edgeVersion=&#50;;", "html=1;"], ["edgeVersio&#110;=2;html=1;", "html=1;"],
+    ["html=1&#59;edgeVersion=2&#x3b;", "html=1&#59;"], ["&#101;dgeVersion&#x3D;2", ""],
+    ["fontFamily=&quot;A&amp;B&quot;;edgeVersion=&#x32;;a=&lt;&#10;;", "fontFamily=&quot;A&amp;B&quot;;a=&lt;&#10;;"]];
 
   for (const [style, rest] of cases)
   {
     const { xml, versions: found } = versions.take(model(edge("e", style)));
 
-    assert.deepEqual(Object.assign({}, found), { e: 1 }, style);
+    assert.deepEqual(Object.assign({}, found), { e: 2 }, style);
     assert.equal(xml, model(edge("e", rest)), style);
     assert.equal(versions.mark(model(edge("e", style))), model(edge("e", style)), style);
   }
 
   // Escaped twice, it is text and no key
-  assert.deepEqual(taken(model(edge("e", "edgeVersion&amp;#61;1;"))), { e: 0 });
+  assert.deepEqual(taken(model(edge("e", "edgeVersion&amp;#61;2;"))), { e: 0 });
   assert.equal(versions.mark(model(edge("e", "fontFamily=&quot;A&quot;"))),
     model(edge("e", "fontFamily=&quot;A&quot;;edgeVersion=1;")));
+});
+
+// Chats made with edgeVersion=1 are drawn from what the model sent, so it is
+// read as the release that brought it read it, and only taken out as today
+test("edgeVersion=1 counts as it did when it was released", function()
+{
+  // Written with character references it was no version
+  for (const style of ["edgeVersion=&#49;;", "edgeVersio&#110;=1;", "html=1&#59;edgeVersion=1&#x3b;"])
+  {
+    const { xml, versions: found } = versions.take(model(edge("e", style)));
+
+    assert.deepEqual(Object.assign({}, found), { e: 0 }, style);
+    assert.doesNotMatch(xml, /edgeVersio|&#49;/, style);
+  }
+
+  // A cell of the same id in a comment or a CDATA section counted too
+  for (const text of ["<!-- " + edge("e", "") + " -->", "<![CDATA[" + edge("e", "") + "]]>"])
+  {
+    assert.deepEqual(taken(model(text + edge("e", "edgeVersion=1;"))), { e: 0 });
+    assert.deepEqual(taken(model(text + edge("e", "edgeVersion=2;"))), { e: 2 });
+  }
+});
+
+test("a page has what version 2 brought where an edge asks for it and none has version 1", function()
+{
+  const cases = [[[], false], [[0], false], [[1], false], [[1, 0], false], [[2], true], [[2, 0], true], [[0, 2, 2], true],
+    [[2, 1], false], [[1, 0, 2], false]];
+
+  for (const [found, has] of cases)
+  {
+    assert.equal(versions.pageHas(2, found), has, JSON.stringify(found));
+  }
 });

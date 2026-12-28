@@ -59,10 +59,10 @@ async function saved(content, options)
   return readFileSync(path, "utf-8");
 }
 
-// Edges as a model writes them today
-function marked(xml)
+// Edges as a model writes them today, or wrote them with an earlier version
+function marked(xml, version)
 {
-  return xml.replace(/edgeStyle=orthogonalEdgeStyle;/g, "edgeStyle=orthogonalEdgeStyle;edgeVersion=1;");
+  return xml.replace(/edgeStyle=orthogonalEdgeStyle;/g, "edgeStyle=orthogonalEdgeStyle;edgeVersion=" + (version || 2) + ";");
 }
 
 test("the diagrams of the fixture have no version of their edges", function()
@@ -81,6 +81,16 @@ fixture.diagrams.forEach(function(d)
   test("libavoid gives an existing diagram the routes it had: " + d.name, async function()
   {
     assert.deepEqual(drawn(await saved(d.xml, { routing: "libavoid" })), d.routed);
+  });
+});
+
+// What edgeVersion=1 did when it was released is as fixed as what no version did
+fixture.diagrams.forEach(function(d)
+{
+  test("edges with edgeVersion=1 are drawn as in the release that brought it: " + d.name, async function()
+  {
+    assert.deepEqual(drawn(await saved(marked(d.xml, 1))), d.version1.placed);
+    assert.deepEqual(drawn(await saved(marked(d.xml, 1), { routing: "libavoid" })), d.version1.routed);
   });
 });
 
