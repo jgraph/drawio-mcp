@@ -61,8 +61,10 @@ jobs:
       # passes shape-search/check-index.js against main's: generate-index.js
       # writes what it caught when initPalettes throws, and every installed
       # skill reads main's index. A failed check leaves the PR open for review.
-      # The shape-search tests run this step against a fake gh. main has no
-      # branch protection, so the workflow's own token may merge it.
+      # The shape-search tests run this step against a fake gh. main asks for
+      # green checks, and GitHub holds the test runs of a PR that the
+      # workflow's own token opened until somebody with write access approves
+      # them: the merge is refused until then.
       - name: Merge the index PR
         if: steps.cpr.outputs.pull-request-number != ''
         env:
