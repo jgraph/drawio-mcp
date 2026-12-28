@@ -91,3 +91,7 @@ than 50 lines in another way (`maxUnifyingEdges`), which moved lines in 17 of
 diagrams don't show it unless they are that large, so compare real ones too; the
 recorded "more than 50 lines" is one of them, reduced to plain boxes. The core
 on the CDN has that change, so this holds for where the CDN can't be reached.
+
+The checks for numbers that aren't finite or are out of range are in
+`src/libavoid-pass.js`, the time limit in `src/libavoid-time-limit.js`, so that
+this copy stays verbatim.
