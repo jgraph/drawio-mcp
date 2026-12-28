@@ -229,7 +229,8 @@ function interpolate(value, context)
 // and indexes (the text of search-index.json at a ref, which the contents API
 // returns raw only, as GitHub does for a file above 1 MB).
 // It logs every call, records merges, and can move a PR's head right before a
-// merge, as a push to its branch between the check and the merge would.
+// merge, as a push to its branch between the check and the merge would, or
+// refuse the merge as main does while its required checks aren't green.
 const FAKE_GH = String.raw`
 const fs = require('fs');
 const { execFileSync } = require('child_process');
@@ -369,6 +370,11 @@ if (args[0] === 'pr' && ['diff', 'view', 'merge'].includes(args[1]))
     if (match != null && match !== pr.head)
     {
       fail('GraphQL: Head branch was modified. Review and try the merge again. (mergePullRequest)');
+    }
+
+    if (state.checksPending)
+    {
+      fail('X Pull request ' + state.repo + '#' + pr.number + ' is not mergeable: the base branch policy prohibits the merge.');
     }
 
     pr.state = 'MERGED';
@@ -695,4 +701,45 @@ test('checks the index at the head it merges, not at the branch', { skip: !HAS_J
 
   assert.equal(result.status, 0, describe(result));
   assert.deepEqual(fetched.sort(), ['a1', 'main'], describe(result));
+});
+
+// main refuses the merge until the PR's checks have run, so somebody merges it
+// later, when another run may have pushed a newer head to the same branch.
+test('a refused merge names the command that merges only the head it checked', { skip: !HAS_JQ && 'needs jq' }, function()
+{
+  const result = runStep(contextWith(created(150, 'a1')),
+    { prs: [openPr(150, 'a1')], checksPending: true, commits: { a1: INDEX_ONLY } });
+
+  assert.notEqual(result.status, 0, describe(result));
+  assert.deepEqual(result.merges, [], describe(result));
+
+  const command = /gh pr merge .*/.exec(result.stdout);
+
+  assert.ok(command != null, 'no command to merge the checked head by hand: ' + describe(result));
+  assert.equal(command[0], 'gh pr merge 150 --repo ' + REPO + ' --squash --delete-branch --match-head-commit a1');
+});
+
+test('a PR that fails a check gets no command to merge it', { skip: !HAS_JQ && 'needs jq' }, function()
+{
+  for (const world of [
+    { commits: { b1: { files: [{ filename: 'package.json', status: 'modified' }] } } },
+    { commits: { b1: INDEX_ONLY }, indexes: { b1: '[]' } }])
+  {
+    const result = runStep(contextWith(created(150, 'b1')),
+      Object.assign({ prs: [openPr(150, 'b1')], checksPending: true }, world));
+
+    assert.notEqual(result.status, 0, describe(result));
+    assert.doesNotMatch(result.stdout + result.stderr, /gh pr merge/, describe(result));
+  }
+});
+
+test('the docs merge the index PR by hand only at the head that was checked', function()
+{
+  const agents = fs.readFileSync(path.join(ROOT, 'AGENTS.md'), 'utf8');
+  const rule = agents.split('\n').find(function(line)
+  {
+    return line.startsWith('- **Automated:**');
+  });
+
+  assert.match(rule, /--match-head-commit/);
 });

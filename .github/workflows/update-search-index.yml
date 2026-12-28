@@ -4,7 +4,7 @@ name: Update Shape Search Index
 # release build has finished; the generator reads the released app.min.js from
 # app.diagrams.net, so the daily run is a fallback. A PR opens only when the
 # shapes changed, and the workflow merges it itself while the new index passes
-# its check (see the last step).
+# its check and main takes the merge (see the last step).
 on:
   schedule:
     - cron: "17 5 * * *"
@@ -64,7 +64,9 @@ jobs:
       # The shape-search tests run this step against a fake gh. main asks for
       # green checks, and GitHub holds the test runs of a PR that the
       # workflow's own token opened until somebody with write access approves
-      # them: the merge is refused until then.
+      # them: the merge is refused until then. The step then names the command
+      # that merges later, and only the head checked here: the next run pushes to
+      # the same branch.
       - name: Merge the index PR
         if: steps.cpr.outputs.pull-request-number != ''
         env:
@@ -88,5 +90,9 @@ jobs:
             echo "PR #$PR_NUMBER's index at $HEAD_SHA fails the check, not merging it."
             exit 1
           fi
-          gh pr merge "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --squash --delete-branch \
-            --match-head-commit "$HEAD_SHA"
+          if ! gh pr merge "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --squash --delete-branch \
+            --match-head-commit "$HEAD_SHA"; then
+            echo "PR #$PR_NUMBER passed the checks of this step at $HEAD_SHA but was not merged. Once its required checks are green, merge that head and no other:"
+            echo "gh pr merge $PR_NUMBER --repo $GITHUB_REPOSITORY --squash --delete-branch --match-head-commit $HEAD_SHA"
+            exit 1
+          fi
