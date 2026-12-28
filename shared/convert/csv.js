@@ -876,14 +876,14 @@ function placed(rows, edges, styled, warnings, stats, finish, config)
   const ROW_H = 60;
   const spacing = isFinite(parseFloat(config.nodespacing)) ? parseFloat(config.nodespacing) : 40;
   const cells = ['<mxGraphModel adaptiveColors="auto">', "<root>", '<mxCell id="0"/>', '<mxCell id="1" parent="0"/>'];
-  const rowIds = new Set();
+  const shapeIds = new Set();
   let y = 20;
   let maxX = 0;
   let maxY = 0;
 
   rows.forEach(function(item)
   {
-    rowIds.add(item.id);
+    shapeIds.add(item.id);
     const w = item.width > 0 ? item.width : Math.max(ROW_W, Math.min(300, longest(item.text) * 7.5 + 24));
     const h = item.height > 0 ? item.height : Math.max(ROW_H, item.text.split("\n").length * 18 + 24);
     const x = isFinite(item.left) ? item.left : 20;
@@ -903,18 +903,19 @@ function placed(rows, edges, styled, warnings, stats, finish, config)
       '" as="geometry"/></mxCell>');
   });
 
-  // finish identifies data rows by id. Skip row ids such as "edge1" so
-  // a connector keeps its own label instead of becoming a copy of a row.
-  let nextEdge = 1;
-
-  edges.forEach(function(e)
+  // finish knows the data rows by their ids, so a connector never has the id
+  // of a shape. Only one that would have gets another: the rest keep theirs,
+  // since a CSV drawn before comes out as it did.
+  edges.forEach(function(e, i)
   {
-    while (rowIds.has("edge" + nextEdge))
+    let id = "edge" + (i + 1);
+
+    while (shapeIds.has(id))
     {
-      nextEdge++;
+      id += "_";
     }
 
-    cells.push('<mxCell id="edge' + nextEdge++ + '" value="' + escapeXml(escapeHtml(e.label)) + '" style="' +
+    cells.push('<mxCell id="' + id + '" value="' + escapeXml(escapeHtml(e.label)) + '" style="' +
       escapeXml("edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#5A626E;fontColor=#3B4252;fontSize=12;" + e.style) +
       '" edge="1" parent="1" source="' + escapeXml(e.from) + '" target="' + escapeXml(e.to) +
       '"><mxGeometry relative="1" as="geometry"/></mxCell>');
