@@ -82,11 +82,9 @@ function sceneOf(graph)
 }
 
 // Runs the pass with the routes computeRoutes gives and returns each edge's
-// style and waypoints as the view then has them. choose is what the viewer
-// passes for a chat whose diagrams were shown with the choice before edges had
-// a version (choseRoutingUnmarked), keep what it passes for a result with
-// keepRoutes.
-function run(xml, computeRoutes, choose, keep)
+// style and waypoints as the view then has them. keep is what the viewer passes
+// for a result with keepRoutes.
+function run(xml, computeRoutes, keep)
 {
   const taken = createEdgeVersions().take(xml);
   const names = ["mxGeometry", "mxPoint", "mxConstants", "mxUtils", "AvoidRouting", "createRouteChoice", "getAbsoluteModelBounds",
@@ -112,7 +110,7 @@ function run(xml, computeRoutes, choose, keep)
     { computeRoutes: computeRoutes }, createRouteChoice, boundsOf, function() { return { x: 0, y: 0 }; }, none, none,
     function() { return true; }, none, none, function() { return false; },
     function() { return { source: SIDES, target: SIDES }; }, sceneOf, SIDES, { log: function() {} }, createEndRoom, createKeptRoutes)(graph, {},
-    { versions: taken.versions, choose: choose === true, keep: keep === true });
+    { versions: taken.versions, keep: keep === true });
 
   Object.values(model.cells).forEach(function(cell)
   {
@@ -243,26 +241,6 @@ test("one existing edge on the page keeps the first routing for all, but not the
   assert.deepEqual(edges.old.at, [[584, 320], [584, 20]]);
 });
 
-test("a chat that was shown the better of two routings keeps it, without the room for the arrowhead", function()
-{
-  let attempts = 0;
-  const edges = run(existing(TWO), function(Avoid, vertices, solve)
-  {
-    attempts += isPinned(solve) ? 1 : 0;
-
-    return isPinned(solve) ? { ab: [{ x: 200, y: 70 }], cd: [{ x: 200, y: 370 }] } : { ab: BENT.ab, cd: BENT.cd };
-  }, true);
-
-  assert.ok(attempts > 0);
-  assert.equal(edges.ab.points, 1);
-
-  const loop = '<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>' + box("a", 0, 0) + box("b", 0, 300) +
-    edge("ba", "b", "a") + "</root></mxGraphModel>";
-
-  assert.deepEqual(run(existing(loop), function() { return { ba: [{ x: -16, y: 320 }, { x: -16, y: 20 }] }; }, true).ba.at,
-    [[-16, 320], [-16, 20]]);
-});
-
 // The line e was routed before and stays at x = 200. The router, which can't be
 // told so, has it at x = 230 now and the new line n beside that.
 function besideKept(route, keep)
@@ -274,7 +252,7 @@ function besideKept(route, keep)
     box("c", 0, 100) + box("d", 300, 200) + kept + edge("n", "c", "d") + "</root></mxGraphModel>", function()
   {
     return { e: [{ x: 230, y: 20 }, { x: 230, y: 320 }], n: [{ x: route, y: 120 }, { x: route, y: 220 }] };
-  }, false, keep);
+  }, keep);
 }
 
 test("a new line keeps its distance to a line that stays, not to the route that isn't drawn", function()

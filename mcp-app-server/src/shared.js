@@ -6879,10 +6879,9 @@ function libavoidOutsideLabel(graph, cell, b)
  * @param {Object} Avoid - the router
  * @param {Object} [rules] - which rules the edges were drawn for: versions,
  *   the version of each edge by id (createEdgeVersions().take; an edge without
- *   one is routed as before there were versions), and choose, true to choose
- *   between two routings also with such edges (choseRoutingUnmarked), and keep,
- *   true where such an edge that was routed before keeps its line while it
- *   fits the shapes (keepRoutes in the result; shared/kept-routes.js)
+ *   one is routed as before there were versions), and keep, true where such an
+ *   edge that was routed before keeps its line while it fits the shapes
+ *   (keepRoutes in the result; shared/kept-routes.js)
  * @returns {boolean} whether the edges have routes, new ones or those they came with
  */
 function routeWithLibavoid(graph, Avoid, rules)
@@ -7037,7 +7036,7 @@ function routeWithLibavoid(graph, Avoid, rules)
   var choice = createRouteChoice();
   // A diagram with an edge that was there before the choice between two
   // routings is routed once, as it always was (shared/edge-version.js)
-  var once = (rules == null || !rules.choose) && edges.some(function(e) { return e.fixed; });
+  var once = edges.some(function(e) { return e.fixed; });
   var routed = 0;
   var touched = false;
   var drawnPins;
@@ -7596,19 +7595,6 @@ function edgesCrossShapes(graph, found)
   }
 
   return found != null && found.length > 0;
-}
-
-/**
- * Whether a diagram was made by app server 1.16.2 (its commit in the result's
- * _buildId), live from 26 December 2026 until the edges got their version. It
- * chose between two routings for every diagram, so the chats of that time show
- * the better one and keep it. A self-hosted 1.16.2 without git (the Docker
- * image) says 'no-git@<time>', as all its versions do: its chats can't be told
- * apart and are routed once.
- */
-function choseRoutingUnmarked(buildId)
-{
-  return typeof buildId === 'string' && /^8b2ee2c/.test(buildId);
 }
 
 /**
@@ -10219,7 +10205,7 @@ function finalizeStreamingView(xml, opts)
   // The mark of newly drawn edges is for the routing below only: what is
   // shown, opened, copied or told to the model doesn't have it.
   var taken = createEdgeVersions().take(expandDiagramShorthand(absolutizeImageUrls(xml)).xml);
-  var rules = { versions: taken.versions, choose: opts.chooseRouting === true, keep: opts.keepRoutes === true };
+  var rules = { versions: taken.versions, keep: opts.keepRoutes === true };
 
   xml = taken.xml;
 
@@ -12839,7 +12825,6 @@ app.ontoolresult = function(result)
     var postLayout = null;
     var direction = null;
     var routing = null;
-    var chooseRouting = false;
     var keepRoutes = false;
     // PlantUML or CSV, converted here ('plantuml' or 'csv')
     var sourceFormat = null;
@@ -12879,7 +12864,6 @@ app.ontoolresult = function(result)
         postLayout = parsed.postLayout || null;
         direction = parsed.direction || null;
         routing = parsed.routing || null;
-        chooseRouting = choseRoutingUnmarked(parsed._buildId);
         keepRoutes = parsed.keepRoutes === true;
 
         if (typeof parsed.converted === 'string' && CONVERT_FORMAT_NAMES[parsed.converted] != null)
@@ -12911,7 +12895,7 @@ app.ontoolresult = function(result)
     // converted: the result follows the preview of the same conversion,
     // whose cells it moves into place like a description's
     var layoutOpts = { skipIntroAnim: true, fadeIn: true, postLayout: postLayout, routing: routing,
-      autoRoute: mermaidText == null, chooseRouting: chooseRouting, keepRoutes: keepRoutes,
+      autoRoute: mermaidText == null, keepRoutes: keepRoutes,
       described: (shownFromDescription || convertedFrom != null) && mermaidText == null };
 
     // The result is drawn from here: a conversion of the tool input still
