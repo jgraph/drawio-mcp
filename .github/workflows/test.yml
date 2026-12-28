@@ -132,6 +132,9 @@ jobs:
           node-version: "22"
           package-manager-cache: false
 
+      - name: Check that the check of existing diagrams can run npm
+        run: node --test release-check/test/npm.test.js
+
       - name: Install the packed tool server and check the Windows npm shim
         working-directory: mcp-tool-server
         shell: pwsh

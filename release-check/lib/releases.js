@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, delimiter, dirname, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 
 // Which release users have now, and how it and the new one get into folders
@@ -38,8 +38,38 @@ async function run(command, args, cwd)
 // this runs in prepublishOnly, also of npm publish --dry-run.
 function npm(args, cwd)
 {
-  return run((process.platform === "win32") ? "npm.cmd" : "npm", args.concat("--dry-run=false", "--global=false", "--json=false",
-    "--workspaces=false", "--prefer-offline=false"), cwd);
+  const all = args.concat("--dry-run=false", "--global=false", "--json=false", "--workspaces=false", "--prefer-offline=false");
+
+  return (process.platform === "win32") ? run(process.execPath, [npmScript(process.env, process.execPath)].concat(all), cwd) : run("npm", all, cwd);
+}
+
+/**
+ * The script that npm.cmd runs on Windows: Node starts no batch file without a
+ * shell, and a shell would read characters of the paths. It is the npm this
+ * runs under, else the one beside node or on the PATH.
+ */
+export function npmScript(env, node)
+{
+  const path = env[Object.keys(env).find(function(key) { return key.toUpperCase() === "PATH"; })] ?? "";
+  const scripts = [dirname(node)].concat(path.split(delimiter).filter(isAbsolute)).map(function(dir)
+  {
+    return join(dir, "node_modules/npm/bin/npm-cli.js");
+  });
+
+  // Another package manager names itself there
+  if (basename(env.npm_execpath ?? "") === "npm-cli.js")
+  {
+    scripts.unshift(env.npm_execpath);
+  }
+
+  const found = scripts.find(existsSync);
+
+  if (found == null)
+  {
+    throw new Error("npm was found neither beside " + node + " nor on the PATH");
+  }
+
+  return found;
 }
 
 // An answer with a status in `also` is one too, not an error
