@@ -37,7 +37,7 @@ You place every shape yourself; there is no layout pass (don't set `postLayout`)
 
 ## Changing a diagram
 
-The user can ask for changes to the diagram in the chat. Start from the current diagram: the XML you sent last, or the diagram as the viewer shows it when that was sent back to you. Keep the ids, positions, text and styles of everything the request doesn't touch, and send the whole diagram again.
+Start from the diagram as the viewer shows it when that was sent back to you, else the XML you sent last. Take `edgeVersion=1` off every edge that was there before. Keep the ids, positions, text and other styles of everything the request doesn't touch, and send the whole diagram again.
 
 - **A look** (shadows, rounded corners, hand-drawn, a color theme, a font, a connector style): apply it to every cell it concerns; see **Look and feel** in this reference for the keys.
 - **Icons for the steps:** look up each icon with `search_shapes` and take them all from one set, give them one size of 48–64 px, put the step's name below it (`verticalLabelPosition=bottom;verticalAlign=top`) and add a free row below each row of icons for the names.

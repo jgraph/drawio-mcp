@@ -41,6 +41,12 @@ test("the XML reference has the model mark the edges it draws, and only those", 
 
   assert.ok(xml.includes("put `edgeVersion=1` in the style of every edge you draw"));
   assert.ok(xml.includes("Edges of an existing diagram stay without it, so their lines don't move."));
+
+  // Changed from the XML it sent, the diagram has the mark on edges that exist by then
+  const change = xml.slice(xml.indexOf("## Changing a diagram")).split("\n## ")[0];
+
+  assert.match(change, /the diagram as the viewer shows it when that was sent back to you, else the XML you sent last/);
+  assert.match(change, /Take `edgeVersion=1` off every edge that was there before/);
 });
 
 test("the omitted sections exist in the shared reference and are left out", function()
