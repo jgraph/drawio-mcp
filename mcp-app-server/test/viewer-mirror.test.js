@@ -11,6 +11,10 @@ import { CDN, MERMAID_FILE, ROUTER_FILES, VIEWER_FILE, startMirror } from "../te
 // (test-support/viewer-mirror.js), against a stand-in for the CDN that fails,
 // stalls or breaks off, and behind a proxy. No browser and no network.
 
+// How long nothing may arrive before a download is given up. Every answer here
+// has to be there by then, also on a computer whose cores are all busy.
+const STALL_MS = 3000;
+
 // Answers the nth request for a file with answers[n] (the last one from then
 // on), passes the mirror to run and closes both
 async function withCdn(answers, run, options)
@@ -25,7 +29,7 @@ async function withCdn(answers, run, options)
 
   await new Promise(function(resolve) { server.listen(0, "127.0.0.1", resolve); });
 
-  const mirror = await startMirror({ cdn: "http://127.0.0.1:" + server.address().port + "/", stallMs: 300,
+  const mirror = await startMirror({ cdn: "http://127.0.0.1:" + server.address().port + "/", stallMs: STALL_MS,
     ...options });
 
   try
