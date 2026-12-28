@@ -229,3 +229,46 @@ test("thousands of cells, long styles and quotes that don't close take no time",
     assert.ok(Date.now() - start < 3000, "input " + i + " took " + (Date.now() - start) + " ms");
   });
 });
+
+test("what looks like a cell in a comment or a CDATA section is text", function()
+{
+  const text = "<!-- " + edge("e", "rounded=1;") + " " + edge("c", "edgeVersion=1;") + " --><![CDATA[" +
+    edge("e", "edgeVersion=0;") + "]]>";
+  const { xml, versions: found } = versions.take(model(text + edge("e", "html=1;edgeVersion=1;") + text));
+
+  assert.deepEqual(Object.assign({}, found), { e: 1 });
+  assert.equal(xml, model(text + edge("e", "html=1;") + text));
+  assert.equal(versions.mark(model(text + edge("e", "html=1;"))), model(text + edge("e", "html=1;edgeVersion=1;")));
+
+  // Not closed (still streaming in): all that follows is part of it
+  const open = "<mxGraphModel><root>" + edge("a", "edgeVersion=1;") + "<!-- " + edge("b", "edgeVersion=1;");
+
+  assert.deepEqual(taken(open), { a: 1 });
+
+  // Many that are not closed take no longer than one
+  const start = Date.now();
+
+  versions.take("<!-".repeat(200000) + "<!--".repeat(200000) + "edgeVersion" + "<![CDATA[".repeat(200000));
+  assert.ok(Date.now() - start < 3000);
+});
+
+test("a style with character references is read as XML reads it, and keeps those of its other entries", function()
+{
+  const cases = [["html=1;edgeVersion=&#49;;", "html=1;"], ["edgeVersio&#110;=1;html=1;", "html=1;"],
+    ["html=1&#59;edgeVersion=1&#x3b;", "html=1&#59;"], ["&#101;dgeVersion&#x3D;1", ""],
+    ["fontFamily=&quot;A&amp;B&quot;;edgeVersion=&#x31;;a=&lt;&#10;;", "fontFamily=&quot;A&amp;B&quot;;a=&lt;&#10;;"]];
+
+  for (const [style, rest] of cases)
+  {
+    const { xml, versions: found } = versions.take(model(edge("e", style)));
+
+    assert.deepEqual(Object.assign({}, found), { e: 1 }, style);
+    assert.equal(xml, model(edge("e", rest)), style);
+    assert.equal(versions.mark(model(edge("e", style))), model(edge("e", style)), style);
+  }
+
+  // Escaped twice, it is text and no key
+  assert.deepEqual(taken(model(edge("e", "edgeVersion&amp;#61;1;"))), { e: 0 });
+  assert.equal(versions.mark(model(edge("e", "fontFamily=&quot;A&quot;"))),
+    model(edge("e", "fontFamily=&quot;A&quot;;edgeVersion=1;")));
+});

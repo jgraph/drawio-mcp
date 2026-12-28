@@ -39,8 +39,9 @@ export function createEdgeVersions()
   var ENTITIES = { lt: "<", gt: ">", quot: "\"", apos: "'", amp: "&" };
 
   // A start or end tag of a cell or of the wrapper that has its id. Quoted
-  // values are taken whole, since XML allows a `>` in them.
-  var TAG = /<(\/?)(mxCell|object|UserObject)(?=[\s\/>])((?:"[^"]*"|'[^']*'|[^<>"'])*)>/g;
+  // values are taken whole, since XML allows a `>` in them, and so are comments
+  // and CDATA sections, where a cell is only text (one not closed: to the end).
+  var TAG = /<!--[\s\S]*?(?:-->|$)|<!\[CDATA\[[\s\S]*?(?:\]\]>|$)|<(\/?)(mxCell|object|UserObject)(?=[\s\/>])((?:"[^"]*"|'[^']*'|[^<>"'])*)>/g;
   // An attribute, or a name alone: taken whole too, so that a very long one is
   // not tried again from each of its characters
   var ATTR = /([^\s=\/"'<>]+)(?:(\s*=\s*)("[^"]*"|'[^']*'))?/g;
@@ -63,6 +64,30 @@ export function createEdgeVersions()
   function isKey(entry)
   {
     return /^\s*edgeVersion\s*(=|$)/.test(entry);
+  }
+
+  // The entries of a style as written in an attribute, each with its semicolon:
+  // the one that ends a character reference is none, one written as a reference is
+  function entriesOf(written)
+  {
+    var entries = [""];
+
+    (written.match(/&#?\w{1,8};|;|[^&;]+|&/g) || []).forEach(function(part)
+    {
+      entries[entries.length - 1] += part;
+
+      if (part === ";" || (part !== "&" && decode(part) === ";"))
+      {
+        entries.push("");
+      }
+    });
+
+    return entries;
+  }
+
+  function isWrittenKey(entry)
+  {
+    return isKey(decode(entry).replace(/;$/, ""));
   }
 
   /**
@@ -100,6 +125,11 @@ export function createEdgeVersions()
 
     return xml.replace(TAG, function(tag, end, name, attrs)
     {
+      if (name == null)
+      {
+        return tag;
+      }
+
       if (end !== "")
       {
         wrapper = (name === "mxCell") ? wrapper : null;
@@ -127,7 +157,7 @@ export function createEdgeVersions()
       }
 
       var id = (found.id != null) ? found.id : wrapper;
-      var style = change({ id: (id != null) ? decode(id) : null, style: found.style || "", edge: found.edge === "1" });
+      var style = change({ id: (id != null) ? decode(id) : null, style: found.style || "", edge: decode(found.edge || "") === "1" });
 
       if (style == null || style === (found.style || ""))
       {
@@ -158,7 +188,7 @@ export function createEdgeVersions()
   {
     var versions = Object.create(null);
 
-    if (typeof xml !== "string" || xml.indexOf(KEY) < 0)
+    if (typeof xml !== "string" || (xml.indexOf(KEY) < 0 && xml.indexOf("&#") < 0))
     {
       return { xml: xml, versions: versions };
     }
@@ -167,15 +197,16 @@ export function createEdgeVersions()
     {
       if (cell.edge && cell.id != null)
       {
-        var version = versionOf(cell.style);
+        var version = versionOf(decode(cell.style));
 
         versions[cell.id] = (cell.id in versions) ? Math.min(versions[cell.id], version) : version;
       }
 
-      return (cell.style.indexOf(KEY) < 0) ? null : cell.style.split(";").filter(function(entry)
-      {
-        return !isKey(entry);
-      }).join(";");
+      return (cell.style.indexOf(KEY) < 0 && cell.style.indexOf("&#") < 0) ? null :
+        entriesOf(cell.style).filter(function(entry)
+        {
+          return !isWrittenKey(entry);
+        }).join("");
     });
 
     return { xml: taken, versions: versions };
@@ -192,12 +223,14 @@ export function createEdgeVersions()
   {
     return eachCell(xml, function(cell)
     {
-      if (!cell.edge || cell.style.split(";").some(isKey))
+      var entries = entriesOf(cell.style);
+
+      if (!cell.edge || entries.some(isWrittenKey))
       {
         return null;
       }
 
-      return cell.style + ((cell.style === "" || /;\s*$/.test(cell.style)) ? "" : ";") + KEY + "=" + NEWEST + ";";
+      return cell.style + ((entries[entries.length - 1].trim() === "") ? "" : ";") + KEY + "=" + NEWEST + ";";
     });
   }
 
