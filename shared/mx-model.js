@@ -529,6 +529,10 @@ MxGraphModel.prototype.ignoreRelativeEdgeParent = false;
  * the edge already sits there, when a terminal is outside `root`, or when
  * the ancestor is a layer the edge isn't already inside.
  *
+ * Unlike the original it is also a no-op when the edge itself contains that
+ * ancestor (its terminals sit in a group inside the edge): filed there, the
+ * two would be each other's parents, and draw.io doesn't open such a page.
+ *
  * @param {MxCell} edge
  * @param {MxCell} root - the model root (mxGraph passes the layout root)
  */
@@ -565,7 +569,8 @@ MxGraphModel.prototype.updateEdgeParent = function(edge, root)
     }
 
     if (cell != null && (this.getParent(cell) != this.root ||
-      this.isAncestor(cell, edge)) && this.getParent(edge) != cell)
+      this.isAncestor(cell, edge)) && this.getParent(edge) != cell &&
+      !this.isAncestor(edge, this.getParent(cell)))
     {
       var geo = this.getGeometry(edge);
 

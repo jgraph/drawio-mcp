@@ -161,6 +161,39 @@ test("create_diagram moves a cell that is its own parent, or closes a ring of pa
   }
 });
 
+// An edge goes to the nearest container around both its ends. Here that
+// container is inside the edge itself, or gets there with another edge.
+const EDGES_AROUND_THEIR_ENDS = [
+  model(edge("e", "a", "b") + vertex("g", "e") + vertex("a", "g") + vertex("b", "g")),
+  model(edge("e", "a", "a") + vertex("g", "e") + vertex("a", "g")),
+  model(edge("e", "a", "b") + vertex("g", "e") + vertex("h", "g") + vertex("a", "h") + vertex("b", "g")),
+  model(edge("e", "c", "d") + vertex("g", "e") + vertex("a", "g") + vertex("b", "g") +
+    edge("f", "a", "b") + vertex("h", "f") + vertex("c", "h") + vertex("d", "h")),
+];
+
+test("create_diagram leaves an edge that contains the container of its ends where it is, at once", function()
+{
+  const results = createDiagramsAlone(EDGES_AROUND_THEIR_ENDS, 30000);
+
+  results.forEach(function(result, i)
+  {
+    assert.equal(result.isError, false, result.text);
+    assert.deepEqual(cellsInRings(result.xml), [], "diagram " + i);
+    assert.equal(wellFormedError(result.xml), null);
+  });
+
+  for (const result of results.slice(0, 3))
+  {
+    assert.match(cellTag(result.xml, "e"), /parent="1"/);
+    assert.match(cellTag(result.xml, "g"), /parent="e"/);
+  }
+
+  // Of two edges around each other's ends one moves, the other then stays.
+  assert.match(cellTag(results[3].xml, "g"), /parent="e"/);
+  assert.match(cellTag(results[3].xml, "h"), /parent="f"/);
+  assert.equal(["e", "f"].filter(function(id) { return /parent="1"/.test(cellTag(results[3].xml, id)); }).length, 1);
+});
+
 test("create_diagram repairs and expands twenty thousand cells in seconds", async function()
 {
   const client = await connect();
