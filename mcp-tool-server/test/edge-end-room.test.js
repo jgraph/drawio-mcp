@@ -594,6 +594,61 @@ test("a lane on a shape finds the few places between it and the next one", funct
   }
 });
 
+test("a lane that would push the next one onto a shape still moves as far as it can without", function()
+{
+  function loop(id, x, wanted)
+  {
+    return { id: id, points: [{ x: 100, y: 0 }, { x: x, y: 0 }, { x: x, y: 200 }, { x: 100, y: 200 }],
+      room: { source: wanted, target: wanted } };
+  }
+
+  // The outer lane runs over the small shape, beside the inner one
+  const shape = { x: 35, y: 210, w: 30, h: 10 };
+  const outer = loop("outer", 60, 24);
+
+  outer.points[2].y = outer.points[3].y = 230;
+
+  for (const wanted of [26, 44, 50])
+  {
+    const changes = createEndRoom().widen([loop("inner", 90, wanted), outer], [shape]);
+
+    assert.ok(changes.inner != null, "wanted " + wanted);
+    assert.ok(changes.inner[0].to <= 76 && changes.inner[0].to > 60, wanted + ": " + changes.inner[0].to);
+    assert.equal(changes.outer, undefined);
+  }
+
+  // Far enough, the outer one gets past the shape
+  const far = createEndRoom().widen([loop("inner", 90, 100), outer], [shape]);
+
+  assert.equal(far.inner[0].to, 0);
+  assert.ok(far.outer[0].to <= 27);
+});
+
+test("a lane stays off lines without an edge style too, where they are drawn straight across", function()
+{
+  const small = vertex("up", 60, 60, 20, 20) + vertex("down", 60, 680, 20, 20);
+  const loop = edge("no", "full", "choose", LEFT, [[82, 595], [82, 150]]);
+
+  function lane(style, shapes, more)
+  {
+    return pointsOf(makeRoomForArrows(column((shapes || small) + edge("line", "up", "down", more)
+      .replace("edgeStyle=orthogonalEdgeStyle;", style) + loop)).xml, "no")[0][0];
+  }
+
+  for (const style of ["", "edgeStyle=none;"])
+  {
+    assert.equal(lane(style), 82, "12 px beside it: " + style);
+    assert.equal(lane(style, null, "exitX=0.5;exitY=1;entryX=0.5;entryY=0;"), 82, "between fixed points");
+    assert.equal(lane(style, null, "exitX=0.5;exitY=1;"), 82, "one fixed point");
+
+    // The shapes overlap, but their middles don't line up: the line is slanted,
+    // and never in the way as one straight across would be
+    assert.equal(lane(style, vertex("up", 50, 60, 40, 20) + vertex("down", 65, 680, 40, 20)), 76, "slanted: " + style);
+  }
+
+  assert.equal(lane("edgeStyle=elbowEdgeStyle;"), 76, "another router's line is not known here");
+});
+
 test("each end has its own jettySize=auto", function()
 {
   // 20 px at the source, the usual 10 at the target: 60 px apart are enough

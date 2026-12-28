@@ -108,4 +108,13 @@ test("a result says that lines routed before stay, only where there are some", a
   assert.notEqual(routed, xml);
   assert.equal(JSON.parse((await call({ xml: routed })).content[0].text).keepRoutes, true);
   assert.equal("keepRoutes" in JSON.parse((await call({ xml: xml })).content[0].text), false);
+
+  // Sent again as it came back, so that no other pass writes its styles anew
+  const shown = JSON.parse((await call({ xml: routed })).content[0].text).xml;
+
+  for (const written of ["libavoidRouting&#61;1", "libavoidRoutin&#x67;=1", "libavoidRouting =1"])
+  {
+    assert.equal(JSON.parse((await call({ xml: shown.replaceAll("libavoidRouting=1", written) })).content[0].text).keepRoutes,
+      true, written);
+  }
 });

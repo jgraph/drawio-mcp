@@ -7043,6 +7043,16 @@ function routeWithLibavoid(graph, Avoid, rules)
   var drawnPins;
   var firstRouted = [];
 
+  // Edges that aren't routed count too: a straight or a loose one that was
+  // there before says as well that the diagram is an existing one
+  if (rules == null || !rules.choose)
+  {
+    once = once || Object.keys(model.cells).some(function(key)
+    {
+      return model.cells[key].edge && !(versions[key] >= 1);
+    });
+  }
+
   // Routes the edges and writes the routes, with the connection points in
   // pins for the ends the author left open, or with the candidates above for
   // null. Returns what the view then shows (libavoidScene), or null, with
@@ -15972,6 +15982,21 @@ function csvProblem(text, converted)
 var edgeVersions = createEdgeVersions();
 
 /**
+ * Whether a diagram has lines that libavoid drew before, with the key read as
+ * XML reads it: a character of it can be written as a reference.
+ *
+ * @param {string} xml - draw.io XML
+ * @returns {boolean}
+ */
+function hasRoutedLines(xml)
+{
+  return /libavoidRouting\s*=/.test(xml.replace(/&#(?:x0*([0-9a-f]{1,2})|0*([0-9]{1,3}));/gi, function(all, hex, dec)
+  {
+    return String.fromCharCode((hex != null) ? parseInt(hex, 16) : parseInt(dec, 10));
+  }));
+}
+
+/**
  * The passes every XML diagram goes through before the payload goes anywhere
  * (create_diagram after the repair and the shorthand expansion, and
  * create_semantic_diagram).
@@ -16779,7 +16804,7 @@ export function createServer(html, options = {})
       if (explore === true) xmlPayload.explore = true;
       // Lines routed before stay (shared/kept-routes.js). Said in the result,
       // as the chats from before this key route them anew each time they open.
-      if (/libavoidRouting\s*=/.test(normalizedXml)) xmlPayload.keepRoutes = true;
+      if (hasRoutedLines(normalizedXml)) xmlPayload.keepRoutes = true;
       xmlPayload._buildId = buildId;
 
       var content = [

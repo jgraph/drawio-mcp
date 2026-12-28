@@ -371,6 +371,25 @@ test("a scene too large to measure places no labels", function()
   assert.equal(texts, 0, "no label was measured or placed");
 });
 
+test("a labeled edge of one point costs the other edges of its page nothing", async function()
+{
+  const cells = [vertex("a", 0, 0, 100, 60), vertex("wall", 200, -60, 60, 180), vertex("b", 360, 0, 100, 60),
+    edge("e", "a", "b", "labelPlacement=auto;", "text")];
+
+  for (const label of ["loose", "R&amp;D &lt;b&gt;x&lt;/b&gt;", "x".repeat(5000)])
+  {
+    for (const as of ["sourcePoint", "targetPoint"])
+    {
+      const loose = '<mxCell id="p" value="' + label + '" style="' + EDGE + 'labelPlacement=auto;" edge="1" parent="1">' +
+        '<mxGeometry relative="1" as="geometry"><mxPoint x="20" y="400" as="' + as + '"/></mxGeometry></mxCell>';
+      const xml = await routeXml(model(cells.concat(loose)));
+
+      assert.ok(points(xml, "e").length > 0, as);
+      assert.ok(xml.includes(loose), "the edge itself stays as written");
+    }
+  }
+});
+
 test("edges of one point are not looked at for every label", function()
 {
   let graph = null, visits = 0;

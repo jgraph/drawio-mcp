@@ -63,6 +63,11 @@ function sceneOf(graph)
 
   Object.values(model.cells).forEach(function(cell)
   {
+    if (cell.edge && (model.getTerminal(cell, true) == null || model.getTerminal(cell, false) == null))
+    {
+      return; // a loose one
+    }
+
     if (cell.edge)
     {
       const s = boundsOf(graph, model.getTerminal(cell, true)), t = boundsOf(graph, model.getTerminal(cell, false));
@@ -289,4 +294,28 @@ test("a new line keeps its distance to a line that stays, not to the route that 
   // Far enough from it already, and in a chat from before keepRoutes
   assert.deepEqual(besideKept(216, true).n.at, [[216, 120], [216, 220]]);
   assert.deepEqual(besideKept(201, false).n.at, [[201, 120], [201, 220]]);
+});
+
+test("an existing edge that isn't routed, straight, curved or loose, keeps the first routing for all as well", function()
+{
+  const loose = '<mxCell id="old" value="" style="html=1;STYLE" edge="1" parent="1" source="a"><mxGeometry relative="1" as="geometry">' +
+    '<mxPoint x="500" y="500" as="targetPoint"/></mxGeometry></mxCell>';
+
+  function solves(style)
+  {
+    const pinned = [];
+
+    run(TWO.replace("</root>", loose.replace("STYLE", style) + "</root>"), function(Avoid, vertices, solve)
+    {
+      pinned.push(isPinned(solve));
+
+      return BENT;
+    });
+
+    return pinned;
+  }
+
+  assert.deepEqual(solves(""), [false], "no second routing");
+  assert.deepEqual(solves("curved=1;"), [false]);
+  assert.ok(solves("edgeVersion=1;").includes(true), "a new one is no reason");
 });

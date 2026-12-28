@@ -83,6 +83,7 @@ export function createKeptRoutes()
   // (draw.io ends a line there). Null where it doesn't meet it at a right angle.
   // A line whose first point lies in its shape starts right there: from a
   // container to a shape in it, or where the router led it from the middle.
+  // One whose first point lies on the outline (a waypoint there) starts at it.
   // Where several lines share a connection point, the viewer's router spreads
   // them a few pixels off it: `miss` then says how far the line is off.
   function endAt(box, pin, next)
@@ -102,6 +103,12 @@ export function createKeptRoutes()
 
     if (next.x > box.x && next.x < box.x + box.w &&
       next.y > box.y && next.y < box.y + box.h)
+    {
+      return { x: next.x, y: next.y };
+    }
+
+    if (near(next.x, Math.min(Math.max(next.x, box.x), box.x + box.w)) &&
+      near(next.y, Math.min(Math.max(next.y, box.y), box.y + box.h)))
     {
       return { x: next.x, y: next.y };
     }

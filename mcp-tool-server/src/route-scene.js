@@ -495,7 +495,8 @@ export function createScene(graph, vertices, cells, blockWidth, fits)
         own.push(model.getChildAt(cell, i));
       }
 
-      line.labels = own.filter(function(c) { return graph.getLabel(c) !== ""; });
+      // (an edge of one point has no line for a label to sit on)
+      line.labels = (line.points.length > 1) ? own.filter(function(c) { return graph.getLabel(c) !== ""; }) : [];
     });
 
     if (fits != null && !fits({ lines: lines, boxes: boxes }))

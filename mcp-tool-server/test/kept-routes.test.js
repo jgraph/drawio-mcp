@@ -49,6 +49,19 @@ test("a line stays where it fits its shapes", function()
   assert.equal(keeps([{ x: 50, y: 230 }], { sourceConstraint: { x: 0.2, y: 1 } }), false, "away from its connection point");
 });
 
+// Where the router started a line at the outline of its shape, not in it
+test("a line with its first or last waypoint on the border of its shape stays", function()
+{
+  assert.equal(keeps([{ x: 100, y: 30 }, { x: 150, y: 30 }, { x: 150, y: 230 }]), true, "away from the shape");
+  assert.equal(keeps([{ x: 150, y: 30 }, { x: 150, y: 230 }, { x: 300, y: 230 }]), true, "at its end");
+  assert.equal(keeps([{ x: 50, y: 60 }, { x: 50, y: 230 }]), true);
+  assert.equal(keeps([{ x: 100, y: 30 }, { x: 100, y: 230 }]), true, "along the side");
+  assert.equal(keeps([{ x: 0, y: 30 }, { x: 150, y: 30 }, { x: 150, y: 230 }]), false, "back through its own shape");
+  assert.equal(keeps([{ x: 100, y: 30 }, { x: 150, y: 90 }, { x: 150, y: 230 }]), false, "slanted from there");
+  assert.equal(keeps([{ x: 100, y: 30 }, { x: 150, y: 30 }, { x: 150, y: 230 }],
+    { sourceConstraint: { x: 0.5, y: 1 } }), false, "away from its connection point");
+});
+
 test("a line through a shape stays only where a new one runs through as many", function()
 {
   assert.equal(keeps([{ x: 350, y: 30 }], {}, { e: [{ x: 50, y: 230 }] }), false);
