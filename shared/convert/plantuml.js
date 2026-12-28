@@ -965,8 +965,8 @@ function parseSequence(lines, partial)
     const arrow = SETTING_LINK.test(s) ? ARROW.exec(s) : null;
     // one with only a cross or a circle needs no text either (`Legend -x Api`);
     // where nothing after it can be a receiver, it is the setting's text
-    // (`title -x (draft copy)`)
-    const message = arrow != null && isMessage(arrow) && readReceiver(arrow[3]).tail != null;
+    // (`title -x (draft copy)`, `title -x : draft`)
+    const message = arrow != null && isMessage(arrow) && hasReceiver(arrow[2], readReceiver(arrow[3]));
     const skipped = message || s !== st.text ? -1 : skipSetting(lines, i, ignored);
 
     if (skipped >= 0)
@@ -1539,6 +1539,15 @@ function readReceiver(s)
 }
 
 /**
+ * Whether a message with this arrow goes somewhere: to a receiver, or to the
+ * diagram's edge, which needs no name (`->]`, `-> ?`).
+ */
+function hasReceiver(arrow, receiver)
+{
+  return receiver.tail != null && (receiver.tail[1] !== "" || /[\])]$/.test(arrow) || /^[\[?]/.test(receiver.name));
+}
+
+/**
  * One message: the arrow's ends, line and color, the receiver's ++ -- ** !!
  * and the text after `:`.
  */
@@ -1550,9 +1559,10 @@ function readMessage(m, st, idOf)
   // the receiver, then ++ (activate it), -- (deactivate the sender),
   // ** (create it), !! (destroy it), each with an optional color, or the
   // color alone (the color of the activation `autoactivate on` makes)
-  const { name, tail, text } = readReceiver(m[3]);
+  const receiver = readReceiver(m[3]);
+  const { tail, text } = receiver;
 
-  if (tail == null || (tail[1] === "" && !/[\])]$/.test(arrow) && !/^[\[?]/.test(name)))
+  if (!hasReceiver(arrow, receiver))
   {
     if (tail != null && tail[1] === "" && from !== "")
     {

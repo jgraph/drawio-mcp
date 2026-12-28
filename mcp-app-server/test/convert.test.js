@@ -1482,6 +1482,22 @@ test("a PlantUML setting of a stereotype is no message, and a message from a nam
     assert.equal(t.sequence && t.sequence.title, title, line + ": " + JSON.stringify(t.error));
   }
 
+  // nor one that isn't there, unless the arrow ends at the diagram's edge
+  for (const [line, title] of [["title -x : draft", "-x : draft"], ["title -> : v2", "-> : v2"], ["title -x", "-x"],
+    ["title ->", "->"]])
+  {
+    const t = convertPlantUml("@startuml\nA -> B : m\n" + line + "\n@enduml");
+
+    assert.equal(t.sequence && t.sequence.title, title, line + ": " + JSON.stringify(t.error));
+  }
+
+  assert.deepEqual(sequenceOf("A -> B : m", "header -x : v2", "footer -> : x").texts, ["A > B : m"]);
+  assert.deepEqual(sequenceOf("title ->] : out", "title -> ] : gone", "title -> ? : asked").texts,
+    ["title > ] : out", "title > ] : gone", "title > ] : asked"]);
+
+  // a participant of any other name still needs one
+  assert.match(convertPlantUml("@startuml\nA -> : m\n@enduml").error, /no receiver after `->`/);
+
   assert.deepEqual(sequenceOf("A -> B : m", "title -x (draft)").texts, ["A > B : m", "title > (draft) : "]);
 
   // and texts that start with a dash stay settings
