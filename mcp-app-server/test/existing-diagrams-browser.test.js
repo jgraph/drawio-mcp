@@ -305,19 +305,20 @@ inBrowser("a chat from before looks as it did when it is opened again", async fu
   {
     const d = named(name);
 
-    assert.deepEqual(drawn(await open({ xml: d.xml, routing: "libavoid", _buildId: "8b465de@2026-12-12T12:00:00.000Z" })),
+    assert.deepEqual(drawn(await open({ xml: d.xml, routing: "libavoid", _buildId: "5ecb807@2026-12-23T12:00:00.000Z" })),
       d.viewer, name);
   }
 });
 
-inBrowser("a chat with the second routing of 1.16.2 keeps it, and a new diagram doesn't show its mark", async function()
+// 1.16.2 was live for a few days only and chose between two routings for every diagram
+inBrowser("a chat of 1.16.2 is drawn as 1.16.1 drew it, and a new diagram doesn't show its mark", async function()
 {
   const d = named("lanes");
-  const kept = await open({ xml: d.xml, routing: "libavoid", _buildId: "8b2ee2c@2026-12-26T12:00:00.000Z" });
+  const chat = await open({ xml: d.xml, routing: "libavoid", _buildId: "8b2ee2c@2026-12-26T12:00:00.000Z" });
   const today = await open({ xml: marked(d.xml), routing: "libavoid", _buildId: "1234567@2027-01-15T12:00:00.000Z" });
 
-  assert.notDeepEqual(drawn(kept), d.viewer);
-  assert.deepEqual(drawn(kept), drawn(today));
+  assert.deepEqual(drawn(chat), d.viewer);
+  assert.notDeepEqual(drawn(today), d.viewer, "the two differ, or this shows nothing");
   assert.doesNotMatch(today, /edgeVersion/);
 });
 
