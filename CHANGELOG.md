@@ -1,5 +1,23 @@
 # Changelog
 
+## MCP App Server 1.16.3 (28 December 2026)
+
+- Existing diagrams keep their lines: the diagram of an old chat, and one that is sent again, is routed as before 1.16.2. The wider gap for an edge label, the better of two routings and the room for arrowheads are for newly drawn edges only, which have `edgeVersion=1` in their style; files, links and copies don't keep that mark ([#220](https://github.com/jgraph/drawio-mcp/pull/220), [#224](https://github.com/jgraph/drawio-mcp/pull/224)).
+- Lines that were routed automatically stay where they are when their diagram is routed again, as long as they fit the shapes, and new lines keep their distance to them ([#221](https://github.com/jgraph/drawio-mcp/pull/221)).
+- Where a new line turns back at its shape, such as the "No" of a decision that leads to an earlier step, its lane runs further out, so the arrowhead has room ([#216](https://github.com/jgraph/drawio-mcp/pull/216), [#219](https://github.com/jgraph/drawio-mcp/pull/219)).
+- An edge that contains the group of the shapes it connects stays where it is, so the diagram opens in draw.io ([#227](https://github.com/jgraph/drawio-mcp/pull/227)).
+- CSV: with `layout: none`, a connector no longer gets the ID of a row (`edge1`) ([#226](https://github.com/jgraph/drawio-mcp/pull/226)).
+- PlantUML: a title or another setting that starts with an arrow (`title -x (draft copy)`) stays a title, a message from `Legend` needs no text (`Legend -x Api`), and several spaces before the color of a mark after the receiver are read ([#214](https://github.com/jgraph/drawio-mcp/pull/214), [#219](https://github.com/jgraph/drawio-mcp/pull/219)).
+- The MCP Registry entry (`io.draw/mcp`) lists the tool server `@drawio/mcp` 1.15.5.
+
+## @drawio/mcp 1.15.5 (28 December 2026)
+
+- Existing diagrams keep their lines: a file or XML that is sent through a tool again is routed as before 1.15.4, with the routing core of 1.15.3. The wider gap for an edge label, the better of two routings and the room for arrowheads are for newly drawn edges only, which have `edgeVersion=1` in their style; the files and links that are written don't keep that mark ([#220](https://github.com/jgraph/drawio-mcp/pull/220), [#224](https://github.com/jgraph/drawio-mcp/pull/224)).
+- Lines that `routing: "libavoid"` has drawn stay where they are when their diagram is routed again, as long as they fit the shapes, and new lines keep their distance to them ([#221](https://github.com/jgraph/drawio-mcp/pull/221)).
+- Where a new line turns back at its shape, its lane runs further out, so the arrowhead has room ([#216](https://github.com/jgraph/drawio-mcp/pull/216), [#219](https://github.com/jgraph/drawio-mcp/pull/219)).
+- `routing: "libavoid"` runs beside the other tool calls and ends after 50 seconds; the diagram then keeps its edges as written, and the result says so ([#224](https://github.com/jgraph/drawio-mcp/pull/224)).
+- An edge that contains the group of the shapes it connects stays where it is, so the diagram opens in draw.io ([#227](https://github.com/jgraph/drawio-mcp/pull/227)).
+
 ## MCP App Server 1.16.2 (26 December 2026)
 
 - Lines that are routed automatically come out clearer: a diagram is routed twice, as before and with a connection point of its own for each open line end, and the second routing is taken only where it is better in something (crossings, lines on top of each other, covered labels, bends) and worse in nothing ([#203](https://github.com/jgraph/drawio-mcp/pull/203)).
