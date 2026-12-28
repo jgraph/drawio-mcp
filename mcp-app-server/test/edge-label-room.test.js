@@ -75,6 +75,27 @@ test("create_diagram leaves room for the labels between shapes the model placed"
   assert.match(styleOf(sent, "declined"), /verticalAlign=bottom;/);
 });
 
+test("a change made from the XML sent last leaves the shapes where they were shown", async function()
+{
+  // As the reference has it: the earlier edges keep their mark, new ones get it
+  const changed = payment.replace("</root>", cell("mail", "Mail senden", "role=step;", 230, 520, 140, 60) +
+    edge("next", "", "ship", "mail") + "</root>");
+
+  async function placesOf(xml)
+  {
+    const result = await client.callTool({ name: "create_diagram", arguments: { xml: xml } });
+    const shown = JSON.parse(result.content[0].text).xml;
+
+    return ["retry", "ok", "cancel", "ship"].map(function(id) { return geometry(shown, id); });
+  }
+
+  const before = await placesOf(payment);
+
+  assert.deepEqual(await placesOf(changed), before);
+  // One earlier edge without its mark, and the gaps would close again
+  assert.notDeepEqual(await placesOf(changed.replace("edgeVersion=1;", "")), before);
+});
+
 test("with postLayout elk the viewer gets the sizes the model declared", async function()
 {
   // The viewer's ELK pass places the shapes and keeps their sizes, so the
