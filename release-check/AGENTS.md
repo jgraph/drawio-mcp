@@ -1,0 +1,75 @@
+# Release check: existing diagrams
+
+Draws a fixed set of diagrams with the last release and with this checkout, and fails when one comes out differently. The rule it enforces is in the repository's `AGENTS.md`, "Existing diagrams keep their routes". No dependencies; Node 22 or newer.
+
+```bash
+node release-check/check.mjs tool-server   # @drawio/mcp on npm against this checkout, about a minute
+node release-check/check.mjs app-server    # the commit mcp.draw.io runs against this checkout, five to eight minutes
+node release-check/check.mjs image         # the same against the commit of jgraph/drawio-mcp:latest
+node release-check/check.mjs core <file>   # draw.io's current libavoid-routing.js against another one
+cd release-check && npm test               # the tests of the check itself
+```
+
+`app-server` and `image` need `npm ci` in `mcp-app-server/`, the whole git history, and Chrome, Edge or Chromium (`CHROME_PATH`). All need the network.
+
+Exit code 0: every diagram was drawn by both and is alike. 1: some differ, or one side couldn't draw them. 2: it could not be checked (no browser, no network, no history). Only 0 lets a release go on.
+
+## Where it runs
+
+| Where | What stops |
+|---|---|
+| `prepublishOnly` in `mcp-tool-server/package.json` | `npm publish`, by hand and in `publish-tool-server.yml`, also its dry run |
+| `[build]` in `mcp-app-server/wrangler.toml` | `wrangler deploy` to production, by hand and in `deploy-app-server.yml` (not staging, not `wrangler dev`, not a rollback) |
+| `deploy-app-server.yml`, job `check` | the whole run, before staging |
+| `publish-app-server-image.yml` | the image, before it is built |
+| `test.yml`, job "Existing diagrams" | nothing by itself: it shows a pull request that changes one long before the release |
+
+## What is compared
+
+Each section of the report is one way a diagram comes through (`lib/sections.js`):
+
+- **Tool server:** saved as it is; routed with draw.io's current core and with the core in the package; laid out with ELK; a routed file saved again and routed again; diagrams whose edges have a released `edgeVersion`, routed.
+- **App server:** the results of `create_diagram`, plain, with `routing`, with `postLayout: "elk"`, for text and for edges with a released `edgeVersion`; a result of the last release routed by the viewer, without and with its routes, and with those edges; chats opened, each in a page of its own as the hosted server ships it: of each kind of result every 20th, another part of the set for each, and all recorded and text ones. A diagram in an `<mxfile>` is opened as its first page, since the viewer takes only an `<mxGraphModel>`.
+
+What counts is every cell with its box, points, style, label, parent and order (`lib/compare.js`) and, in the viewer, where each cell is painted. How the XML is written doesn't count: the order of attributes and style keys, `1.0` or `1`, white space between tags. The order of a style does where it decides (a named style after a key, a `;` at the start), and so does XML that only one side writes well-formed. A key of a result that the last release didn't have is no difference by itself, but the chat is then opened with today's result as well, also outside the part above (up to 40 of each kind, from all over the set).
+
+There is no tolerance, not even a pixel: a line that moves a little here moves a lot in another diagram. A diagram that one side can't draw, an empty section and an option that does nothing fail the check too, and so does a server that saves a diagram without the routing or the layout it was asked for.
+
+Both sides get the same files of draw.io, the same fonts (web fonts are blocked) and a slowed clock, since a time limit in `shared/route-choice.js` would otherwise decide by the load of the machine. When the same code still comes out differently, find what else depends on time or order; don't add a tolerance.
+
+## The set
+
+`diagrams.json.br` is Brotli-compressed JSON, 1,338 entries, `{ name, xml }` or `{ name, source }`. The kind is the part of the name before the colon:
+
+| Kind | Number | From |
+|---|---|---|
+| `diagram` | 463 | [jgraph/drawio-diagrams](https://github.com/jgraph/drawio-diagrams), commit `844e04e1` |
+| `template` | 116 | [jgraph/drawio](https://github.com/jgraph/drawio) v33.0.9, commit `cdf72adc`, `src/main/webapp/templates` |
+| `written` | 690 | generated from seeds: what a model writes, with labels, containers, fixed ends and waypoints |
+| `recorded` | 30 | `mcp-tool-server/test/fixtures/existing-diagrams.json` |
+| `text` | 39 | Mermaid (35 types), PlantUML and CSV, as a chat holds them |
+
+`NOTICE` has their license. The files are unchanged but for their encoding: pages that were compressed are stored as plain XML. `lib/diagrams.js` pins the SHA-256 and the number of each kind, so a set that lost something is refused. Diagrams may be added, with new pins in the same commit; never remove or change one because it fails.
+
+## When it fails
+
+1. `--report <folder>` writes both versions of every diagram that differs, as `.drawio` files with their names in the report.
+2. `--before <release>` and `--after <release>` (a version of `@drawio/mcp`, or a commit for the app server) find the release or commit that brought it. Such a run never exits with 0, so it can't stand in for the check.
+3. Fix it, or put it behind a new `edgeVersion`. That it looks better is no reason to let it pass.
+
+`baseline.json` is for two cases only. The first is a release that takes back one which broke the rule. It has to differ from what is live, so it is compared with the release before the bad one:
+
+```json
+{ "tool-server": { "1.15.4": { "compareWith": "1.15.3", "why": "1.15.4 routed 424 existing diagrams differently" } } }
+```
+
+The key is the release that is live (a version, or a commit for `app-server` and `image`), so the entry has no effect any more once the repair is out. The hosted server names a commit with `-dirty` when it was deployed from a tree with uncommitted changes; the entry then says which commit to compare with.
+
+The second is a hosted server that doesn't answer, so nobody knows by asking which commit it runs, and the release that repairs it would be stopped. The key is then `"unreachable"` under `app-server`, `compareWith` the last commit deployed, `why` what is down. It has no effect while the server answers; take it out once it does.
+
+## What it can't see
+
+- **draw.io's own releases.** Both servers load the routing core, ELK and the viewer from draw.io's CDN, so a draw.io release changes them without a release here, and here both sides get the new files. `core <file>` compares a new routing core before that; it belongs before the draw.io release that ships it.
+- **What isn't in the sections above:** `create_semantic_diagram`, the `open_drawio_*` tools (they open the editor, which draws the diagram itself), `set_page`, and the viewer's own buttons, such as its layout toggle. The tests of both servers cover those.
+- Diagrams unlike those in the set. When a report of a changed diagram comes in that the check let through, add that diagram.
+- `npm publish --ignore-scripts` and edits of `wrangler.toml` on the machine that deploys. Neither is a way to release.

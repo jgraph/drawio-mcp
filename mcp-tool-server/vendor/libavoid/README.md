@@ -77,9 +77,15 @@ LIBAVOID_PATH=<drawio-dev>/src/main/webapp/js/libavoid-js \
   node --test test/existing-diagrams-browser.test.js
 ```
 
-The recorded diagrams are few, so also route some hundred others with the old
-and the new core and compare the results. If one differs, don't take
-the core over and don't record the fixture again: the change needs an option
+The recorded diagrams are few, so also compare the core that is on the CDN now
+with the new one over the 1,299 diagrams of the fixed set, 579 of them real:
+
+```sh
+# in the repository's root, about a minute; exits with 0 only without a difference
+node release-check/check.mjs core <drawio-dev>/src/main/webapp/js/libavoid-js/libavoid-routing.js
+```
+
+If one differs, don't take the core over and don't record the fixture again: the change needs an option
 in drawio-dev first, before the draw.io release that ships it, since both
 servers load the released core from the CDN without a release here. Without
 `LIBAVOID_PATH` the browser test checks the core that is on the CDN.

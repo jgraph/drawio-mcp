@@ -13,6 +13,7 @@
     "start": "node src/index.js",
     "prestart": "npm run copy-shared",
     "prepack": "npm run copy-shared && cp ../LICENSE LICENSE",
+    "prepublishOnly": "node ../release-check/check.mjs tool-server",
     "postinstall": "node src/postinstall.js",
     "test": "node --test"
   },

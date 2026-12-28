@@ -24,6 +24,9 @@ name: Deploy App Server
 #                            Routes > Write on draw.io, for the routes in
 #                            wrangler.toml
 #
+# A version that draws an existing diagram differently from the live one is not
+# deployed (release-check/).
+#
 # A production deploy that fails its smoke test is rolled back by the run, to
 # the version before or, where the traffic was split, to the same split. By
 # hand: `npx wrangler rollback --env ""` or in the Cloudflare dashboard
@@ -109,6 +112,7 @@ jobs:
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0 # to compare existing diagrams with the live commit
           persist-credentials: false
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -130,6 +134,11 @@ jobs:
       - name: Test
         working-directory: mcp-app-server
         run: npm test
+
+      # Before staging already. The production deploy runs it once more, as
+      # the [build] command in wrangler.toml, against what is live by then.
+      - name: Check that existing diagrams are drawn as by the live version
+        run: node release-check/check.mjs app-server
 
   staging:
     name: Staging
@@ -209,7 +218,7 @@ jobs:
     needs: [check, staging]
     if: inputs.production
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 40
     environment:
       name: production
       url: ${{ env.PRODUCTION_URL }}

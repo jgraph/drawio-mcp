@@ -4,7 +4,9 @@ name: Publish App Server Image
 # it to Docker Hub as jgraph/drawio-mcp, tagged with the version from
 # mcp-app-server/package.json and `latest`. Manual, like the tool server's npm
 # publish: bump and commit the version first, then run this workflow. A tag
-# that already exists on Docker Hub fails the run before anything is built.
+# that already exists on Docker Hub fails the run before anything is built, and
+# so does an existing diagram that is drawn differently from the image that is
+# `latest` now (release-check/).
 #
 # One-time setup: the repository secrets DOCKERHUB_USER and DOCKERHUB_TOKEN —
 # the same pair jgraph/docker-drawio uses — holding a Docker Hub account with
@@ -35,6 +37,12 @@ jobs:
 
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0 # to compare existing diagrams with the last image's commit
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
 
       - name: Check the version is new
         id: version
@@ -48,6 +56,11 @@ jobs:
           fi
 
           echo "Publishing $IMAGE:$version"
+
+      - name: Check that existing diagrams are drawn as by the last image
+        run: |
+          npm ci --prefix mcp-app-server
+          node release-check/check.mjs image
 
       - uses: docker/setup-qemu-action@v4
 

@@ -371,6 +371,8 @@ npm run dev:worker     # Wrangler local dev (port 8787)
 npm run deploy         # Build + deploy to Cloudflare Workers
 ```
 
+Every deploy to production, `npm run deploy` and `npx wrangler deploy --env ""` by hand among them, first compares existing diagrams with the commit that is live (`[build]` in `wrangler.toml` runs [`../release-check/check.mjs app-server`](../release-check/AGENTS.md)) and ends when one is drawn differently. It needs Chrome, Edge or Chromium (`CHROME_PATH`), the network, the repository's whole history and five to eight minutes. Staging deploys and `wrangler rollback` go without it.
+
 ## Docker
 
 `Dockerfile` packages the Node.js entry. It must be built from the **repository root** (`docker build -f mcp-app-server/Dockerfile -t drawio-mcp-app .`) because `src/index.js` reads `../../shared/*.md` and `../../shape-search/search-index.json` at startup and `src/shared.js` imports `../../shared/*.js` — a build context of just this directory cannot see them. The root `.dockerignore` trims the context to what the `COPY` lines need (no `node_modules`, `.git`, `public/`, or the other packages). `wrangler` is a devDependency and is left out of the image (`npm ci --omit=dev`). The Node entry binds to `LISTEN` (default `127.0.0.1`); the image sets `LISTEN=0.0.0.0` so `-p` works, and the docs recommend `-p 127.0.0.1:3001:3001` (a plain `-p 3001:3001` publishes on every host interface, past ufw and firewalld). `ALLOWED_HOSTS` turns on the SDK's Host header check — deliberately not implied by a loopback bind, since tunnels (cloudflared, Tailscale Funnel) connect to localhost but forward their public Host. The token, the Origin check and the banner are in [Access control (Node entry)](#access-control-node-entry).

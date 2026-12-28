@@ -44,8 +44,12 @@ enabled = false
 [vars]
 OPENAI_APPS_CHALLENGE = "1RMejSOHTziuX6-KVs-f0s2jd-Gqdb52E4PACeZ4Res"
 
+# wrangler runs this before each deploy, so also before one by hand. The check
+# of existing diagrams against the live version comes first, and ends the
+# deploy when one is drawn differently (../release-check/AGENTS.md). Staging
+# goes without it, `wrangler rollback` builds nothing.
 [build]
-command = "node src/build-html.js"
+command = "node ../release-check/check.mjs app-server && node src/build-html.js"
 
 # Static assets (directory listing in the connectors-directory carousel).
 # Requests matching a file under public/ are served directly; everything
@@ -73,6 +77,7 @@ name = "drawio-mcp-app-staging"
 # deploy would claim production's mcp.draw.io routes and steal traffic.
 routes = []
 workers_dev = true
+build = { command = "node src/build-html.js" }
 # Unlike logpush and observability, these aren't inherited.
 tail_consumers = []
 streaming_tail_consumers = []

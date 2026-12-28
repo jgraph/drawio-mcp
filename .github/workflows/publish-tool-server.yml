@@ -66,6 +66,10 @@ jobs:
 
           echo "Publishing @drawio/mcp@$version"
 
+      # prepublishOnly first compares existing diagrams with the @drawio/mcp
+      # that is on npm now, and one that is drawn differently ends the publish
+      # (release-check/); the dry run does the same.
+      #
       # prepack runs copy-shared, so the shared references and helpers land in
       # src/ before the tarball is built (see mcp-tool-server/AGENTS.md).
       - name: Publish
