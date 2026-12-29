@@ -3,7 +3,7 @@
 Has the last release generate a fixed set of diagrams, opens what came out with that release and with this checkout, and fails when one is drawn differently. The rule it enforces is in the repository's `AGENTS.md`, "Diagrams that were output keep their drawing": how a new diagram is generated may change, one that was output stays. So what this checkout would generate from the same input is never compared. No dependencies; Node 22 or newer.
 
 ```bash
-node release-check/check.mjs tool-server   # @drawio/mcp on npm against this checkout, about a minute
+node release-check/check.mjs tool-server   # @drawio/mcp on npm against this checkout, about three minutes
 node release-check/check.mjs app-server    # the commit mcp.draw.io runs against this checkout, five to eight minutes
 node release-check/check.mjs image         # the same against the commit of jgraph/drawio-mcp:latest
 node release-check/check.mjs core <file>   # draw.io's current libavoid-routing.js against another one
