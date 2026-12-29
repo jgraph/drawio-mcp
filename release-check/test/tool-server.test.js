@@ -59,7 +59,9 @@ const DIAGRAMS = [1, 2, 3].map(function(i)
 const BEFORE = `return xml.includes("made=1") ? xml : xml.replace("a=1", "a=1;made=1");`;
 
 // The sections that route the last release's files again
-const AGAIN = ["a routed file whose lines stay, routed again", "a file drawn with edgeVersion=1 whose lines stay, routed again"];
+const OWN_CORE = " with the core in the package";
+const AGAIN = ["a routed file whose lines stay, routed again", "a routed file whose lines stay, routed again" + OWN_CORE,
+  "a file drawn with edgeVersion=1 whose lines stay, routed again", "a file drawn with edgeVersion=1 whose lines stay, routed again" + OWN_CORE];
 
 // Gives the first line of a diagram that has no waypoints one, as routing does
 function via(x)
@@ -105,7 +107,7 @@ test("a release that saves everything as the last one did passes", async functio
 
   assert.deepEqual(failing(verdict), []);
   assert.equal(verdict.passed, true);
-  assert.equal(verdict.sections.length, 6);
+  assert.equal(verdict.sections.length, 8);
 });
 
 test("one that generates new diagrams differently, and leaves those that were output, passes", async function(t)
@@ -114,7 +116,7 @@ test("one that generates new diagrams differently, and leaves those that were ou
 
   assert.deepEqual(failing(verdict), []);
   assert.equal(verdict.passed, true);
-  assert.deepEqual(verdict.sections.map(function(s) { return s.compared; }), [3, 3, 3, 3, 3, 3]);
+  assert.deepEqual(verdict.sections.map(function(s) { return s.compared; }), [3, 3, 3, 3, 3, 3, 3, 3]);
 });
 
 test("one that changes only diagrams that were output fails", async function(t)
@@ -122,7 +124,7 @@ test("one that changes only diagrams that were output fails", async function(t)
   const verdict = await verdictOf(t, `return xml.includes("made=1") ? xml.replace('width="80"', 'width="81"') : xml;`);
 
   assert.equal(verdict.different, 3);
-  assert.equal(failing(verdict).length, 6);
+  assert.equal(failing(verdict).length, 8);
 });
 
 test("a line the last release draws anew when asked again may get another route, one it leaves may not", async function(t)
@@ -203,7 +205,7 @@ test("a shape that moves, in one diagram of the set, fails it", async function(t
 
   assert.equal(verdict.passed, false);
   assert.equal(verdict.different, 1);
-  assert.equal(failing(verdict).length, 6);
+  assert.equal(failing(verdict).length, 8);
 });
 
 test("a routed line that is drawn differently when it is routed again fails it, only there", async function(t)
@@ -220,7 +222,7 @@ test("a file that was drawn with a released edgeVersion is compared too", async 
 {
   const verdict = await verdictOf(t, `return xml.replace("edgeVersion=1;", "edgeVersion=1;b=1;");`);
 
-  assert.deepEqual(failing(verdict), ["a file drawn with edgeVersion=1, saved again", AGAIN[1]]);
+  assert.deepEqual(failing(verdict), ["a file drawn with edgeVersion=1, saved again", AGAIN[2], AGAIN[3]]);
 });
 
 test("a line that was drawn with a released edgeVersion and stays when it is routed again has to go on staying", async function(t)
@@ -229,7 +231,18 @@ test("a line that was drawn with a released edgeVersion and stays when it is rou
 
   assert.equal(verdict.passed, false);
   assert.equal(verdict.different, 3);
-  assert.deepEqual(failing(verdict), [AGAIN[1]]);
+  assert.deepEqual(failing(verdict), [AGAIN[2], AGAIN[3]]);
+});
+
+test("another core in the package that moves lines which stay fails it, though draw.io's core is what both use otherwise", async function(t)
+{
+  // A tool server that can't reach draw.io's CDN routes with the core in its package
+  const verdict = await verdictOf(t, `const { ROUTING_CORE } = await import("./cdn-cache.js");
+    return (args.routing != null && /[\\\\/]after[\\\\/]vendor[\\\\/]libavoid[\\\\/]/.test(ROUTING_CORE.url)) ? xml${via(7)} : xml;`);
+
+  assert.equal(verdict.passed, false);
+  assert.equal(verdict.different, 3);
+  assert.deepEqual(failing(verdict), AGAIN.filter(function(title) { return title.endsWith(OWN_CORE); }));
 });
 
 test("a release that fails, ends, or leaves out the routing or its core doesn't pass", async function(t)
