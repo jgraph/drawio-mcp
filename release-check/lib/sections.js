@@ -198,6 +198,11 @@ export async function toolServerSections(dirs, files, diagrams, workers, cache)
     const marked = await outputs(sides.before, markedJobs(drawn, number, { routing: "libavoid" }), workers);
 
     sections.push({ title: "a file drawn with edgeVersion=" + number + ", saved again", ...await both(sides, madeOf(marked, asIs, { options: {} }), workers) });
+
+    // Their lines can have what only new edges get, which the routed files above don't
+    const markedAgain = madeOf(marked, asIs, { options: { routing: "libavoid" } });
+
+    sections.push({ title: "a file drawn with edgeVersion=" + number + " whose lines stay, routed again", ...routedAgain(await both(sides, markedAgain, workers), markedAgain) });
   }
 
   return sections.map(function(section) { return { compare: compareAll, ...section }; });
