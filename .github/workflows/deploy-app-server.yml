@@ -41,6 +41,10 @@ name: Deploy App Server
 on:
   workflow_dispatch:
     inputs:
+      commit:
+        description: "The reviewed commit to release, in full; the run ends where main is another one by now"
+        type: string
+        required: true
       production:
         description: "After staging, deploy to production too (waits for approval)"
         type: boolean
@@ -77,6 +81,17 @@ jobs:
         run: |
           echo "::error::Run this workflow from main, not from $GITHUB_REF_NAME."
           exit 1
+
+      # A run takes main as it is when it starts, which may hold more by then
+      # than the final review has seen (Release Cycle in AGENTS.md).
+      - name: Only the reviewed commit
+        env:
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          if [ "$COMMIT" != "$GITHUB_SHA" ]; then
+            echo "::error::This run is at $GITHUB_SHA, not at the reviewed commit it was started for (input commit, all 40 characters): nothing was released."
+            exit 1
+          fi
 
       # GitHub creates an environment a job names but the repository lacks,
       # open to every branch, so its limit is read before any job names it.

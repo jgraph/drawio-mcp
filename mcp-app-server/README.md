@@ -409,7 +409,7 @@ DRAWIO_BASE_URL=https://drawio.example.com/ npm run deploy
 
 ### The hosted server
 
-`mcp.draw.io` is deployed by the workflow [Deploy App Server](../.github/workflows/deploy-app-server.yml), by hand and from `main` only: to staging with a smoke test and, with `production` ticked, to production after an approval. Its header lists the GitHub environments and secrets it needs.
+`mcp.draw.io` is deployed by the workflow [Deploy App Server](../.github/workflows/deploy-app-server.yml), by hand and from `main` only, while `main` is the reviewed commit given as `commit`: to staging with a smoke test and, with `production` ticked, to production after an approval. Its header lists the GitHub environments and secrets it needs.
 
 ### Local development with Wrangler
 
@@ -442,10 +442,10 @@ echo "draw.io. IN TXT \"v=MCPv1; k=ed25519; p=$($OPENSSL pkey -in ~/.drawio-mcp-
 
 Add the printed TXT record on the **apex** of `draw.io` (record name `@` in Cloudflare DNS — not under a selector like `_mcp-auth`, which the registry will not see). Keep the key file for future publishes, and keep it outside the repository; losing it only means generating a new key and replacing the TXT record (remove the stale record — leftovers are tried first and break verification).
 
-**Publish / update** — bump `version` in `server.json` first (kept in lockstep with `package.json`) and push it to `main`, then run the workflow [Publish to MCP Registry](../.github/workflows/publish-mcp-registry.yml):
+**Publish / update** — bump `version` in `server.json` first (kept in lockstep with `package.json`) and bring it to `main` through a pull request ([how](../docs/release.md#bringing-the-version-bump-to-main)), then run the workflow [Publish to MCP Registry](../.github/workflows/publish-mcp-registry.yml):
 
 ```bash
-gh workflow run publish-mcp-registry.yml --ref main   # -f dry_run=true checks without publishing
+gh workflow run publish-mcp-registry.yml --ref main -f commit=<sha>   # the reviewed commit, in full; -f dry_run=true checks without publishing
 ```
 
 It checks the versions, npm's `mcpName` and `server.json` before it publishes. It reads the key from the secret `MCP_REGISTRY_PRIVATE_KEY` of the GitHub environment `mcp-registry`. Set both up once: create the environment (Settings > Environments) with its deployment branches limited to `main`, then store the key there, not as a repository secret:
