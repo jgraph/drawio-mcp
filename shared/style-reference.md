@@ -438,6 +438,17 @@ From version 32.3.1 onwards, `flowLayout`, `treeLayout` and `organicLayout` run 
 | `treeLevelDistance` | number | `30` | `treeLayout`: gap between levels and between siblings (minimum `20`) |
 | `parentPadding` | number | `20` | `flowLayout`, `treeLayout`, `organicLayout`: gap between the container border (below its title) and its children |
 
+**Pinned children:** Keys on a child that set how it follows its container when the container is resized, for example to keep a title at the top at full width. No layout is involved, so moving the container leaves the children in place.
+
+From version 33.0.2 onwards:
+
+| Property | Values | Default | Description |
+|---|---|---|---|
+| `pinX` | `left`, `right`, `both`, `center`, `scale` | — | On a child: `left` and `right` keep the distance to that edge and the width, `both` keeps the distances to both edges (the width follows the container), `center` keeps the offset from the center and the width, `scale` scales the position and the width. Without the key, the child scales with the container, subject to `movable` and `resizable` |
+| `pinY` | `top`, `bottom`, `both`, `center`, `scale` | — | Same as `pinX` for the vertical position and the height |
+
+On an axis with a pin, the pin takes priority over `movable=0` and `resizable=0`, e.g. `movable=0;resizable=0;pinX=both;pinY=top;` for a title that users can't drag but that follows the width of its container. Pins only apply where the children are resized with the container: not in swimlanes, tables, containers with `recursiveResize=0` or a `childLayout`, or rotated containers. Children with `locked=1` or a rotation that is not a multiple of 180° ignore their pins.
+
 ### 4.8 Image Properties
 
 | Property | Values | Default | Description |
