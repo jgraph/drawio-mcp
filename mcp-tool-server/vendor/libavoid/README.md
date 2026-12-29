@@ -63,8 +63,9 @@ cp package/LICENSE              vendor/libavoid/LICENSE
 drawio-dev (`cp ../drawio-dev/src/main/webapp/js/libavoid-js/libavoid-routing.js
 vendor/libavoid/`).
 
-**An update never changes an existing diagram** (the repository's `AGENTS.md`,
-"Existing diagrams keep their routes"). What is new in the core has to be
+**An update never changes a diagram that was output** (the repository's
+`AGENTS.md`, "Diagrams that were output keep their drawing"): the app server's
+viewer routes old chats with this core each time they are opened. What is new in the core has to be
 behind an option of `computeRoutes` that is off by default; the passes here
 switch it on only for edges with a new number of `edgeVersion`. So before the
 copy is committed, run with the new core:

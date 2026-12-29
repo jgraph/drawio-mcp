@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { compareXml, pages } from "../lib/compare.js";
+import { compareXml, pages, redrawnLines } from "../lib/compare.js";
 
 function model(cells)
 {
@@ -46,6 +46,55 @@ test("whatever is drawn differently is found, with its cell", function()
   assert.deepEqual(what(model(B + A + E)), ["order the page"]);
   assert.deepEqual(what("<mxfile><diagram>" + XML + "</diagram><diagram>" + XML + "</diagram></mxfile>"), ["pages "]);
   assert.deepEqual(what(""), ["XML the diagram", "missing 0", "missing 1", "missing a", "missing b", "missing e"], "nothing left");
+});
+
+test("of a line that is drawn anew only the route may differ", function()
+{
+  const before = XML.replace('<mxPoint x="200" y="30"/>', '<mxPoint x="210" y="30"/>');
+  const anew = redrawnLines(XML, before).redrawn;
+  const whatAnew = function(after, from = before) { return compareXml(from, after, anew).map(function(d) { return d.what + " " + d.cell; }); };
+  const styled = function(xml, entries) { return xml.replace("edgeStyle=orthogonalEdgeStyle;", "edgeStyle=orthogonalEdgeStyle;" + entries); };
+  const open = function(x) { return before.replace(' target="b"', "").replace("</Array>", '</Array><mxPoint x="' + x + '" y="9" as="targetPoint"/>'); };
+
+  assert.deepEqual(Array.from(anew), ["0 e"]);
+
+  for (const [name, after] of Object.entries({
+    "other waypoints": before.replace('x="210"', 'x="220"'),
+    "one waypoint more": before.replace("</Array>", '<mxPoint x="230" y="30"/></Array>'),
+    "no waypoints": before.replace(/<Array.*<\/Array>/, ""),
+    "room for the arrowhead": styled(before, "jettySize=30;"),
+    "a connection point at an end that had none": styled(before, "exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;"),
+    "where a connected end was last": before.replace("</Array>", '</Array><mxPoint x="9" y="9" as="targetPoint"/>')
+  }))
+  {
+    assert.deepEqual(whatAnew(after), [], name);
+  }
+
+  for (const [name, after, expected] of [
+    ["label", before.replace('value="to"', 'value=""'), "cell e"],
+    ["place of the label", before.replace('relative="1"', 'relative="1" x="0.5"'), "line e"],
+    ["other end", before.replace('target="b"', 'target="a"'), "cell e"],
+    ["parent", before.replace(/(id="e".*?parent=)"1"/, '$1"a"'), "cell e"],
+    ["arrowhead", styled(before, "endArrow=none;"), "style e"],
+    ["color, with another route", styled(before.replace('x="210"', 'x="220"'), "strokeColor=#FF0000;"), "style e"],
+    ["order", before.replace(E.replace('x="200" y="30"', 'x="210" y="30"'), "").replace(A, E + A), "order the page"]
+  ])
+  {
+    assert.deepEqual(whatAnew(after), [expected], name);
+  }
+
+  assert.deepEqual(whatAnew(styled(before, "exitX=0;exitY=0.5;"), styled(before, "exitX=1;exitY=0.5;")), ["style e"], "a fixed connection point");
+  assert.deepEqual(whatAnew(open(8), open(7)), ["line e"], "an end at no shape");
+
+  // A name after a key, where the order counts
+  assert.deepEqual(whatAnew(styled(before, "jettySize=30;named;"), styled(before, "jettySize=auto;named;")), []);
+  assert.deepEqual(whatAnew(styled(before, "named;jettySize=30;a=1;"), styled(before, "a=1;named;")), ["style e"]);
+});
+
+test("a line is drawn anew when its route is another one, not when only its look is", function()
+{
+  assert.deepEqual(redrawnLines(XML, XML.replace("edgeStyle=", "endArrow=none;edgeStyle=")), { redrawn: new Set(), left: 1 });
+  assert.deepEqual(redrawnLines(XML, XML.replace('y="30"', 'y="31"')), { redrawn: new Set(["0 e"]), left: 0 });
 });
 
 test("a difference on another page and in an object's cell is found", function()

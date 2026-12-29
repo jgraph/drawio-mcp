@@ -334,11 +334,87 @@ function shown(facts, keys)
 }
 
 /**
+ * Whether a fact of a line says only which way it runs between its ends:
+ * waypoints, the length of its first piece (jettySize), the connection point
+ * at an end that had none, and where a connected end was last. A fixed
+ * connection point and an end at no shape are the author's.
+ *
+ * @param {string} key
+ * @param {Map<string, string>} line - the facts of the line
+ */
+function isRoute(key, line)
+{
+  const [, exit] = /^style (exit|entry)(X|Y|Dx|Dy|Perimeter)$/.exec(key) ?? [];
+  const [, end] = /^geometry (source|target)Point( |$)/.exec(key) ?? [];
+
+  return /^geometry points( |$)/.test(key) || /^style (jettySize|sourceJettySize|targetJettySize)$/.test(key) ||
+    (exit != null && !line.has("style " + exit + "X") && !line.has("style " + exit + "Y")) ||
+    (end != null && line.has(end));
+}
+
+/** The facts of a line without its route, as isRoute has it for the line before. */
+function withoutRoute(facts, line)
+{
+  const rest = new Map(Array.from(facts).filter(function([key]) { return !isRoute(key, line); }));
+
+  if (rest.has("style as written"))
+  {
+    rest.set("style as written", rest.get("style as written").split(";").filter(function(entry)
+    {
+      return !isRoute("style " + entry.split("=")[0].trim(), line);
+    }).join(";"));
+  }
+
+  return rest;
+}
+
+/**
+ * The lines of a diagram that a release drew anew: those whose route isn't as
+ * it was in the XML the release got.
+ *
+ * @param {string} given - the XML it got
+ * @param {string} made - what it made of it
+ * @returns {{redrawn: Set<string>, left: number}} the page and ID of each (for compareXml), and how many lines it left
+ */
+export function redrawnLines(given, made)
+{
+  const a = pages(given);
+  const b = pages(made);
+  const redrawn = new Set();
+  let left = 0;
+
+  a.forEach(function(page, i)
+  {
+    for (const [id, facts] of page.cells)
+    {
+      const other = b[i]?.cells.get(id);
+
+      if (facts.get("edge") !== "1" || other == null)
+      {
+        continue;
+      }
+
+      if (differing(facts, other).some(function(key) { return isRoute(key, facts); }))
+      {
+        redrawn.add(i + " " + id);
+      }
+      else
+      {
+        left++;
+      }
+    }
+  });
+
+  return { redrawn: redrawn, left: left };
+}
+
+/**
  * @param {string} before - the XML of the last release
  * @param {string} after - the XML of what would be released
+ * @param {Set<string>} [anew] - lines that may take another route, and differ in nothing else (redrawnLines)
  * @returns {Array<{cell: string, what: string, before: string, after: string}>} empty when both are drawn alike
  */
-export function compareXml(before, after)
+export function compareXml(before, after, anew = new Set())
 {
   if (before === after)
   {
@@ -372,14 +448,19 @@ export function compareXml(before, after)
 
     for (const id of new Set([...a[i].order, ...b[i].order]))
     {
-      const from = a[i].cells.get(id);
-      const to = b[i].cells.get(id);
+      let from = a[i].cells.get(id);
+      let to = b[i].cells.get(id);
 
       if (from == null || to == null)
       {
         found.push({ cell: where + id, what: (to == null) ? "missing" : "new", before: (from == null) ? "none" : "there",
           after: (to == null) ? "none" : "there" });
         continue;
+      }
+
+      if (anew.has(i + " " + id))
+      {
+        [from, to] = [withoutRoute(from, from), withoutRoute(to, from)];
       }
 
       const keys = differing(from, to);
@@ -395,10 +476,12 @@ export function compareXml(before, after)
     }
 
     // Which cell is drawn over which
-    if (a[i].order.length === b[i].order.length && a[i].order.join("\n") !== b[i].order.join("\n") &&
-      a[i].order.every(function(id) { return b[i].cells.has(id); }))
+    const [order, orderAfter] = [a[i].order, b[i].order];
+
+    if (order.length === orderAfter.length && order.join("\n") !== orderAfter.join("\n") &&
+      order.every(function(id) { return b[i].cells.has(id); }))
     {
-      found.push({ cell: where + "the page", what: "order", before: a[i].order.join(",").slice(0, 200), after: b[i].order.join(",").slice(0, 200) });
+      found.push({ cell: where + "the page", what: "order", before: order.join(",").slice(0, 200), after: orderAfter.join(",").slice(0, 200) });
     }
   }
 

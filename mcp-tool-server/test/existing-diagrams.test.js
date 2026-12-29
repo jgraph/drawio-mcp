@@ -8,17 +8,18 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { drawn } from "./fixtures/drawn.js";
 
-// A change to the routing never changes a diagram that exists (the
-// repository's AGENTS.md, "Existing diagrams keep their routes"). The fixture
-// holds diagrams without edgeVersion in their edges and where their shapes,
-// waypoints and connection points were on 12 December 2026 (8b465de), before
-// labels got room, routings were chosen between and arrowheads got room. A
-// change that makes one of these tests fail changes diagrams people have: put
-// it behind a new number of edgeVersion (shared/edge-version.js), and never
-// record the fixture again to fit it. An update of the vendored routing core
-// has to pass them as well.
+// A diagram that was output keeps its drawing (the repository's AGENTS.md,
+// "Diagrams that were output keep their drawing"); how a new one is generated
+// may change. output-diagrams.json holds the files that @drawio/mcp 1.14.0
+// saved, plain and routed, and existing-diagrams.json what they were drawn from
+// and where their shapes, waypoints and connection points were on 12 December
+// 2026 (8b465de). Opened and saved again, those files come out as they are. A
+// change that makes one of these tests fail changes diagrams people have: never
+// record a fixture again to fit it. An update of the vendored routing core has
+// to pass them as well.
 
 const fixture = JSON.parse(readFileSync(new URL("fixtures/existing-diagrams.json", import.meta.url), "utf-8"));
+const outputs = JSON.parse(readFileSync(new URL("fixtures/output-diagrams.json", import.meta.url), "utf-8")).diagrams;
 
 // The vendored routing core, not the one of the last draw.io release
 const VENDORED = "data:text/javascript," + encodeURIComponent("import { ROUTING_CORE } from " +
@@ -69,18 +70,20 @@ test("the diagrams of the fixture have no version of their edges", function()
 {
   assert.ok(fixture.diagrams.length >= 30);
   fixture.diagrams.forEach(function(d) { assert.doesNotMatch(d.xml, /edgeVersion/, d.name); });
+  assert.deepEqual(outputs.map(function(d) { return d.name; }), fixture.diagrams.map(function(d) { return d.name; }));
 });
 
-fixture.diagrams.forEach(function(d)
+fixture.diagrams.forEach(function(d, i)
 {
-  test("an existing diagram stays as it is: " + d.name, async function()
+  test("a file that was output stays as it is: " + d.name, async function()
   {
-    assert.deepEqual(drawn(await saved(d.xml)), d.placed);
+    assert.deepEqual(drawn(await saved(outputs[i].saved)), d.placed);
+    assert.deepEqual(drawn(await saved(outputs[i].routed)), d.routed);
   });
 
-  test("libavoid gives an existing diagram the routes it had: " + d.name, async function()
+  test("a routed file that was output keeps its lines when it is routed again: " + d.name, async function()
   {
-    assert.deepEqual(drawn(await saved(d.xml, { routing: "libavoid" })), d.routed);
+    assert.deepEqual(lines(await saved(outputs[i].routed, { routing: "libavoid" })), lines(outputs[i].routed));
   });
 });
 
