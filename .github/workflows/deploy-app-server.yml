@@ -34,10 +34,12 @@ name: Deploy App Server
 #
 # A production deploy that fails its smoke test, or fails itself once its
 # version is live, is rolled back by the run, to the version before or, where
-# the traffic was split, to the same split. By hand:
-# `npx wrangler rollback --env ""` or in the Cloudflare dashboard
-# (Workers > drawio-mcp-app > Deployments). A run replaces a live commit it
-# knows only with that commit or one that contains it.
+# the traffic was split, to the same split. By hand, first look at what is live
+# (`npx wrangler deployments status --env ""`): a run that failed may have
+# replaced nothing. Then `npx wrangler rollback <version> --env ""`, with the
+# version to go back to, as without one it takes whichever was live before; or
+# in the Cloudflare dashboard (Workers > drawio-mcp-app > Deployments). A run
+# replaces a live commit it knows only with that commit or one that contains it.
 
 on:
   workflow_dispatch:
@@ -282,7 +284,9 @@ jobs:
 
       # wrangler sets the routes when the new version is live already, and looks
       # up their zone for it. A token that can't would fail only then, so the
-      # same two questions are asked here, before anything is deployed.
+      # same two questions are asked here, before anything is deployed. They
+      # only read: whether the token may set the routes as well (Workers Routes >
+      # Write) shows in the deploy itself, as trying it would change production.
       - name: Check that the token can read the routes
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -308,9 +312,11 @@ jobs:
           fi
 
           if ! ask "zones/$zone/workers/routes" '"Routes on draw.io: " + result.length'; then
-            echo "::error::The token of the environment 'production' can't read the routes of draw.io: it needs Zone > Workers Routes > Write on it. Nothing was deployed."
+            echo "::error::The token of the environment 'production' can't read the routes of draw.io: it has neither Zone > Workers Routes > Read nor Write on it. The deploy needs Write, which includes Read. Nothing was deployed."
             exit 1
           fi
+
+          echo "The token can read the routes. Whether it can set them too, which the deploy needs (Zone > Workers Routes > Write), is not checked here."
 
       # Another run may have deployed since this one started; from here on none
       # can, as this job has the concurrency group. The build is read on its own,
@@ -423,8 +429,17 @@ jobs:
           PREVIOUS: ${{ steps.deploy.outputs.previous }}
           DEPLOYED: ${{ steps.deploy.outputs.deployed }}
         run: |
-          active=$(npx --no-install wrangler deployments status --json --env "" |
-            node -p 'JSON.parse(fs.readFileSync(0, "utf8")).versions.map((v) => v.version_id).join(" ")') || active=""
+          for attempt in 1 2 3 4 5; do
+            active=$(npx --no-install wrangler deployments status --json --env "" |
+              node -p 'JSON.parse(fs.readFileSync(0, "utf8")).versions.map((v) => v.version_id).join(" ")') || active=""
+
+            if [ -n "$active" ] || [ "$attempt" = 5 ]; then
+              break
+            fi
+
+            sleep 5
+          done
+
           failed=$([ "$DEPLOY" = "failure" ] && echo "its deploy" || echo "its smoke test")
 
           # wrangler names its version only when all went well. It can fail with
@@ -450,7 +465,12 @@ jobs:
             done
           fi
 
-          if [ -z "$active" ] || [ -z "$DEPLOYED" ] || [ -z "$PREVIOUS" ] || [ "$PREVIOUS" = "$DEPLOYED@100" ]; then
+          # nothing says that this run's version is live, so a rollback could
+          # replace a healthy one with an older one
+          if [ -z "$active" ] || [ -z "$DEPLOYED" ]; then
+            echo "::error::Production failed $failed, live version unknown: check it before any rollback. ${active:+Now live: $active, not known to be of this run. }Live before this run: ${PREVIOUS:-unknown}. See the top of this workflow's file."
+            exit 1
+          elif [ -z "$PREVIOUS" ] || [ "$PREVIOUS" = "$DEPLOYED@100" ]; then
             echo "::error::Production failed $failed and the version to go back to is unknown: roll back by hand, see the top of this workflow's file."
             exit 1
           elif [ "$active" != "$DEPLOYED" ]; then

@@ -384,7 +384,7 @@ test("a production deploy that fails its smoke test is taken back", function()
 
   function takeBack(active, previous, id)
   {
-    return runScript(restore.script, { npx: npx(active) }, Object.assign({ PREVIOUS: previous, DEPLOYED: (id == null) ? "new" : id }, secrets));
+    return runScript(restore.script, { npx: npx(active), sleep: "" }, Object.assign({ PREVIOUS: previous, DEPLOYED: (id == null) ? "new" : id }, secrets));
   }
 
   const back = takeBack(["new"], "old@100");
@@ -407,12 +407,23 @@ test("a production deploy that fails its smoke test is taken back", function()
   assert.doesNotMatch(other.calls, /rollback/);
 
   // nothing to go back to
-  for (const [active, previous, id] of [[["new"], ""], [["new"], "new@100"], [null, "old@100"], [["new"], "old@100", ""]])
+  for (const [active, previous, id] of [[["new"], ""], [["new"], "new@100"]])
   {
     const result = takeBack(active, previous, id);
 
     assert.notEqual(result.status, 0);
     assert.match(result.output, /::error::.*by hand/);
+    assert.doesNotMatch(result.calls, /rollback/);
+  }
+
+  // what is live can't be read, or not whether it is this run's
+  for (const [active, previous, id] of [[null, "old@100"], [null, ""], [["new"], "old@100", ""]])
+  {
+    const result = takeBack(active, previous, id);
+
+    assert.notEqual(result.status, 0);
+    assert.match(result.output, /::error::.*live version unknown: check it before any rollback/);
+    assert.doesNotMatch(result.output, /by hand/);
     assert.doesNotMatch(result.calls, /rollback/);
   }
 });
@@ -423,10 +434,12 @@ test("a production deploy that fails with its version live already is taken back
   const deploy = readStep(production, "Deploy to production");
   const restore = readStep(production, "Restore the previous version");
 
-  // wrangler as it is when the routes fail: the version is live, no word of it
-  function npx(active)
+  // wrangler as it is when the routes fail: the version is live, no word of it;
+  // `unread`: how many times it can't say what is live before it can
+  function npx(active, unread)
   {
     return "echo \"$*\" >> \"$RUNNER_TEMP/calls\"\n" +
+      "[ \"$(grep -c 'deployments status' \"$RUNNER_TEMP/calls\")\" -gt " + (unread || 0) + " ] || exit 1\n" +
       "case \"$*\" in\n" +
       "  *'deployments status'*) " + ((active == null) ? "exit 1" : "echo '" + JSON.stringify({ versions: active.map(function(id)
       {
@@ -443,7 +456,7 @@ test("a production deploy that fails with its version live already is taken back
   assert.doesNotMatch(failed.outputs, /^deployed=/m);
 
   // `builds`: what production says it is, asked again and again
-  function takeBack(active, previous, builds)
+  function takeBack(active, previous, builds, unread)
   {
     const node = "case \"$*\" in\n" +
       "  *smoke-app-server.mjs*) echo \"node $*\" >> \"$RUNNER_TEMP/calls\"\n" +
@@ -452,7 +465,7 @@ test("a production deploy that fails with its version live already is taken back
       "  *) exec '" + process.execPath + "' \"$@\";;\n" +
       "esac";
 
-    return runScript(restore.script, { npx: npx(active), node: node, sleep: "" }, { DEPLOY: "failure", PREVIOUS: previous, DEPLOYED: "",
+    return runScript(restore.script, { npx: npx(active, unread), node: node, sleep: "" }, { DEPLOY: "failure", PREVIOUS: previous, DEPLOYED: "",
       GITHUB_SHA: COMMIT, PRODUCTION_URL: "https://example.com/mcp", CLOUDFLARE_API_TOKEN: "t", CLOUDFLARE_ACCOUNT_ID: "a" });
   }
 
@@ -491,8 +504,21 @@ test("a production deploy that fails with its version live already is taken back
     const result = takeBack(active, "old@100", builds);
 
     assert.notEqual(result.status, 0, result.output);
-    assert.match(result.output, /::error::Production failed its deploy .*by hand/);
+    assert.match(result.output, /::error::Production failed its deploy, live version unknown: check it before any rollback\..* Live before this run: old@100\./);
+    assert.doesNotMatch(result.output, /by hand/);
     assert.doesNotMatch(result.calls, /rollback|versions deploy/);
+    assert.equal(result.calls.match(/deployments status/g).length, (active == null) ? 5 : 1);
+  }
+
+  // wrangler has no answer at first: nothing went live, or this run's version did
+  for (const [active, rolledBack] of [["old", false], ["new", true]])
+  {
+    const result = takeBack([active], "old@100", [ours], 4);
+
+    assert.equal(result.status, 0, result.output);
+    assert.equal(result.calls.match(/deployments status/g).length, 5);
+    assert.equal(/wrangler rollback old /.test(result.calls), rolledBack, result.calls);
+    assert.equal(/::notice::.*nothing to restore/.test(result.output), !rolledBack, result.output);
   }
 });
 
@@ -532,6 +558,10 @@ test("nothing is deployed to production with a token that can't read the routes"
   assert.match(passed.output, /^Routes on draw\.io: 1$/m);
   assert.doesNotMatch(passed.calls + passed.output, /secret-token/);
 
+  // it only reads, and says that this is no proof of the right to write
+  assert.match(passed.output, /Workers Routes > Write\), is not checked here/);
+  assert.doesNotMatch(passed.calls, /-X|--request|--data|--json|-d |-T|--upload-file/);
+
   // Cloudflare lists no zone for a token without the right, or refuses it
   for (const answer of [{ success: true, result: [] }, refused, "<html>", null])
   {
@@ -547,7 +577,8 @@ test("nothing is deployed to production with a token that can't read the routes"
     const result = ask(zones, answer);
 
     assert.equal(result.status, 1, result.output);
-    assert.match(result.output, /::error::.*Workers Routes > Write/);
+    assert.match(result.output, /::error::.*can't read the routes.*neither Zone > Workers Routes > Read nor Write.*deploy needs Write/);
+    assert.doesNotMatch(result.output, /not checked here/);
   }
 
   for (const env of [{ CLOUDFLARE_API_TOKEN: "" }, { CLOUDFLARE_ACCOUNT_ID: "" }])
