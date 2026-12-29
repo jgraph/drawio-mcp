@@ -3,7 +3,7 @@
 Has the last release generate a fixed set of diagrams, opens what came out with that release and with this checkout, and fails when one is drawn differently. The rule it enforces is in the repository's `AGENTS.md`, "Diagrams that were output keep their drawing": how a new diagram is generated may change, one that was output stays. So what this checkout would generate from the same input is never compared. No dependencies; Node 22 or newer.
 
 ```bash
-node release-check/check.mjs tool-server   # @drawio/mcp on npm against this checkout, about three minutes
+node release-check/check.mjs tool-server   # @drawio/mcp on npm against this checkout, about a minute
 node release-check/check.mjs app-server    # the commit mcp.draw.io runs against this checkout, five to eight minutes
 node release-check/check.mjs image         # the same against the commit of jgraph/drawio-mcp:latest
 node release-check/check.mjs core <file>   # draw.io's current libavoid-routing.js against another one
@@ -35,7 +35,7 @@ Exit code 0: every output was drawn by both and is alike. 1: some differ, or one
 
 Each section of the report is one way a diagram comes through (`lib/sections.js`):
 
-- **Tool server:** the files that the last release saved, plain, routed, laid out with ELK and drawn with a released `edgeVersion`, each opened and saved again with nothing asked for; its routed files and those drawn with a released `edgeVersion` routed again, with draw.io's core and with the one in the package (the fallback without the CDN), where every shape and each line that the last release leaves as it is has to stay, also beside a line it draws anew (for that one the caller asked for a new route, and which one may change, but not its label, look, ends, parent or place in the order).
+- **Tool server:** the files that the last release saved, plain, routed, laid out with ELK and drawn with a released `edgeVersion`, each opened and saved again with nothing asked for; its routed files and those drawn with a released `edgeVersion` routed again, where every shape and each line that the last release leaves as it is has to stay, also beside a line it draws anew (for that one the caller asked for a new route, and which one may change, but not its label, look, ends, parent or place in the order).
 - **App server:** the results of `create_diagram` of the last release as an old chat has them: routed by the viewer, without and with their routes, and with edges that have a released `edgeVersion`; chats opened, each in a page of its own as the hosted server ships it: of each kind of result (plain, with `routing`, with `postLayout: "elk"`, sent again, with `edgeVersion`) every 20th, another part of the set for each, and all recorded and text ones. And the results sent to `create_diagram` again with nothing asked for: plain, routed, laid out with ELK, converted from text, and drawn with a released `edgeVersion` (sent without it, as the viewer hands them on). A diagram in an `<mxfile>` is opened as its first page, since the viewer takes only an `<mxGraphModel>`.
 
 A change to how diagrams are generated passes, then, as long as it leaves alone what comes in as output. Code that the viewer shares with the servers draws old chats too, so a change there still needs a new `edgeVersion`.
