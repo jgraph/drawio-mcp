@@ -17,6 +17,21 @@ test("compares with the live release, unless it is one that baseline.json takes 
   assert.equal(baselineFor("image", "8b2ee2c", exceptions).release, "8b2ee2c");
 });
 
+test("an exception for a build with uncommitted changes is none for its commit, nor the other way round", function()
+{
+  const full = "8b2ee2c" + "0".repeat(33);
+  const dirty = { "app-server": { "8b2ee2c-dirty": { compareWith: "5ecb807", why: "a bad build" } } };
+  const clean = { "app-server": { "8b2ee2c": { compareWith: "5ecb807", why: "a bad commit" } } };
+
+  for (const live of ["8b2ee2c", full])
+  {
+    assert.equal(baselineFor("app-server", live, dirty).release, live);
+    assert.equal(baselineFor("app-server", live + "-dirty", clean).release, live + "-dirty");
+    assert.equal(baselineFor("app-server", live + "-dirty", dirty).release, "5ecb807");
+    assert.equal(baselineFor("app-server", live, clean).release, "5ecb807");
+  }
+});
+
 test("an exception says what to compare with, and why", function()
 {
   for (const entry of [{}, { compareWith: "1.15.3" }, { compareWith: "1.15.3", why: "" }, { compareWith: 1, why: "x" }])

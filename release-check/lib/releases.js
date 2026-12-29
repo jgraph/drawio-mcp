@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, delimiter, dirname, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 
@@ -234,6 +234,15 @@ function askAppServer(root, version)
     "--build"), root);
 }
 
+// Whether two names are one build of one commit, of which either may be written
+// short. A build with uncommitted changes (-dirty) is another than the clean one.
+function sameCommit(a, b)
+{
+  const [one, other] = [a, b].map(function(name) { return /^([0-9a-f]{7,40})(-dirty)?$/.exec(name); });
+
+  return one != null && other != null && one[2] === other[2] && (one[1].startsWith(other[1]) || other[1].startsWith(one[1]));
+}
+
 /** Those of the live commits that are not among the compared ones, of which either may be written short. */
 export function notCompared(live, compared)
 {
@@ -241,7 +250,7 @@ export function notCompared(live, compared)
   {
     return !compared.some(function(b)
     {
-      return a === b || (/^[0-9a-f]{7,40}$/.test(a) && /^[0-9a-f]{7,40}$/.test(b) && (a.startsWith(b) || b.startsWith(a)));
+      return a === b || (!a.endsWith("-dirty") && sameCommit(a, b));
     });
   });
 }
@@ -318,7 +327,7 @@ export function baselineFor(kind, live, exceptions)
 {
   const entry = Object.entries(exceptions[kind] ?? {}).find(function([release])
   {
-    return release === live || (kind !== "tool-server" && release.length >= 7 && (release.startsWith(live) || live.startsWith(release)));
+    return release === live || (kind !== "tool-server" && sameCommit(release, live));
   });
 
   if (entry == null)
@@ -392,17 +401,44 @@ export async function checkoutAppServer(root, commit, dir)
   return join(dir, "mcp-app-server");
 }
 
-/** The app server of this checkout, as it is. */
-export function ownAppServer(root)
+/**
+ * The app server of this checkout, as it is: a copy, since the build of the
+ * Worker writes into its folder, with the dependencies installed here.
+ */
+export async function ownAppServer(root, dir)
 {
-  const dir = join(root, "mcp-app-server");
+  const modules = join(root, "mcp-app-server/node_modules");
 
-  if (!existsSync(join(dir, "node_modules")))
+  if (!existsSync(modules))
   {
     throw new Error("mcp-app-server has no dependencies: run npm ci there first");
   }
 
-  return dir;
+  for (const file of (await run("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], root)).split("\0"))
+  {
+    // A deleted one is still in the index
+    if (file !== "" && existsSync(join(root, file)))
+    {
+      cpSync(join(root, file), join(dir, file), { recursive: true });
+    }
+  }
+
+  symlinkSync(realpathSync(modules), join(dir, "mcp-app-server/node_modules"), "junction");
+
+  return join(dir, "mcp-app-server");
+}
+
+/** The wrangler of this checkout, which runs the Workers of both sides. */
+export function wranglerOf(root)
+{
+  const script = join(root, "mcp-app-server/node_modules/wrangler/bin/wrangler.js");
+
+  if (!existsSync(script))
+  {
+    throw new Error("mcp-app-server has no wrangler, which runs the hosted server: run npm ci there first");
+  }
+
+  return script;
 }
 
 /** draw.io's files as its CDN has them now, for both sides alike. */

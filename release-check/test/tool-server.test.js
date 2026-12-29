@@ -55,7 +55,7 @@ const DIAGRAMS = [1, 2, 3].map(function(i)
     '<mxGeometry relative="1" as="geometry"/></mxCell></root></mxGraphModel>' };
 });
 
-async function verdictOf(t, change)
+async function verdictOf(t, change, before = "return xml;")
 {
   const root = mkdtempSync(join(tmpdir(), "release-check-test-"));
 
@@ -75,7 +75,7 @@ async function verdictOf(t, change)
     return join(root, name);
   }
 
-  return judge(await toolServerSections({ before: make("before", "return xml;"), after: make("after", change) },
+  return judge(await toolServerSections({ before: make("before", before), after: make("after", change) },
     { routing: "/core.js", elk: "/elk.js" }, DIAGRAMS, 4, join(root, "cache")));
 }
 
@@ -120,6 +120,15 @@ test("a line that is routed differently fails it, only where it was routed", asy
   assert.equal(verdict.passed, false);
   assert.equal(verdict.different, 3);
   assert.ok(!failing(verdict).includes("saved as it is"));
+});
+
+test("an option that only gives the page another id has done nothing", async function(t)
+{
+  const saves = `return args.content.replace("<mxGraphModel>", '<mxfile><diagram id="' + Math.random() + '"><mxGraphModel>') + "</diagram></mxfile>";`;
+  const verdict = await verdictOf(t, saves, saves);
+
+  assert.deepEqual(verdict.sections.filter(function(s) { return s.problem != null; }).map(function(s) { return s.title; }),
+    ["routed (libavoid, draw.io's current core)", "routed (libavoid, the core in the package)", "laid out (ELK)"]);
 });
 
 test("what a released edgeVersion does is compared too", async function(t)

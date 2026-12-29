@@ -36,6 +36,14 @@ test("a chat in a file is opened as its first page, any other as it is", functio
   assert.equal(asPage(plain), plain);
   assert.equal(asPage(text), text);
   assert.equal(asPage(cut), cut);
+
+  for (const prologue of ['<?xml version="1.0" encoding="UTF-8"?>\n', "\ufeff<!-- <mxGraphModel/> -->\n", '<?xml version="1.0"?><!-- a --> <?b c?>\n<!-- d -->'])
+  {
+    assert.deepEqual(asPage({ xml: prologue + file }), { xml: PAGE }, prologue);
+    assert.equal(asPage({ xml: prologue + PAGE }).xml, prologue + PAGE);
+  }
+
+  assert.deepEqual(asPage({ xml: file.replace("<diagram", "<!-- <mxGraphModel></mxGraphModel> --><diagram") }), { xml: PAGE }, "a comment is no page");
 });
 
 // Results of n diagrams, where change makes the new release's from the last one's

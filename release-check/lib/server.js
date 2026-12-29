@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createInterface } from "node:readline";
@@ -10,6 +10,36 @@ import { pathToFileURL } from "node:url";
 // no dependencies of its own.
 
 const CALL_TIMEOUT = 60000;
+const START_TIMEOUT = 120000;
+const PROTOCOL = "2025-06-18";
+const HELLO = { protocolVersion: PROTOCOL, capabilities: {}, clientInfo: { name: "release-check", version: "1" } };
+
+// The text a tool answered with
+function textOf(message)
+{
+  const text = message.result?.content?.[0]?.text;
+
+  if (message.error != null || message.result?.isError || typeof text !== "string")
+  {
+    throw new Error("the tool answered: " + String(message.error?.message ?? text).slice(0, 300));
+  }
+
+  return text;
+}
+
+// The page that shows a chat: the one ui:// resource of the app server
+async function pageFrom(request)
+{
+  const found = (await request("resources/list", {})).result?.resources?.filter(function(r) { return /^ui:\/\//.test(r.uri); }) ?? [];
+  const page = (found.length === 1) ? (await request("resources/read", { uri: found[0].uri })).result?.contents?.[0]?.text : null;
+
+  if (typeof page !== "string" || page === "")
+  {
+    throw new Error("the app server serves no page of its viewer");
+  }
+
+  return page;
+}
 
 /**
  * Starts a server. A call resolves with the text of the result, and rejects
@@ -90,8 +120,7 @@ export function startServer(command)
     });
   }
 
-  const ready = request("initialize", { protocolVersion: "2025-06-18", capabilities: {},
-    clientInfo: { name: "release-check", version: "1" } }, CALL_TIMEOUT).then(function()
+  const ready = request("initialize", HELLO, CALL_TIMEOUT).then(function()
   {
     child.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n");
   });
@@ -105,15 +134,13 @@ export function startServer(command)
     {
       await ready;
 
-      const message = await request("tools/call", { name: name, arguments: args }, timeout);
-      const text = message.result?.content?.[0]?.text;
+      return textOf(await request("tools/call", { name: name, arguments: args }, timeout));
+    },
+    page: async function()
+    {
+      await ready;
 
-      if (message.error != null || message.result?.isError || typeof text !== "string")
-      {
-        throw new Error("the tool answered: " + String(message.error?.message ?? text).slice(0, 300));
-      }
-
-      return text;
+      return pageFrom(function(method, params) { return request(method, params, CALL_TIMEOUT); });
     },
     close: function() { child.kill(); }
   };
@@ -235,22 +262,146 @@ export function toolServer(dir, files, cache)
   };
 }
 
-/** The app server in `dir` (mcp-app-server in a checkout with its dependencies). */
+// The result of a diagram as the chat keeps it, without the build it names
+async function create(opened, job)
+{
+  const payload = JSON.parse(await opened.call("create_diagram", { ...job.source, ...(job.xml != null ? { xml: job.xml } : {}), ...job.options }));
+
+  delete payload._buildId;
+
+  return payload;
+}
+
+// The page as one opened server sends it
+async function pageWith(open)
+{
+  const opened = await open();
+
+  try
+  {
+    return await opened.page();
+  }
+  finally
+  {
+    await opened.close();
+  }
+}
+
+/** The app server in `dir` (mcp-app-server in a checkout with its dependencies), as the Docker image runs it. */
 export function appServer(dir)
 {
-  return {
-    open: async function()
-    {
-      return startServer({ args: [join(dir, "src/index.js"), "--stdio"] });
-    },
-    // The result of a diagram as the chat keeps it, without the build it names
-    run: async function(opened, job)
-    {
-      const payload = JSON.parse(await opened.call("create_diagram", { ...job.source, ...(job.xml != null ? { xml: job.xml } : {}), ...job.options }));
+  const open = async function() { return startServer({ args: [join(dir, "src/index.js"), "--stdio"] }); };
 
-      delete payload._buildId;
+  return { open: open, run: create, page: function() { return pageWith(open); }, close: async function() {} };
+}
 
-      return payload;
+/**
+ * The app server in `dir` as it is hosted: its Worker, built by the commands of
+ * its wrangler.toml, in Cloudflare's runtime on this machine, asked over HTTP.
+ *
+ * @param {string} dir - mcp-app-server in a folder of the check, as the build writes into it
+ * @param {string} wrangler - wrangler's script
+ * @param {string} state - a folder for what the Worker stores
+ */
+export async function workerServer(dir, wrangler, state)
+{
+  const { WRANGLER_COMMAND, WRANGLER_OUTPUT_FILE_PATH, ...env } = process.env;
+
+  mkdirSync(state, { recursive: true });
+
+  const child = spawn(process.execPath, [wrangler, "dev", "--local", "--ip", "127.0.0.1", "--port", "0", "--persist-to", state],
+    { cwd: dir, env: { ...env, CI: "1", WRANGLER_SEND_METRICS: "false", WRANGLER_LOG_PATH: join(state, "log") }, stdio: ["ignore", "pipe", "pipe"] });
+  const closed = new Promise(function(resolve) { child.on("close", resolve); });
+  let output = "";
+
+  async function close()
+  {
+    child.kill();
+    await closed;
+  }
+
+  let url;
+
+  try
+  {
+    url = await new Promise(function(resolve, reject)
+    {
+      const timer = setTimeout(function() { reject(new Error("it didn't start in " + START_TIMEOUT / 1000 + " s: " + output.slice(-600))); }, START_TIMEOUT);
+      const read = function(data)
+      {
+        output = (output + data).slice(-4000);
+
+        const at = /Ready on (http:\/\/127\.0\.0\.1:\d+)/.exec(output);
+
+        if (at != null)
+        {
+          clearTimeout(timer);
+          resolve(at[1] + "/mcp");
+        }
+      };
+
+      child.stdout.on("data", read);
+      child.stderr.on("data", read);
+      child.on("error", reject);
+      closed.then(function(code)
+      {
+        clearTimeout(timer);
+        reject(new Error("it ended with " + code + ": " + output.trim().slice(-600)));
+      });
+    });
+  }
+  catch (e)
+  {
+    await close();
+    throw new Error("the Worker in " + dir + ": " + e.message);
+  }
+
+  async function open()
+  {
+    let session = null;
+    let next = 1;
+
+    async function post(message)
+    {
+      const res = await fetch(url, { method: "POST", signal: AbortSignal.timeout(CALL_TIMEOUT), body: JSON.stringify({ jsonrpc: "2.0", ...message }),
+        headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", "MCP-Protocol-Version": PROTOCOL,
+          ...(session != null ? { "Mcp-Session-Id": session } : {}) } });
+      const text = await res.text();
+
+      if (!res.ok)
+      {
+        throw new Error("the Worker answered " + res.status + ": " + text.slice(0, 300));
+      }
+
+      session = res.headers.get("mcp-session-id") ?? session;
+
+      return { text: text, events: /^text\/event-stream/.test(res.headers.get("content-type") ?? "") };
     }
-  };
+
+    async function request(method, params)
+    {
+      const id = next++;
+      const { text, events } = await post({ id: id, method: method, params: params });
+      const messages = events ? text.split(/\r?\n/).filter(function(line) { return line.startsWith("data:"); }).map(function(line) { return line.slice(5); }) : [text];
+      const answer = messages.filter(function(m) { return m.trim() !== ""; }).map(function(m) { return JSON.parse(m); }).find(function(m) { return m.id === id; });
+
+      if (answer == null)
+      {
+        throw new Error("the Worker didn't answer " + method);
+      }
+
+      return answer;
+    }
+
+    await request("initialize", HELLO);
+    await post({ method: "notifications/initialized" });
+
+    return {
+      call: async function(name, args) { return textOf(await request("tools/call", { name: name, arguments: args })); },
+      page: function() { return pageFrom(request); },
+      close: async function() {}
+    };
+  }
+
+  return { open: open, run: create, page: function() { return pageWith(open); }, close: close };
 }

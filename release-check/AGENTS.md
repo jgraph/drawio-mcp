@@ -6,11 +6,11 @@ Draws a fixed set of diagrams with the last release and with this checkout, and 
 node release-check/check.mjs tool-server   # @drawio/mcp on npm against this checkout, about a minute
 node release-check/check.mjs app-server    # the commit mcp.draw.io runs against this checkout, five to eight minutes
 node release-check/check.mjs image         # the same against the commit of jgraph/drawio-mcp:latest
-node release-check/check.mjs core <file>   # draw.io's current libavoid-routing.js against another one
+node release-check/check.mjs core <file>   # draw.io's current libavoid-routing.js against another one, in both servers
 cd release-check && npm test               # the tests of the check itself
 ```
 
-`app-server` and `image` need `npm ci` in `mcp-app-server/`, the whole git history, and Chrome, Edge or Chromium (`CHROME_PATH`). All need the network.
+`app-server`, `image` and `core` need `npm ci` in `mcp-app-server/`, the whole git history, and Chrome, Edge or Chromium (`CHROME_PATH`). All need the network.
 
 Exit code 0: every diagram was drawn by both and is alike. 1: some differ, or one side couldn't draw them. 2: it could not be checked (no browser, no network, no history). Only 0 lets a release go on.
 
@@ -36,13 +36,14 @@ Exit code 0: every diagram was drawn by both and is alike. 1: some differ, or on
 Each section of the report is one way a diagram comes through (`lib/sections.js`):
 
 - **Tool server:** saved as it is; routed with draw.io's current core and with the core in the package; laid out with ELK; a routed file saved again and routed again; diagrams whose edges have a released `edgeVersion`, routed.
-- **App server:** the results of `create_diagram`, plain, with `routing`, with `postLayout: "elk"`, for text and for edges with a released `edgeVersion`; a result of the last release routed by the viewer, without and with its routes, and with those edges; chats opened, each in a page of its own as the hosted server ships it: of each kind of result every 20th, another part of the set for each, and all recorded and text ones. A diagram in an `<mxfile>` is opened as its first page, since the viewer takes only an `<mxGraphModel>`.
+- **App server:** `app-server` runs the Worker of each side (`src/worker.js`, built as for a deploy) in Cloudflare's runtime on this machine, with the `wrangler` of this checkout, and opens the page it serves; `image` runs the Node server, as the image does. The results of `create_diagram`, plain, with `routing`, with `postLayout: "elk"`, for text and for edges with a released `edgeVersion`; a result of the last release routed by the viewer, and with those edges; the diagram with its routes sent to `create_diagram` again and routed as its result says (`keepRoutes`); chats opened, each in a page of its own as the hosted server ships it: of each kind of result every 20th, another part of the set for each, and all recorded and text ones. Those with ELK have a section of their own, and each has to be laid out: one that ELK does on neither side is no result. A diagram in an `<mxfile>` is opened as its first page, since the viewer takes only an `<mxGraphModel>`.
+- **Routing core (`core`):** the tool server and the viewer of the last releases with either core, for edges without an `edgeVersion` and with each released one.
 
-What counts is every cell with its box, points, style, label, parent and order (`lib/compare.js`) and, in the viewer, where each cell is painted. How the XML is written doesn't count: the order of attributes and style keys, `1.0` or `1`, white space between tags. The order of a style does where it decides (a named style after a key, a `;` at the start), and so does XML that only one side writes well-formed. A key of a result that the last release didn't have is no difference by itself, but the chat is then opened with today's result as well, also outside the part above (up to 40 of each kind, from all over the set).
+What counts is every cell with its box, points, style, label, parent and order (`lib/compare.js`) and, in the viewer, where each cell is painted, to the last digit, and the SVG or HTML that paints it, with the gradients and clips it refers to. How the XML is written doesn't count: the order of attributes and style keys, `1.0` or `1`, white space between tags. The order of a style does where it decides (a named style after a key, a `;` at the start), and so does XML that only one side writes well-formed. A key of a result that the last release didn't have is no difference by itself, but the chat is then opened with today's result as well, also outside the part above (up to 40 of each kind, from all over the set).
 
-There is no tolerance, not even a pixel: a line that moves a little here moves a lot in another diagram. A diagram that one side can't draw, an empty section and an option that does nothing fail the check too, and so does a server that saves a diagram without the routing or the layout it was asked for.
+There is no tolerance, not even a pixel: a line that moves a little here moves a lot in another diagram. A diagram that one side can't draw, an empty section and an option that does nothing fail the check too, and so does a server that saves a diagram without the routing or the layout it was asked for. Another page id alone doesn't count as something done.
 
-Both sides get the same files of draw.io, the same fonts (web fonts are blocked) and a slowed clock, since a time limit in `shared/route-choice.js` would otherwise decide by the load of the machine. When the same code still comes out differently, find what else depends on time or order; don't add a tolerance.
+Both sides get the same files of draw.io, the same fonts (web fonts are blocked) and a slowed clock, since a time limit in `shared/route-choice.js` would otherwise decide by the load of the machine. In the viewer, frames come at a steady pace and `Math.random` gives each diagram the same numbers (`steadyFrames` in `lib/viewer.js`), and a chat is read only once its cells have faded in. When the same code still comes out differently, find what else depends on time or order; don't add a tolerance.
 
 ## The set
 
