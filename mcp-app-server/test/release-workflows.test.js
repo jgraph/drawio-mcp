@@ -132,6 +132,73 @@ test("both release workflows start by hand only, from main, with read rights and
   });
 });
 
+// main can move between the final review and a run, and between two runs of one
+// cycle, and a run takes main as it is when it starts
+test("every release workflow ends before it does anything where main is not the reviewed commit", function()
+{
+  ["deploy-app-server.yml", "publish-app-server-image.yml", "publish-mcp-registry.yml", "publish-tool-server.yml"].forEach(function(name)
+  {
+    const workflow = readWorkflow(name);
+    const input = /^ {6}commit:\n((?: {8}.*\n)+)/m.exec(workflow.split(/^permissions:/m)[0]);
+
+    assert.ok(input != null, name + " releases whatever main is by then: it takes no reviewed commit");
+    assert.match(input[1], /^ {8}type: string\n {8}required: true$/m, name);
+
+    const step = readStep(workflow, "Only the reviewed commit");
+
+    assert.match(step.text, /^ {10}COMMIT: \$\{\{ inputs\.commit \}\}$/m, name);
+    assert.doesNotMatch(step.text, /^ {8}(if|continue-on-error):/m, name);
+
+    // in the job every other one waits for, before its checkout
+    const jobs = workflow.split(/^jobs:\n/m)[1].match(/^ {2}[\w-]+:$/gm).map(function(line)
+    {
+      return line.trim().slice(0, -1);
+    });
+    const check = readJob(workflow, "check");
+
+    assert.equal(jobs[0], "check", name);
+    assert.ok(check.includes(step.text.trimEnd()), name);
+    assert.ok(!check.includes("uses: ") || check.indexOf("Only the reviewed commit") < check.indexOf("uses: "), name);
+
+    jobs.slice(1).forEach(function(job)
+    {
+      assert.match(readJob(workflow, job), /^ {4}needs: (check|\[check\b.*\])$/m, name + ": " + job);
+    });
+
+    function run(commit)
+    {
+      return runScript(step.script, {}, { COMMIT: commit, GITHUB_SHA: COMMIT });
+    }
+
+    assert.equal(run(COMMIT).status, 0, name);
+
+    ["f" + COMMIT.slice(1), COMMIT.slice(0, 7), "", "main", "*", COMMIT + " ", "$(echo " + COMMIT + ")"].forEach(function(commit)
+    {
+      const result = run(commit);
+
+      assert.equal(result.status, 1, name + " went on for \"" + commit + "\"");
+      assert.match(result.output, /^::error::/m);
+      assert.ok(result.output.includes(COMMIT), result.output);
+    });
+  });
+});
+
+test("the docs start every release workflow with the reviewed commit", function()
+{
+  let commands = 0;
+
+  ["AGENTS.md", "docs/release.md", "mcp-app-server/AGENTS.md", "mcp-app-server/README.md", "mcp-tool-server/AGENTS.md"].forEach(function(name)
+  {
+    (readFileSync(path.join(ROOT, name), "utf8").match(/gh workflow run (deploy|publish)-[^`\n]*/g) || []).forEach(function(command)
+    {
+      commands++;
+      assert.match(command, / --ref main -f commit=/, name + ": " + command);
+    });
+  });
+
+  assert.ok(commands >= 4);
+});
+
 test("only the production job deploys to production, in the environment production", function()
 {
   const production = readJob(DEPLOY, "production");
