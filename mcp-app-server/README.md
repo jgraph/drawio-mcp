@@ -442,7 +442,7 @@ echo "draw.io. IN TXT \"v=MCPv1; k=ed25519; p=$($OPENSSL pkey -in ~/.drawio-mcp-
 
 Add the printed TXT record on the **apex** of `draw.io` (record name `@` in Cloudflare DNS — not under a selector like `_mcp-auth`, which the registry will not see). Keep the key file for future publishes, and keep it outside the repository; losing it only means generating a new key and replacing the TXT record (remove the stale record — leftovers are tried first and break verification).
 
-**Publish / update** — bump `version` in `server.json` first (kept in lockstep with `package.json`) and bring it to `main` through a pull request ([how](../docs/release.md#bringing-the-version-bump-to-main)), then run the workflow [Publish to MCP Registry](../.github/workflows/publish-mcp-registry.yml):
+**Publish / update** — bump `version` in `server.json` first (kept in lockstep with `package.json`) and bring it to `main` through a pull request ([how](../docs/release.md#bringing-the-version-bump-to-main)), with `packages[0].version` in the same pull request (below). Run the workflow [Publish to MCP Registry](../.github/workflows/publish-mcp-registry.yml) only once that `@drawio/mcp` is on npm and the hosted app server is live with this version:
 
 ```bash
 gh workflow run publish-mcp-registry.yml --ref main -f commit=<sha>   # the reviewed commit, in full; -f dry_run=true checks without publishing
@@ -462,7 +462,7 @@ mcp-publisher login dns --domain draw.io --private-key "$($OPENSSL pkey -in ~/.d
 mcp-publisher publish
 ```
 
-**The npm package** — `server.json` also lists the tool server, `@drawio/mcp` on npm, under `packages`, next to the hosted endpoint under `remotes`. The registry accepts that entry only when the `package.json` of the npm version it names carries `"mcpName": "io.draw/mcp"`, the server's name: 1.13.1 is the first release with it, 1.13.0 and earlier were published without it. Before each publish, set `packages[0].version` to the current npm release (release the tool server first when it has changes of its own) and check that npm has it with `mcpName`:
+**The npm package** — `server.json` also lists the tool server, `@drawio/mcp` on npm, under `packages`, next to the hosted endpoint under `remotes`. The registry accepts that entry only when the `package.json` of the npm version it names carries `"mcpName": "io.draw/mcp"`, the server's name: 1.13.1 is the first release with it, 1.13.0 and earlier were published without it. Set `packages[0].version` in the same release pull request as `version`, to the `@drawio/mcp` that is on npm by the time of the publish, also when that version only goes out in this cycle. The tool server is published before the registry then; check that npm has it with `mcpName`:
 
 ```bash
 npm view "@drawio/mcp@$(node -p "require('./server.json').packages[0].version")" mcpName   # must print io.draw/mcp

@@ -51,3 +51,27 @@ test("AGENTS.md points to the rules for test.yml when a change to it is reviewed
   assert.match(section("- `docs/repository-structure.md`", "\n- "),
     /\bchange or review a change to `test\.yml`/);
 });
+
+test("AGENTS.md says itself that nothing is merged into main while a release is under way", function()
+{
+  // Whoever merges a pull request has no reason to read docs/release.md
+  assert.match(section("\n## Pull Requests", "\n## "),
+    /[Mm]erge nothing into `main` while a release is under way/);
+});
+
+test("docs/release.md pushes the very commit whose checks it has looked at", function()
+{
+  const release = readFileSync(join(root, "docs", "release.md"), "utf8").replace(/\r\n/g, "\n");
+  const from = release.indexOf("## Bringing the version bump to `main`");
+  assert.notEqual(from, -1);
+  const steps = release.slice(from, release.indexOf("\n## ", from + 5));
+
+  // The checks of a pull request are those of its newest commit, and HEAD is
+  // whatever is checked out: either can be another commit by then
+  assert.match(steps, /`sha=\$\(git rev-parse HEAD\)`/);
+  assert.match(steps, /commits\/\$sha\/check-runs/);
+  assert.match(steps, /`git push origin "?\$sha:refs\/heads\/main"?`/);
+  assert.doesNotMatch(steps, /git push origin HEAD:/);
+  assert.doesNotMatch(steps, /gh pr checks/);
+  assert.match(steps, /-f commit=\$sha/);
+});

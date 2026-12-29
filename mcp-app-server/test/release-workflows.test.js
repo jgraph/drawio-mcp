@@ -199,6 +199,20 @@ test("the docs start every release workflow with the reviewed commit", function(
   assert.ok(commands >= 4);
 });
 
+test("the README publishes to the registry after npm and the hosted server, as docs/release.md does", function()
+{
+  const readme = readFileSync(path.join(ROOT, "mcp-app-server/README.md"), "utf8").replace(/\r\n/g, "\n");
+  const from = readme.indexOf("**Publish / update**");
+  const steps = readme.slice(from, readme.indexOf("\n## ", from));
+
+  assert.notEqual(from, -1);
+  // The version goes into the release pull request, so it can't be one that
+  // is on npm already where the tool server goes out in the same cycle
+  assert.match(steps, /`packages\[0\]\.version`[^\n]*same (release )?pull request[^\n]*also when that version only goes out in this cycle/);
+  assert.doesNotMatch(steps, /set `packages\[0\]\.version` to the current npm release/);
+  assert.match(steps, /only (after|once)[^\n]*npm[^\n]*hosted[^\n]*live[^\n]*:\n\n```bash\ngh workflow run publish-mcp-registry/);
+});
+
 test("only the production job deploys to production, in the environment production", function()
 {
   const production = readJob(DEPLOY, "production");
