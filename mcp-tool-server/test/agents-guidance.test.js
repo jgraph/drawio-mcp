@@ -39,3 +39,15 @@ test("AGENTS.md points to the release secrets' limits before a credential or an 
   assert.match(section("- `docs/release.md`", "\n- "),
     /before creating, rotating or changing a release secret, its token's permissions or a GitHub environment\b/);
 });
+
+test("AGENTS.md points to the required checks before main's branch protection or a ruleset changes", function()
+{
+  assert.match(section("- `docs/release.md`", "\n- "),
+    /before changing [^\n]*\bbranch protection or a ruleset\b/);
+});
+
+test("AGENTS.md points to the rules for test.yml when a change to it is reviewed, not only when it is made", function()
+{
+  assert.match(section("- `docs/repository-structure.md`", "\n- "),
+    /\bchange or review a change to `test\.yml`/);
+});
