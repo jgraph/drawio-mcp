@@ -192,6 +192,18 @@ test("create_diagram leaves an edge that contains the container of its ends wher
   assert.match(cellTag(results[3].xml, "g"), /parent="e"/);
   assert.match(cellTag(results[3].xml, "h"), /parent="f"/);
   assert.equal(["e", "f"].filter(function(id) { return /parent="1"/.test(cellTag(results[3].xml, id)); }).length, 1);
+
+  // Sent again, the edge that moved has to stay where it is now.
+  createDiagramsAlone(results.map(function(result) { return result.xml; }), 30000).forEach(function(again, i)
+  {
+    assert.equal(again.isError, false, again.text);
+    assert.deepEqual(cellsInRings(again.xml), [], "diagram " + i + ", sent again");
+
+    for (const id of ["e", "f"].slice(0, i === 3 ? 2 : 1))
+    {
+      assert.equal(/parent="([^"]*)"/.exec(cellTag(again.xml, id))[1], /parent="([^"]*)"/.exec(cellTag(results[i].xml, id))[1], id);
+    }
+  });
 });
 
 test("create_diagram repairs and expands twenty thousand cells in seconds", async function()
