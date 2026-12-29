@@ -70,14 +70,16 @@ function inflateCapped(input, raw, maxBytes = MAX_INFLATED_BYTES)
 
   inflator.push(input, true);
 
+  // Input that ends too early: pako 2.2 says so with Z_BUF_ERROR and no message,
+  // pako 2.1 only by never getting to the end
+  if (inflator.err === -5 || (!inflator.err && !inflator.ended))
+  {
+    throw new Error("compressed data is cut off");
+  }
+
   if (inflator.err)
   {
     throw new Error(inflator.msg || "invalid compressed data");
-  }
-
-  if (!inflator.ended)
-  {
-    throw new Error("compressed data is cut off");
   }
 
   return Buffer.concat(chunks);
