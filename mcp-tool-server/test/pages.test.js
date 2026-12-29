@@ -210,6 +210,17 @@ test("decompressDiagram enforces the inflated size cap", function ()
   assert.throws(function () { decompressDiagram(compress(big), 1024); }, /exceeds the 1024 byte limit/);
 });
 
+test("a compressed page that is cut off is an error, not half a diagram", function ()
+{
+  const whole = Buffer.from(compress(PAGE1_XML), "base64");
+
+  for (const length of [1, 30, whole.length - 1])
+  {
+    assert.throws(function () { decompressDiagram(whole.subarray(0, length).toString("base64")); },
+      /Failed to decompress page content: compressed data is cut off/, length + " bytes");
+  }
+});
+
 test("decompressDiagram reports invalid data as a clean error", function ()
 {
   assert.throws(function () { decompressDiagram("not-base64-deflate!!"); }, /Failed to decompress/);

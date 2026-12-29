@@ -12,9 +12,9 @@ import { SAVED, geometries, plain, relabeled } from "./fixtures/saved-diagrams.j
 // A saved diagram that is sent to a tool again keeps its shapes and waypoints
 // where they are, also where the label of a line has no room between two
 // shapes: only a newly drawn diagram gets its gaps widened (the repository's
-// AGENTS.md, "Existing diagrams keep their routes"). The geometries are
-// compared as they are written. What the routing makes of diagrams without
-// waypoints is in existing-diagrams.test.js.
+// AGENTS.md, "Diagrams that were output keep their drawing"). The geometries are
+// compared as they are written. What becomes of files from an earlier
+// release is in existing-diagrams.test.js.
 
 const fixture = JSON.parse(readFileSync(new URL("fixtures/existing-diagrams.json", import.meta.url), "utf-8"));
 const LONG = "sent on to the warehouse in the next town";

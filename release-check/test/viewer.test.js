@@ -70,7 +70,8 @@ test("part of the results is opened as a chat, and all of those that must be", f
   const failed = results("written", 10, same);
 
   failed.before[0] = { error: "no" };
-  assert.deepEqual(chatsOf(failed).chats, [], "one that the last release couldn't make is an error already");
+  assert.deepEqual(chatsOf(failed).chats, [{ name: "written:0", missing: "no" }], "one that the last release couldn't make isn't left out unseen");
+  assert.equal(chatsOf({ ...results("written", 100, same), after: undefined, first: 5 }).chats.length, 5, "the last release's own results need no new ones");
 });
 
 test("a result with a key that the last release didn't have is opened, wherever it is", function()

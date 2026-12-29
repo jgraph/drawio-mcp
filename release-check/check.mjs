@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Does what would be released draw existing diagrams as the last release does?
+// Does what would be released draw the diagrams that the last release has output
+// as that release does? How it generates new ones is not compared.
 //
 //   node release-check/check.mjs tool-server     @drawio/mcp on npm against this checkout
 //   node release-check/check.mjs app-server      the commit mcp.draw.io runs against this checkout

@@ -4,14 +4,14 @@
 # repository settings (Settings > Advanced Security); without them this file
 # opens nothing.
 #
-# Whenever an advisory matches a dependency (a package in one of the four
+# Whenever an advisory matches a dependency (a package in one of the five
 # package-lock.json files below or an action in .github/workflows),
 # Dependabot raises an alert and fixes it in a grouped pull request against
 # main (the default branch), holding every fix available at the time rather
 # than one pull request per package. Dependabot checks each npm folder on its
 # own, so a fix needed in two folders may come as one pull request per folder.
 #
-# test.yml runs the tests of mcp-app-server/, mcp-tool-server/ and
+# test.yml runs the tests of mcp-app-server/, mcp-tool-server/, release-check/ and
 # shape-search/ on each one; bench/ has none there. Read the diff, lock files
 # too, before merging (see "Pull Requests" in AGENTS.md). Merging deploys no
 # server and publishes no package by itself (see "Release Cycle" there).
@@ -35,6 +35,7 @@ updates:
       - "/bench"
       - "/mcp-app-server"
       - "/mcp-tool-server"
+      - "/release-check"
       - "/shape-search"
     schedule:
       interval: "daily"
