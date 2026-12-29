@@ -448,7 +448,7 @@ Add the printed TXT record on the **apex** of `draw.io` (record name `@` in Clou
 gh workflow run publish-mcp-registry.yml --ref main -f commit=<sha>   # the reviewed commit, in full; -f dry_run=true checks without publishing
 ```
 
-It checks the versions, npm's `mcpName` and `server.json` before it publishes. It reads the key from the secret `MCP_REGISTRY_PRIVATE_KEY` of the GitHub environment `mcp-registry`. Set both up once: create the environment (Settings > Environments) with its deployment branches limited to `main`, then store the key there, not as a repository secret:
+It checks the versions, npm's `mcpName` and `server.json` before it publishes. It reads the key from the secret `MCP_REGISTRY_PRIVATE_KEY` of the GitHub environment `mcp-registry`, whose deployment branches are limited to `main`. Store the key there once, not as a repository secret:
 
 ```bash
 gh secret set MCP_REGISTRY_PRIVATE_KEY --env mcp-registry --repo jgraph/drawio-mcp < ~/.drawio-mcp-registry-key.pem
@@ -457,7 +457,7 @@ gh secret set MCP_REGISTRY_PRIVATE_KEY --env mcp-registry --repo jgraph/drawio-m
 By hand instead, from this directory:
 
 ```bash
-OPENSSL=/opt/homebrew/opt/openssl@3/bin/openssl
+OPENSSL=/opt/homebrew/opt/openssl@3/bin/openssl   # on Linux: OPENSSL=openssl
 mcp-publisher login dns --domain draw.io --private-key "$($OPENSSL pkey -in ~/.drawio-mcp-registry-key.pem -noout -text | grep -A3 'priv:' | tail -n +2 | tr -d ' :\n')"
 mcp-publisher publish
 ```
