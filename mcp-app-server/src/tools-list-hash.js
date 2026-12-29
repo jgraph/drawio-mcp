@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
  * The hash of tools/list that the release cycle compares on staging and
- * production to decide whether the ChatGPT app needs a rescan (root
- * AGENTS.md): SHA-256 of the tools as canonical JSON, with every object's
+ * production to decide whether the ChatGPT app needs a rescan
+ * (docs/release.md): SHA-256 of the tools as canonical JSON, with every object's
  * keys sorted. Key order means nothing in JSON, and zod versions write it
  * differently (zod 4 puts "$schema" first and a description before its type,
  * zod 3 after them), so only a change of content changes the hash.

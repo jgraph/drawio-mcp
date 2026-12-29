@@ -187,7 +187,7 @@ test("the docs start every release workflow with the reviewed commit", function(
 {
   let commands = 0;
 
-  ["AGENTS.md", "mcp-app-server/AGENTS.md", "mcp-app-server/README.md", "mcp-tool-server/AGENTS.md"].forEach(function(name)
+  ["AGENTS.md", "docs/release.md", "mcp-app-server/AGENTS.md", "mcp-app-server/README.md", "mcp-tool-server/AGENTS.md"].forEach(function(name)
   {
     (readFileSync(path.join(ROOT, name), "utf8").match(/gh workflow run (deploy|publish)-[^`\n]*/g) || []).forEach(function(command)
     {

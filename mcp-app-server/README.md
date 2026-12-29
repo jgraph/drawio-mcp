@@ -442,7 +442,7 @@ echo "draw.io. IN TXT \"v=MCPv1; k=ed25519; p=$($OPENSSL pkey -in ~/.drawio-mcp-
 
 Add the printed TXT record on the **apex** of `draw.io` (record name `@` in Cloudflare DNS — not under a selector like `_mcp-auth`, which the registry will not see). Keep the key file for future publishes, and keep it outside the repository; losing it only means generating a new key and replacing the TXT record (remove the stale record — leftovers are tried first and break verification).
 
-**Publish / update** — bump `version` in `server.json` first (kept in lockstep with `package.json`) and bring it to `main` through a pull request ([how](../AGENTS.md#bringing-the-version-bump-to-main)), then run the workflow [Publish to MCP Registry](../.github/workflows/publish-mcp-registry.yml):
+**Publish / update** — bump `version` in `server.json` first (kept in lockstep with `package.json`) and bring it to `main` through a pull request ([how](../docs/release.md#bringing-the-version-bump-to-main)), then run the workflow [Publish to MCP Registry](../.github/workflows/publish-mcp-registry.yml):
 
 ```bash
 gh workflow run publish-mcp-registry.yml --ref main -f commit=<sha>   # the reviewed commit, in full; -f dry_run=true checks without publishing
