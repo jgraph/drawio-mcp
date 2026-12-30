@@ -17,6 +17,8 @@ import { kindOf } from "./diagrams.js";
 
 // The first releases that know edgeVersion
 const FIRST_MARKED = new Map([["@drawio/mcp", [1, 15, 5]], ["@drawio/mcp-app", [1, 16, 3]]]);
+// The first release whose server converts texts
+const FIRST_CONVERTING = new Map([["@drawio/mcp-app", [1, 11, 0]]]);
 const CHAT_EVERY = 20;
 const CHATS_MORE = 40;
 const CHAT_QUIET = 500;
@@ -100,6 +102,28 @@ export function withEdgeVersion(xml, number)
 }
 
 /**
+ * Throws unless the version of a release that lacks a file is from before the
+ * first one that has it, so that a file that only moved is noticed.
+ *
+ * @param {Map<string, number[]>} firsts - the first version of each package
+ * @param {string} about - the package.json of the release
+ * @param {string} missing - the file it doesn't have
+ * @param {function(string): string} question - what is unknown then, of "<name> <version>"
+ */
+function requireBefore(firsts, about, missing, question)
+{
+  const { name, version } = JSON.parse(readFileSync(about, "utf-8"));
+  const first = firsts.get(name);
+  const parts = /^(\d+)\.(\d+)\.(\d+)$/.exec(version ?? "")?.slice(1).map(Number);
+  const at = parts?.findIndex(function(part, i) { return part !== first?.[i]; });
+
+  if (first == null || parts == null || at < 0 || parts[at] > first[at])
+  {
+    throw new Error("no " + missing + ": " + question(name + " " + version));
+  }
+}
+
+/**
  * The numbers of edgeVersion a release knows.
  *
  * @param {string} file - its edge-version.js
@@ -109,15 +133,7 @@ export async function edgeVersionsOf(file, about)
 {
   if (!existsSync(file))
   {
-    const { name, version } = JSON.parse(readFileSync(about, "utf-8"));
-    const first = FIRST_MARKED.get(name);
-    const parts = /^(\d+)\.(\d+)\.(\d+)$/.exec(version ?? "")?.slice(1).map(Number);
-    const at = parts?.findIndex(function(part, i) { return part !== first?.[i]; });
-
-    if (first == null || parts == null || at < 0 || parts[at] > first[at])
-    {
-      throw new Error("no " + file + ": which numbers of edgeVersion does " + name + " " + version + " know?");
-    }
+    requireBefore(FIRST_MARKED, about, file, function(release) { return "which numbers of edgeVersion does " + release + " know?"; });
 
     return [];
   }
@@ -186,29 +202,54 @@ export async function toolServerSections(dirs, files, diagrams, workers, cache)
 {
   const drawn = diagrams.filter(function(d) { return d.xml != null; });
   const sides = { before: toolServer(dirs.before, files, cache), after: toolServer(dirs.after, files, cache) };
+  // Where draw.io's CDN can't be reached, a tool server routes with the core in its package
+  const own = { routing: null, elk: files.elk };
+  const packaged = { before: toolServer(dirs.before, own, cache), after: toolServer(dirs.after, own, cache) };
   const asIs = function(value) { return value; };
   const plain = await outputs(sides.before, jobsOf(drawn, {}), workers);
   const routed = await outputs(sides.before, jobsOf(drawn, { routing: "libavoid" }), workers);
   const elk = await outputs(sides.before, jobsOf(drawn, { postLayout: "elk" }), workers);
-  const again = madeOf(routed, asIs, { options: { routing: "libavoid" } });
+
+  // Files that the last release routed, saved again and routed again. Either core
+  // can have made the file and either can get it: the CDN can go away, or come
+  // back, between two saves.
+  async function routedFiles(what, jobs, output, unrouted)
+  {
+    const saved = [];
+    const again = [];
+
+    for (const [made, from] of [[output, ""], [await outputs(packaged.before, jobs, workers), " from the core in the package"]])
+    {
+      const next = madeOf(made, asIs, { options: { routing: "libavoid" } });
+
+      saved.push({ title: what + from + ", saved again", ...await both(sides, madeOf(made, asIs, { options: {} }), workers),
+        ...((unrouted != null) ? { effect: effect(made, unrouted) } : {}) });
+
+      for (const [used, core] of [[sides, ""], [packaged, " with the core in the package"]])
+      {
+        again.push({ title: what + from + " whose lines stay, routed again" + core, ...routedAgain(await both(used, next, workers), next) });
+      }
+    }
+
+    return { saved: saved, again: again };
+  }
+
+  const ofRouted = await routedFiles("a routed file", jobsOf(drawn, { routing: "libavoid" }), routed, plain);
   const sections =
   [
     { title: "a saved file, saved again", ...await both(sides, madeOf(plain, asIs, { options: {} }), workers) },
-    { title: "a routed file, saved again", ...await both(sides, madeOf(routed, asIs, { options: {} }), workers), effect: effect(routed, plain) },
+    ...ofRouted.saved,
     { title: "a file laid out with ELK, saved again", ...await both(sides, madeOf(elk, asIs, { options: {} }), workers), effect: effect(elk, plain) },
-    { title: "a routed file whose lines stay, routed again", ...routedAgain(await both(sides, again, workers), again) }
+    ...ofRouted.again
   ];
 
   for (const number of await edgeVersionsOf(join(dirs.before, "src/edge-version.js"), join(dirs.before, "package.json")))
   {
-    const marked = await outputs(sides.before, markedJobs(drawn, number, { routing: "libavoid" }), workers);
-
-    sections.push({ title: "a file drawn with edgeVersion=" + number + ", saved again", ...await both(sides, madeOf(marked, asIs, { options: {} }), workers) });
-
     // Their lines can have what only new edges get, which the routed files above don't
-    const markedAgain = madeOf(marked, asIs, { options: { routing: "libavoid" } });
+    const jobs = markedJobs(drawn, number, { routing: "libavoid" });
+    const { saved, again } = await routedFiles("a file drawn with edgeVersion=" + number, jobs, await outputs(sides.before, jobs, workers));
 
-    sections.push({ title: "a file drawn with edgeVersion=" + number + " whose lines stay, routed again", ...routedAgain(await both(sides, markedAgain, workers), markedAgain) });
+    sections.push(...saved, ...again);
   }
 
   return sections.map(function(section) { return { compare: compareAll, ...section }; });
@@ -467,6 +508,25 @@ async function openChats(viewers, jobs, jobsAfter, workers)
   return shown;
 }
 
+/**
+ * Whether the server of a release can convert texts: by its code, never by what
+ * came out, so that a release that converted none by mistake is noticed.
+ *
+ * @param {string} file - its shared/convert/index.js
+ * @param {string} about - its package.json: only a release from before the first converters has no such file
+ */
+function convertsTexts(file, about)
+{
+  if (!existsSync(file))
+  {
+    requireBefore(FIRST_CONVERTING, about, file, function(release) { return "does " + release + " convert texts?"; });
+
+    return false;
+  }
+
+  return true;
+}
+
 // Of the results of a text, those the server converted. The others hold the
 // text, which the viewer converts, so there is no XML to send again.
 function converted(output)
@@ -481,11 +541,22 @@ function converted(output)
   return { names: kept.map(function(i) { return output.names[i]; }), made: kept.map(function(i) { return output.made[i]; }) };
 }
 
-// The XML of a result as it leaves the chat: the viewer takes out edgeVersion,
-// which says that an edge is new
-function sentXml(payload)
+/**
+ * The XML of a result as it leaves the chat: the viewer takes out edgeVersion,
+ * which says that an edge is new, with the code of its release. A label can
+ * hold the same text, and stays.
+ *
+ * @param {string} file - the edge-version.js of the release; one from before it takes out nothing
+ * @returns {Promise<function({xml: ?string}): ?string>}
+ */
+async function sentXmlOf(file)
 {
-  return payload.xml?.replace(/edgeVersion=\d+;?/g, "");
+  const { createEdgeVersions } = existsSync(file) ? await import(pathToFileURL(file).href) : {};
+
+  return function(payload)
+  {
+    return (createEdgeVersions != null && payload.xml != null) ? createEdgeVersions().take(payload.xml).xml : payload.xml;
+  };
 }
 
 /**
@@ -506,19 +577,29 @@ export async function appServerSections(root, dirs, diagrams, workers, servers, 
   const elk = await outputs(servers.before, jobsOf(drawn, { postLayout: "elk" }), workers);
   const text = await outputs(servers.before, jobsOf(texts, {}), workers);
   const marks = [];
+  const edgeVersion = join(dirs.before, "../shared/edge-version.js");
 
-  for (const number of await edgeVersionsOf(join(dirs.before, "../shared/edge-version.js"), join(dirs.before, "package.json")))
+  for (const number of await edgeVersionsOf(edgeVersion, join(dirs.before, "package.json")))
   {
     marks.push(await outputs(servers.before, markedJobs(drawn, number, {}), workers));
   }
 
   // Every kind of result, sent to create_diagram again with nothing asked for
   const resent = [];
+  const sentXml = await sentXmlOf(edgeVersion);
+  const sendAgain = async function(title, output, xmlOfResult)
+  {
+    return { title: title + ", sent again", ...await both(servers, madeOf(output, xmlOfResult, { options: {} }), workers), compare: comparePayloads };
+  };
+  // Left out only where the last release has no converters. One that has them and converted nothing fails as empty.
+  const fromText = convertsTexts(join(dirs.before, "../shared/convert/index.js"), join(dirs.before, "package.json")) ?
+    [["a result converted from text", converted(text)]] : [];
 
-  for (const [title, output] of [["a result", plain], ["a routed result", routed], ["a result laid out with ELK", elk], ["a result converted from text", converted(text)],
+  for (const [title, output] of [["a result", plain], ["a routed result", routed], ["a result laid out with ELK", elk],
+    ...fromText,
     ...marks.map(function(marked, i) { return ["a result drawn with edgeVersion=" + (i + 1), marked]; })])
   {
-    resent.push({ title: title + ", sent again", ...await both(servers, madeOf(output, sentXml, { options: {} }), workers), compare: comparePayloads });
+    resent.push(await sendAgain(title, output, sentXml));
   }
 
   const sections = [...resent];
@@ -533,8 +614,9 @@ export async function appServerSections(root, dirs, diagrams, workers, servers, 
     sections.push({ title: "an old chat, routed", ...first, compare: compareDrawn,
       effect: routedIn(first) });
 
-    // A routed diagram that was sent again: its result says keepRoutes, which
-    // is the server's to say, so nothing here says it instead
+    // What the model reads of a chat and sends on is the viewer's diagram, not
+    // the result it was drawn from. The result for it says keepRoutes, which is
+    // the server's to say, so nothing here says it instead
     const sent = await both(servers, madeOf({ names: first.names, made: first.before }, xmlOf, { options: {} }), workers);
     const kept = sentAgain(sent);
 
@@ -572,10 +654,18 @@ export async function appServerSections(root, dirs, diagrams, workers, servers, 
     // Apart from the others, or nobody sees that no layout ran on either side
     const laidOut = jobs.filter(function(job) { return job.payload?.postLayout === "elk"; });
     const others = jobs.filter(function(job) { return job.payload?.postLayout !== "elk"; });
+    const opened = await openChats(viewers, others, others, workers);
     const elkShown = await openChats(viewers, laidOut, laidOut, workers);
 
-    sections.push({ title: "an old chat, opened", ...await openChats(viewers, others, others, workers), compare: compareDrawn });
+    sections.push({ title: "an old chat, opened", ...opened, compare: compareDrawn });
     sections.push({ title: "an old chat, laid out and opened (ELK)", ...requireLayout(elkShown), compare: compareDrawn });
+
+    const shownAgain = await sendAgain("a result as its opened chat has it",
+      { names: opened.names.concat(elkShown.names), made: opened.before.concat(elkShown.before) }, xmlOf);
+
+    sections.push(shownAgain);
+    // Only where today's result has a new key: the others are alike, or the section above says so
+    again.push(...chatsOf({ ...shownAgain, first: -1 }).more.map(function(job) { return { ...job, name: job.name + " (as opened, sent again)" }; }));
 
     // A result sent again: as today's result, where that has more in it than
     // the last release's

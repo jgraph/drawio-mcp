@@ -256,6 +256,17 @@ export function parse(xml)
   return top;
 }
 
+// Whether a style has a name somewhere after a key
+function nameAfterKey(entries)
+{
+  const firstKey = entries.findIndex(function(entry) { return entry.trim().indexOf("=") > 0; });
+
+  return firstKey >= 0 && entries.some(function(entry, i)
+  {
+    return i > firstKey && entry.trim() !== "" && entry.trim().indexOf("=") <= 0;
+  });
+}
+
 // The last of several entries for a key counts, as in draw.io; names without a
 // value (stylesheet names such as ellipse) keep their order. A name is written
 // over the keys before it, and a style that starts with a semicolon has no
@@ -263,13 +274,8 @@ export function parse(xml)
 function addStyle(facts, style)
 {
   const names = [];
-  const entries = style.split(";").map(function(entry) { return entry.trim(); });
-  const firstKey = entries.findIndex(function(entry) { return entry.indexOf("=") > 0; });
 
-  if (style.startsWith(";") || (firstKey >= 0 && entries.some(function(entry, i)
-  {
-    return i > firstKey && entry !== "" && entry.indexOf("=") <= 0;
-  })))
+  if (style.startsWith(";") || nameAfterKey(style.split(";")))
   {
     facts.set("style as written", style.replace(/;+$/, ""));
   }
@@ -451,17 +457,43 @@ function isRoute(key, line)
     (end != null && line.has(end));
 }
 
-/** The facts of a line without its route, as isRoute has it for the line before. */
-function withoutRoute(facts, line)
+/**
+ * The facts of a line without its route, as isRoute has it for `line`: the one
+ * that was given. The order of its style is a fact of what is left only: an
+ * entry of the route that stood before a name decided nothing else. The point
+ * of an end is drawn where that end is at no shape of the page, whatever it was
+ * at in the XML that was given, so it is no route there.
+ *
+ * @param {Map<string, string>} facts
+ * @param {Map<string, string>} line - its facts as it was given
+ * @param {Map<string, Map<string, string>>} cells - the cells of the page that `facts` is from
+ */
+function withoutRoute(facts, line, cells)
 {
-  const rest = new Map(Array.from(facts).filter(function([key]) { return !isRoute(key, line); }));
+  const loose = ["source", "target"].filter(function(end) { return !cells.has(facts.get(end)); });
+  const rest = new Map(Array.from(facts).filter(function([key])
+  {
+    return !isRoute(key, line) || loose.some(function(end) { return (key + " ").startsWith("geometry " + end + "Point "); });
+  }));
 
   if (rest.has("style as written"))
   {
-    rest.set("style as written", rest.get("style as written").split(";").filter(function(entry)
+    const written = rest.get("style as written");
+    const entries = written.split(";").filter(function(entry)
     {
-      return !isRoute("style " + entry.split("=")[0].trim(), line);
-    }).join(";"));
+      // Only a key: a name can be the same word, as a style of the stylesheet
+      return entry.trim().indexOf("=") <= 0 || !isRoute("style " + entry.split("=")[0].trim(), line);
+    });
+
+    // Empty: a style of semicolons only, which has no default style either
+    if (written === "" || written.startsWith(";") || nameAfterKey(entries))
+    {
+      rest.set("style as written", entries.join(";"));
+    }
+    else
+    {
+      rest.delete("style as written");
+    }
   }
 
   return rest;
@@ -473,13 +505,14 @@ function withoutRoute(facts, line)
  *
  * @param {string} given - the XML it got
  * @param {string} made - what it made of it
- * @returns {{redrawn: Set<string>, left: number}} the page and ID of each (for compareXml), and how many lines it left
+ * @returns {{redrawn: Map<string, Map<string, string>>, left: number}} the page and ID of each with its facts in the XML
+ *   the release got (for compareXml), and how many lines it left
  */
 export function redrawnLines(given, made)
 {
   const a = pages(given);
   const b = pages(made);
-  const redrawn = new Set();
+  const redrawn = new Map();
   let left = 0;
 
   a.forEach(function(page, i)
@@ -495,7 +528,7 @@ export function redrawnLines(given, made)
 
       if (differing(facts, other).some(function(key) { return isRoute(key, facts); }))
       {
-        redrawn.add(i + " " + id);
+        redrawn.set(i + " " + id, facts);
       }
       else
       {
@@ -510,10 +543,11 @@ export function redrawnLines(given, made)
 /**
  * @param {string} before - the XML of the last release
  * @param {string} after - the XML of what would be released
- * @param {Set<string>} [anew] - lines that may take another route, and differ in nothing else (redrawnLines)
+ * @param {Map<string, Map<string, string>>} [anew] - lines that may take another route, and differ in nothing else
+ *   (redrawnLines), as they were given: a connection point that was in none of it, but that a release chose, is of its route
  * @returns {Array<{cell: string, what: string, before: string, after: string}>} empty when both are drawn alike
  */
-export function compareXml(before, after, anew = new Set())
+export function compareXml(before, after, anew = new Map())
 {
   if (before === after)
   {
@@ -557,9 +591,11 @@ export function compareXml(before, after, anew = new Set())
         continue;
       }
 
-      if (anew.has(i + " " + id))
+      const given = anew.get(i + " " + id);
+
+      if (given != null)
       {
-        [from, to] = [withoutRoute(from, from), withoutRoute(to, from)];
+        [from, to] = [withoutRoute(from, given, a[i].cells), withoutRoute(to, given, b[i].cells)];
       }
 
       const keys = differing(from, to);
