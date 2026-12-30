@@ -107,7 +107,7 @@ async function verdictOf(t, change, { diagrams = DIAGRAMS, before = "return payl
       {
         opened.push(job);
 
-        return { note: "laid out: " + (job.payload.postLayout === "elk"), xml: finished(job.payload.xml), drawn: [] };
+        return { note: "laid out: " + (job.payload.postLayout === "elk"), xml: finished(job.payload.xml).replace("finished=1", "finished=1;opened=1"), drawn: [] };
       }) };
   };
 
@@ -482,6 +482,15 @@ test("the diagram that the viewer made of a result is sent again too", async fun
 
   assert.deepEqual(failing(await verdictOf(t, before, { before: before })), []);
   assert.deepEqual(failing(await verdictOf(t, "return payload;", { before: before })), titles);
+});
+
+test("a diagram as its opened chat has it is opened again where its result has a new key", async function(t)
+{
+  // The same XML, which only the viewer then lays out
+  const verdict = await verdictOf(t, `return args.xml?.includes("opened=1") ? { ...payload, postLayout: "elk" } : payload;`);
+
+  assert.deepEqual(failing(verdict), ["a result sent again, both opened"]);
+  assert.equal(verdict.different, 5, "each of those opened chats");
 });
 
 test("a label that looks like edgeVersion is sent again as it is", async function(t)

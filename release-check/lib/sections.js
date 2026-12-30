@@ -210,14 +210,19 @@ export async function toolServerSections(dirs, files, diagrams, workers, cache)
   // Without a network a server routes with the copy of the core it ships, which can be another one than draw.io's
   const ownFiles = { routing: null, elk: files.elk };
   const own = { before: toolServer(dirs.before, ownFiles, cache), after: toolServer(dirs.after, ownFiles, cache) };
-  const ownAgain = madeOf(await outputs(own.before, jobsOf(drawn, { routing: "libavoid" }), workers), asIs, { options: { routing: "libavoid" } });
+  const ownRoutedAgain = async function(title, jobs)
+  {
+    const again = madeOf(await outputs(own.before, jobs, workers), asIs, { options: { routing: "libavoid" } });
+
+    return { title: title + " whose lines stay, routed again with it", ...routedAgain(await both(own, again, workers), again) };
+  };
   const sections =
   [
     { title: "a saved file, saved again", ...await both(sides, madeOf(plain, asIs, { options: {} }), workers) },
     { title: "a routed file, saved again", ...await both(sides, madeOf(routed, asIs, { options: {} }), workers), effect: effect(routed, plain) },
     { title: "a file laid out with ELK, saved again", ...await both(sides, madeOf(elk, asIs, { options: {} }), workers), effect: effect(elk, plain) },
     { title: "a routed file whose lines stay, routed again", ...routedAgain(await both(sides, again, workers), again) },
-    { title: "a file routed with the package's own core whose lines stay, routed again with it", ...routedAgain(await both(own, ownAgain, workers), ownAgain) }
+    await ownRoutedAgain("a file routed with the package's own core", jobsOf(drawn, { routing: "libavoid" }))
   ];
 
   for (const number of await edgeVersionsOf(join(dirs.before, "src/edge-version.js"), join(dirs.before, "package.json")))
@@ -230,6 +235,7 @@ export async function toolServerSections(dirs, files, diagrams, workers, cache)
     const markedAgain = madeOf(marked, asIs, { options: { routing: "libavoid" } });
 
     sections.push({ title: "a file drawn with edgeVersion=" + number + " whose lines stay, routed again", ...routedAgain(await both(sides, markedAgain, workers), markedAgain) });
+    sections.push(await ownRoutedAgain("a file drawn with edgeVersion=" + number + " and routed with the package's own core", markedJobs(drawn, number, { routing: "libavoid" })));
   }
 
   return sections.map(function(section) { return { compare: compareAll, ...section }; });
@@ -639,8 +645,13 @@ export async function appServerSections(root, dirs, diagrams, workers, servers, 
 
     sections.push({ title: "an old chat, opened", ...opened, compare: compareDrawn });
     sections.push({ title: "an old chat, laid out and opened (ELK)", ...requireLayout(elkShown), compare: compareDrawn });
-    sections.push(await sendAgain("a result as its opened chat has it",
-      { names: opened.names.concat(elkShown.names), made: opened.before.concat(elkShown.before) }, xmlOf));
+
+    const shownAgain = await sendAgain("a result as its opened chat has it",
+      { names: opened.names.concat(elkShown.names), made: opened.before.concat(elkShown.before) }, xmlOf);
+
+    sections.push(shownAgain);
+    // Only where today's result has a new key: the others are alike, or the section above says so
+    again.push(...chatsOf({ ...shownAgain, first: -1 }).more.map(function(job) { return { ...job, name: job.name + " (as opened, sent again)" }; }));
 
     // A result sent again: as today's result, where that has more in it than
     // the last release's

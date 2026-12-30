@@ -60,7 +60,8 @@ const BEFORE = `return xml.includes("made=1") ? xml : xml.replace("a=1", "a=1;ma
 
 // The sections that route the last release's files again
 const OWN_CORE = "a file routed with the package's own core whose lines stay, routed again with it";
-const AGAIN = ["a routed file whose lines stay, routed again", OWN_CORE, "a file drawn with edgeVersion=1 whose lines stay, routed again"];
+const AGAIN = ["a routed file whose lines stay, routed again", OWN_CORE, "a file drawn with edgeVersion=1 whose lines stay, routed again",
+  "a file drawn with edgeVersion=1 and routed with the package's own core whose lines stay, routed again with it"];
 
 // Gives the first line of a diagram that has no waypoints one, as routing does
 function via(x)
@@ -106,7 +107,7 @@ test("a release that saves everything as the last one did passes", async functio
 
   assert.deepEqual(failing(verdict), []);
   assert.equal(verdict.passed, true);
-  assert.equal(verdict.sections.length, 7);
+  assert.equal(verdict.sections.length, 8);
 });
 
 test("one that generates new diagrams differently, and leaves those that were output, passes", async function(t)
@@ -115,7 +116,7 @@ test("one that generates new diagrams differently, and leaves those that were ou
 
   assert.deepEqual(failing(verdict), []);
   assert.equal(verdict.passed, true);
-  assert.deepEqual(verdict.sections.map(function(s) { return s.compared; }), [3, 3, 3, 3, 3, 3, 3]);
+  assert.deepEqual(verdict.sections.map(function(s) { return s.compared; }), [3, 3, 3, 3, 3, 3, 3, 3]);
 });
 
 test("one that changes only diagrams that were output fails", async function(t)
@@ -123,7 +124,7 @@ test("one that changes only diagrams that were output fails", async function(t)
   const verdict = await verdictOf(t, `return xml.includes("made=1") ? xml.replace('width="80"', 'width="81"') : xml;`);
 
   assert.equal(verdict.different, 3);
-  assert.equal(failing(verdict).length, 7);
+  assert.equal(failing(verdict).length, 8);
 });
 
 test("a line the last release draws anew when asked again may get another route, one it leaves may not", async function(t)
@@ -146,8 +147,14 @@ test("a release whose own copy of the routing core draws a file anew fails", asy
     return (args.routing != null && ROUTING_CORE.url.includes("vendor/libavoid")) ? xml${via(7)} : xml;`;
   const verdict = await verdictOf(t, change);
 
-  assert.deepEqual(failing(verdict), [OWN_CORE]);
+  assert.deepEqual(failing(verdict), [OWN_CORE, AGAIN[3]]);
   assert.equal(verdict.different, 3);
+
+  // Only the lines that were drawn with a released edgeVersion
+  const marked = await verdictOf(t, change.replace("args.routing != null", '$& && xml.includes("edgeVersion=1")'));
+
+  assert.deepEqual(failing(marked), [AGAIN[3]]);
+  assert.equal(marked.different, 3);
 });
 
 test("beside a line the last release draws anew, the lines and shapes it leaves still have to stay", async function(t)
@@ -215,7 +222,7 @@ test("a shape that moves, in one diagram of the set, fails it", async function(t
 
   assert.equal(verdict.passed, false);
   assert.equal(verdict.different, 1);
-  assert.equal(failing(verdict).length, 7);
+  assert.equal(failing(verdict).length, 8);
 });
 
 test("a routed line that is drawn differently when it is routed again fails it, only there", async function(t)
@@ -241,7 +248,7 @@ test("a file that was drawn with a released edgeVersion is compared too", async 
 {
   const verdict = await verdictOf(t, `return xml.replace("edgeVersion=1;", "edgeVersion=1;b=1;");`);
 
-  assert.deepEqual(failing(verdict), ["a file drawn with edgeVersion=1, saved again", AGAIN[2]]);
+  assert.deepEqual(failing(verdict), ["a file drawn with edgeVersion=1, saved again", AGAIN[2], AGAIN[3]]);
 });
 
 test("a line that was drawn with a released edgeVersion and stays when it is routed again has to go on staying", async function(t)
@@ -250,7 +257,7 @@ test("a line that was drawn with a released edgeVersion and stays when it is rou
 
   assert.equal(verdict.passed, false);
   assert.equal(verdict.different, 3);
-  assert.deepEqual(failing(verdict), [AGAIN[2]]);
+  assert.deepEqual(failing(verdict), [AGAIN[2], AGAIN[3]]);
 });
 
 test("a release that fails, ends, or leaves out the routing or its core doesn't pass", async function(t)
