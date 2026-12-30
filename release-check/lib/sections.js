@@ -185,12 +185,17 @@ export async function toolServerSections(dirs, files, diagrams, workers, cache)
   const routed = await outputs(sides.before, jobsOf(drawn, { routing: "libavoid" }), workers);
   const elk = await outputs(sides.before, jobsOf(drawn, { postLayout: "elk" }), workers);
   const again = madeOf(routed, asIs, { options: { routing: "libavoid" } });
+  // Without a network a server routes with the copy of the core it ships, which can be another one than draw.io's
+  const ownFiles = { routing: null, elk: files.elk };
+  const own = { before: toolServer(dirs.before, ownFiles, cache), after: toolServer(dirs.after, ownFiles, cache) };
+  const ownAgain = madeOf(await outputs(own.before, jobsOf(drawn, { routing: "libavoid" }), workers), asIs, { options: { routing: "libavoid" } });
   const sections =
   [
     { title: "a saved file, saved again", ...await both(sides, madeOf(plain, asIs, { options: {} }), workers) },
     { title: "a routed file, saved again", ...await both(sides, madeOf(routed, asIs, { options: {} }), workers), effect: effect(routed, plain) },
     { title: "a file laid out with ELK, saved again", ...await both(sides, madeOf(elk, asIs, { options: {} }), workers), effect: effect(elk, plain) },
-    { title: "a routed file whose lines stay, routed again", ...routedAgain(await both(sides, again, workers), again) }
+    { title: "a routed file whose lines stay, routed again", ...routedAgain(await both(sides, again, workers), again) },
+    { title: "a file routed with the package's own core whose lines stay, routed again with it", ...routedAgain(await both(own, ownAgain, workers), ownAgain) }
   ];
 
   for (const number of await edgeVersionsOf(join(dirs.before, "src/edge-version.js"), join(dirs.before, "package.json")))
@@ -389,11 +394,22 @@ function converted(output)
   return { names: kept.map(function(i) { return output.names[i]; }), made: kept.map(function(i) { return output.made[i]; }) };
 }
 
-// The XML of a result as it leaves the chat: the viewer takes out edgeVersion,
-// which says that an edge is new
-function sentXml(payload)
+/**
+ * The XML of a result as it leaves the chat: the viewer takes out edgeVersion,
+ * which says that an edge is new, with the code of its release. A label can
+ * hold the same text, and stays.
+ *
+ * @param {string} file - the edge-version.js of the release; one from before it takes out nothing
+ * @returns {Promise<function({xml: ?string}): ?string>}
+ */
+async function sentXmlOf(file)
 {
-  return payload.xml?.replace(/edgeVersion=\d+;?/g, "");
+  const { createEdgeVersions } = existsSync(file) ? await import(pathToFileURL(file).href) : {};
+
+  return function(payload)
+  {
+    return (createEdgeVersions != null && payload.xml != null) ? createEdgeVersions().take(payload.xml).xml : payload.xml;
+  };
 }
 
 /**
@@ -414,19 +430,28 @@ export async function appServerSections(root, dirs, diagrams, workers, start = s
   const elk = await outputs(servers.before, jobsOf(drawn, { postLayout: "elk" }), workers);
   const text = await outputs(servers.before, jobsOf(texts, {}), workers);
   const marks = [];
+  const edgeVersion = join(dirs.before, "../shared/edge-version.js");
 
-  for (const number of await edgeVersionsOf(join(dirs.before, "../shared/edge-version.js"), join(dirs.before, "package.json")))
+  for (const number of await edgeVersionsOf(edgeVersion, join(dirs.before, "package.json")))
   {
     marks.push(await outputs(servers.before, markedJobs(drawn, number, {}), workers));
   }
 
   // Every kind of result, sent to create_diagram again with nothing asked for
   const resent = [];
+  const sentXml = await sentXmlOf(edgeVersion);
+  const sendAgain = async function(title, output, xmlOfResult)
+  {
+    return { title: title + ", sent again", ...await both(servers, madeOf(output, xmlOfResult, { options: {} }), workers), compare: comparePayloads };
+  };
+  // None where the last release leaves every text to the viewer. One it failed to convert is among them.
+  const fromText = converted(text);
 
-  for (const [title, output] of [["a result", plain], ["a routed result", routed], ["a result laid out with ELK", elk], ["a result converted from text", converted(text)],
+  for (const [title, output] of [["a result", plain], ["a routed result", routed], ["a result laid out with ELK", elk],
+    ...((fromText.names.length > 0) ? [["a result converted from text", fromText]] : []),
     ...marks.map(function(marked, i) { return ["a result drawn with edgeVersion=" + (i + 1), marked]; })])
   {
-    resent.push({ title: title + ", sent again", ...await both(servers, madeOf(output, sentXml, { options: {} }), workers), compare: comparePayloads });
+    resent.push(await sendAgain(title, output, sentXml));
   }
 
   const sections = [...resent];
@@ -440,6 +465,11 @@ export async function appServerSections(root, dirs, diagrams, workers, start = s
     sections.push({ title: "an old chat, routed", ...first, compare: compareDrawn,
       effect: first.before.filter(function(r) { return /routed: true/.test(r.value?.note); }).length });
 
+    // What the model reads of a chat and sends on is the viewer's diagram, not the result it was drawn from
+    const routedByViewer = await sendAgain("a result as the viewer routed it", { names: first.names, made: first.before }, xmlOf);
+
+    sections.push(routedByViewer);
+
     // The result of a routed diagram that was sent again says keepRoutes
     sections.push({ title: "an old chat with routes, routed", compare: compareDrawn,
       ...await both(routes, madeOf({ names: first.names, made: first.before }, xmlOf, { keep: true }), workers) });
@@ -451,7 +481,7 @@ export async function appServerSections(root, dirs, diagrams, workers, start = s
     // are opened where they have a new key).
     const ways = [wayOf(plain, { first: 5, how: "" }), wayOf(routed, { how: " (routing)" }), wayOf(elk, { first: 10, how: " (ELK)" }),
       wayOf(text, { whole: true, how: "", argsOf: function(i) { return texts[i].source; } }),
-      ...resent.map(function(section, i) { return { ...section, first: (i === 0) ? 12 : -1, how: " (" + section.title + ")" }; }),
+      ...[...resent, routedByViewer].map(function(section, i) { return { ...section, first: (i === 0) ? 12 : -1, how: " (" + section.title + ")" }; }),
       ...marks.map(function(marked) { return wayOf(marked, { first: 15, how: " (new edges)" }); })];
     const jobs = [];
     const again = [];
@@ -465,7 +495,10 @@ export async function appServerSections(root, dirs, diagrams, workers, start = s
       again.push(...chats.filter(function(job) { return JSON.stringify(job.payload) !== JSON.stringify(job.today); }).concat(more).map(named));
     });
 
-    sections.push({ title: "an old chat, opened", ...await openChats(viewers, jobs, jobs, workers), compare: compareDrawn });
+    const opened = await openChats(viewers, jobs, jobs, workers);
+
+    sections.push({ title: "an old chat, opened", ...opened, compare: compareDrawn });
+    sections.push(await sendAgain("a result as its opened chat has it", { names: opened.names, made: opened.before }, xmlOf));
 
     // A result sent again: as today's result, where that has more in it than
     // the last release's

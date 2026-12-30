@@ -56,7 +56,7 @@ test("of a line that is drawn anew only the route may differ", function()
   const styled = function(xml, entries) { return xml.replace("edgeStyle=orthogonalEdgeStyle;", "edgeStyle=orthogonalEdgeStyle;" + entries); };
   const open = function(x) { return before.replace(' target="b"', "").replace("</Array>", '</Array><mxPoint x="' + x + '" y="9" as="targetPoint"/>'); };
 
-  assert.deepEqual(Array.from(anew), ["0 e"]);
+  assert.deepEqual(Array.from(anew.keys()), ["0 e"]);
 
   for (const [name, after] of Object.entries({
     "other waypoints": before.replace('x="210"', 'x="220"'),
@@ -83,18 +83,47 @@ test("of a line that is drawn anew only the route may differ", function()
     assert.deepEqual(whatAnew(after), [expected], name);
   }
 
-  assert.deepEqual(whatAnew(styled(before, "exitX=0;exitY=0.5;"), styled(before, "exitX=1;exitY=0.5;")), ["style e"], "a fixed connection point");
-  assert.deepEqual(whatAnew(open(8), open(7)), ["line e"], "an end at no shape");
+  // What is fixed, the XML says that the release got: a point that the release
+  // chose itself is of its route
+  const whatOf = function(given, from, to) { return compareXml(from, to, redrawnLines(given, from).redrawn).map(function(d) { return d.what + " " + d.cell; }); };
+  const fixed = styled(XML, "exitX=1;exitY=0.5;");
+  const moved = fixed.replace('y="30"', 'y="31"');
+
+  assert.deepEqual(whatOf(fixed, moved, moved.replace("exitX=1;", "exitX=0;")), ["style e"], "a fixed connection point");
+  assert.deepEqual(whatOf(fixed, moved.replace("exitX=1;", "exitX=0;"), moved.replace("exitX=1;", "exitX=0;exitDx=5;")), ["style e"],
+    "a fixed connection point that the release moved itself");
+  assert.deepEqual(whatOf(XML, styled(before, "exitX=1;exitY=0.5;"), styled(before, "exitX=0;exitY=0.5;")), [], "a point that both chose");
+  assert.deepEqual(whatOf(XML, styled(before, "exitX=1;exitY=0.5;"), before), [], "a point that only the last release chose");
+  assert.deepEqual(whatOf(open(6), open(7), open(8)), ["line e"], "an end at no shape");
 
   // A name after a key, where the order counts
   assert.deepEqual(whatAnew(styled(before, "jettySize=30;named;"), styled(before, "jettySize=auto;named;")), []);
   assert.deepEqual(whatAnew(styled(before, "named;jettySize=30;a=1;"), styled(before, "a=1;named;")), ["style e"]);
 });
 
+test("the order of a style decides nothing where only an entry of the route stood before the name", function()
+{
+  const before = XML.replace('<mxPoint x="200" y="30"/>', '<mxPoint x="210" y="30"/>');
+  const anew = redrawnLines(XML, before).redrawn;
+  const whatAnew = function(after, from) { return compareXml(from, after, anew).map(function(d) { return d.what + " " + d.cell; }); };
+  const style = function(xml, value) { return xml.replace("edgeStyle=orthogonalEdgeStyle;", value); };
+
+  assert.deepEqual(whatAnew(style(before, "named;jettySize=30;a=1;"), style(before, "jettySize=30;named;a=1;")), []);
+  assert.deepEqual(whatAnew(style(before, "named;b=1;a=1;"), style(before, "jettySize=30;named;a=1;b=1;")), []);
+  assert.deepEqual(whatAnew(style(before, "named;a=1;"), style(before, ";jettySize=30;named;a=1;")), ["style e"], "without the default style");
+});
+
 test("a line is drawn anew when its route is another one, not when only its look is", function()
 {
-  assert.deepEqual(redrawnLines(XML, XML.replace("edgeStyle=", "endArrow=none;edgeStyle=")), { redrawn: new Set(), left: 1 });
-  assert.deepEqual(redrawnLines(XML, XML.replace('y="30"', 'y="31"')), { redrawn: new Set(["0 e"]), left: 0 });
+  const lines = function(made)
+  {
+    const found = redrawnLines(XML, made);
+
+    return { redrawn: Array.from(found.redrawn.keys()), left: found.left };
+  };
+
+  assert.deepEqual(lines(XML.replace("edgeStyle=", "endArrow=none;edgeStyle=")), { redrawn: [], left: 1 });
+  assert.deepEqual(lines(XML.replace('y="30"', 'y="31"')), { redrawn: ["0 e"], left: 0 });
 });
 
 test("a difference on another page and in an object's cell is found", function()

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { appServerSections } from "../lib/sections.js";
@@ -39,10 +39,7 @@ createInterface({ input: process.stdin }).on("line", function(line)
   }
 });
 `;
-const EDGE_VERSION = `export function createEdgeVersions()
-{
-  return { take: function(xml) { return { xml: xml, versions: { e: 1 } }; } };
-}`;
+const EDGE_VERSION = readFileSync(new URL("../../shared/edge-version.js", import.meta.url), "utf-8");
 
 function page(style)
 {
@@ -53,7 +50,7 @@ function page(style)
 const DIAGRAMS = [1, 2, 3].map(function(i) { return { name: "written:" + i, xml: page("a=1;n=" + i) }; }).concat([
   { name: "text:flowchart", source: { mermaid: "flowchart" } }, { name: "text:gantt", source: { mermaid: "gantt" } }]);
 
-async function verdictOf(t, change)
+async function verdictOf(t, change, { diagrams = DIAGRAMS, before = "return payload;" } = {})
 {
   const root = mkdtempSync(join(tmpdir(), "release-check-test-"));
   const opened = [];
@@ -74,7 +71,8 @@ async function verdictOf(t, change)
     return dir;
   }
 
-  // A viewer that draws what it gets
+  // A viewer that finishes each diagram: its lines look like no result's
+  const finished = function(xml) { return (xml ?? page("")).replace(/ style="[^"]*"/g, ' style="finished=1"'); };
   const viewer = function(run)
   {
     return function() { return { open: async function() { return { close: async function() {} }; }, run: run }; };
@@ -82,16 +80,16 @@ async function verdictOf(t, change)
   const viewers = async function()
   {
     return { close: async function() {},
-      routes: viewer(async function(_, job) { return { note: "routed: true", xml: job.xml, drawn: [] }; }),
+      routes: viewer(async function(_, job) { return { note: "routed: true", xml: finished(job.xml), drawn: [] }; }),
       chats: viewer(async function(_, job)
       {
         opened.push(job);
 
-        return { note: "", xml: job.payload.xml ?? "", drawn: [] };
+        return { note: "", xml: finished(job.payload.xml), drawn: [] };
       }) };
   };
 
-  const verdict = judge(await appServerSections(root, { before: make("before", "return payload;"), after: make("after", change) }, DIAGRAMS, 4, viewers));
+  const verdict = judge(await appServerSections(root, { before: make("before", before), after: make("after", change) }, diagrams, 4, viewers));
 
   return { ...verdict, opened: opened };
 }
@@ -133,4 +131,46 @@ test("a key that only such a result gets now is opened in the viewer", async fun
   const verdict = await verdictOf(t, `return args.xml?.includes("converted=1") ? { ...payload, turned: true } : payload;`);
 
   assert.ok(verdict.opened.some(function(job) { return job.name.startsWith("text:flowchart") && job.payload.turned === true; }));
+});
+
+test("the diagram that the viewer made of a result is sent again too", async function(t)
+{
+  const titles = ["a result as the viewer routed it, sent again", "a result as its opened chat has it, sent again"];
+  const changed = await verdictOf(t, `return { ...payload, xml: payload.xml?.replace("finished=1", "moved=1") };`);
+
+  assert.deepEqual(failing(changed), titles);
+  assert.equal(changed.sections.find(function(s) { return s.title === titles[0]; }).compared, 3);
+  assert.equal(changed.sections.find(function(s) { return s.title === titles[1]; }).compared, 3, "a routed one and the two texts");
+
+  // Routed lines stay only while the result says keepRoutes
+  const before = `return payload.xml?.includes("finished=1") ? { ...payload, keepRoutes: true } : payload;`;
+
+  assert.deepEqual(failing(await verdictOf(t, before, { before: before })), []);
+  assert.deepEqual(failing(await verdictOf(t, "return payload;", { before: before })), titles);
+});
+
+test("a label that looks like edgeVersion is sent again as it is", async function(t)
+{
+  const diagrams = DIAGRAMS.map(function(d) { return (d.xml == null) ? d : { ...d, xml: d.xml.replace(' style="', ' value="edgeVersion=7;" style="') }; });
+  const verdict = await verdictOf(t, `return { ...payload, xml: payload.xml?.replace(' value="edgeVersion=7;"', ' value="gone"') };`, { diagrams: diagrams });
+
+  for (const title of ["a result, sent again", "a routed result, sent again", "a result laid out with ELK, sent again", "a result drawn with edgeVersion=1, sent again"])
+  {
+    assert.ok(failing(verdict).includes(title), title);
+  }
+});
+
+test("texts that no server converts are no section of their own, one that can't be converted fails", async function(t)
+{
+  // As with DRAWIO_CONVERT=off: every text is left to the viewer
+  const off = `return (args.mermaid != null) ? { mermaid: args.mermaid } : payload;`;
+  const verdict = await verdictOf(t, off, { before: off });
+
+  assert.deepEqual(failing(verdict), []);
+  assert.ok(!verdict.sections.some(function(s) { return s.title.includes("converted from text"); }));
+  assert.ok(verdict.opened.some(function(job) { return job.name.startsWith("text:flowchart"); }), "the viewer still opens them");
+
+  const broken = `if (args.mermaid === "flowchart") { throw new Error("no conversion"); } return payload;`;
+
+  assert.ok(failing(await verdictOf(t, "return payload;", { before: broken })).includes("a result converted from text, sent again"));
 });
