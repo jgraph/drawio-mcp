@@ -211,11 +211,14 @@ export function slowClock()
  * draw.io's files (the routing core, ELK) are the given ones for both sides
  * instead of the CDN's at that moment, and its cache is a folder of the check.
  *
- * @param {{routing: string|null, elk: string|null}} files - paths; routing null is the server's own copy
+ * @param {{routing: string|null, elk: string|null}} files - paths; routing null is the core in the package,
+ * loaded as a server does that can't reach the CDN: as a module, after draw.io's file failed to load
  */
 export function toolServer(dir, files, cache)
 {
-  const routing = files.routing ?? join(dir, "vendor/libavoid/libavoid-routing.js");
+  const packaged = files.routing == null;
+  // A path without a file fails like the CDN, but at once and past the cache
+  const routing = files.routing ?? join(dir, "no-file-from-the-cdn/libavoid-routing.js");
   const patch = "import { ROUTING_CORE, ELK_BUNDLE } from " + JSON.stringify(pathToFileURL(join(dir, "src/cdn-cache.js")).href) + ";" +
     "ROUTING_CORE.url = " + JSON.stringify(routing) + ";" +
     (files.elk != null ? "ELK_BUNDLE.url = " + JSON.stringify(files.elk) + ";" : "") +
@@ -250,10 +253,13 @@ export function toolServer(dir, files, cache)
       }
 
       // It falls back to its own copy of the routing core, or leaves out ELK:
-      // then this would not compare what it says it does.
-      if (/unavailable|could not be loaded|using the vendored copy/i.test(opened.server.errors()))
+      // then this would not compare what it says it does. Only the notice of
+      // the core in the package is right where that one is asked for.
+      const errors = packaged ? opened.server.errors().replace(/^.*using the vendored copy.*$/gm, "") : opened.server.errors();
+
+      if (/unavailable|could not be loaded|using the vendored copy/i.test(errors))
       {
-        throw new Error("the server could not load a file of draw.io: " + opened.server.errors().trim().slice(-300));
+        throw new Error("the server could not load a file of draw.io: " + errors.trim().slice(-300));
       }
 
       const xml = readFileSync(path, "utf-8");
