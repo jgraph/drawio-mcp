@@ -52,16 +52,18 @@ test("a routing that doesn't end stops at the limit, and other calls are answere
 {
   let cells = "";
 
-  for (let i = 0; i < 20; i++)
+  // 50 lines: above that the core leaves out the step that takes so long here
+  // (maxUnifyingEdges), and 80 are routed in no time
+  for (let i = 0; i < 25; i++)
   {
     cells += box("s" + i, 0, i * 60) + box("t" + i, 400, i * 60);
   }
 
-  for (let i = 0; i < 80; i++)
+  for (let i = 0; i < 50; i++)
   {
-    const row = Math.floor(i / 4);
+    const row = Math.floor(i / 2);
 
-    cells += line("e" + i, "s" + row, "t" + ((row * 7 + (i % 4) * 3) % 20));
+    cells += line("e" + i, "s" + row, "t" + ((row * 7 + (i % 2) * 3) % 25));
   }
 
   client = new Client({ name: "time-limit-test", version: "0.0.0" });
