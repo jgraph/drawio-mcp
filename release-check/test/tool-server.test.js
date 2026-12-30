@@ -216,6 +216,15 @@ test("a routed line that is drawn differently when it is routed again fails it, 
   assert.deepEqual(failing(verdict), AGAIN);
 });
 
+test("an option that only gives the page another id has done nothing", async function(t)
+{
+  const saves = `return args.content.includes("<mxfile>") ? args.content : args.content.replace("<mxGraphModel>", '<mxfile><diagram id="' + Math.random() + '"><mxGraphModel>') + "</diagram></mxfile>";`;
+  const verdict = await verdictOf(t, saves, saves);
+
+  assert.deepEqual(verdict.sections.filter(function(s) { return s.problem != null; }).map(function(s) { return s.title; }),
+    ["a routed file, saved again", "a file laid out with ELK, saved again"]);
+});
+
 test("a file that was drawn with a released edgeVersion is compared too", async function(t)
 {
   const verdict = await verdictOf(t, `return xml.replace("edgeVersion=1;", "edgeVersion=1;b=1;");`);

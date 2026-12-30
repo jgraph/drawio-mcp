@@ -8,7 +8,14 @@
 // It has its own small reader on purpose: with the readers in shared/, a
 // mistake there would be on both sides of the comparison, or hide itself.
 
-const TOKEN = /<!--[\s\S]*?-->|<!\[CDATA\[([\s\S]*?)\]\]>|<\?[\s\S]*?\?>|<\/([^\s>]+)\s*>|<([^\s\/>!?]+)((?:\s+[^\s=\/>]+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*(\/?)>|[^<]+|</g;
+// One token from where the one before ended. No name holds a <, so a tag that
+// isn't one is given up at the next.
+const TOKEN = /<\/([^\s<>]+)\s*>|<([^\s<\/>!?]+)((?:\s+[^\s<=\/>]+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*(\/?)>|[^<]+|</y;
+// What ends at the first place its end is found, whatever is in it
+const SPANS = [["<!--", "-->"], ["<![CDATA[", "]]>"], ["<?", "?>"]];
+// XML 1.0, [23]: the version first, then the encoding, then standalone
+const DECLARATION = new RegExp("^<\\?xml[ \\t\\n]+version" + quoted("1\\.\\d+") + "(?:[ \\t\\n]+encoding" + quoted("[A-Za-z][\\w.\\-]*") +
+  ")?(?:[ \\t\\n]+standalone" + quoted("(?:yes|no)") + ")?[ \\t\\n]*\\?>$");
 const ATTRIBUTE = /([^\s=\/>]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
 const ENTITIES = { lt: "<", gt: ">", amp: "&", quot: '"', apos: "'" };
 const PAGE_NOISE = new Set(["dx", "dy"]);
@@ -17,6 +24,87 @@ const NAME = /^[\p{L}_:][\p{L}\p{N}_:.\-]*$/u;
 const REFERENCE = /&(?:#(\d+)|#x([0-9a-fA-F]+)|(lt|gt|amp|quot|apos));/g;
 const NOT_XML = /[^\t\n\r\u{20}-\u{D7FF}\u{E000}-\u{FFFD}\u{10000}-\u{10FFFF}]/u;
 const NUMBERS = new Set(["mxGeometry", "mxPoint", "mxRectangle"]);
+
+function quoted(value)
+{
+  return "[ \\t\\n]*=[ \\t\\n]*(?:\"" + value + "\"|'" + value + "')";
+}
+
+/**
+ * The tokens of the XML, as { index, all, span, end, name, attributes, empty }:
+ * span is the start of a comment, a CDATA section or an instruction. Each kind
+ * of end is looked for once where there is none, so that starts without an end
+ * don't have the rest read again and again.
+ */
+function* tokensOf(xml)
+{
+  const missing = new Set();
+  let index = 0;
+
+  while (index < xml.length)
+  {
+    const span = SPANS.find(function([start, end]) { return !missing.has(end) && xml.startsWith(start, index); });
+
+    if (span != null)
+    {
+      const at = xml.indexOf(span[1], index + span[0].length);
+
+      if (at >= 0)
+      {
+        const all = xml.slice(index, at + span[1].length);
+
+        yield { index: index, all: all, span: span[0] };
+        index += all.length;
+        continue;
+      }
+
+      missing.add(span[1]);
+    }
+
+    TOKEN.lastIndex = index;
+
+    const [all, end, name, attributes, empty] = TOKEN.exec(xml);
+
+    yield { index: index, all: all, end: end, name: name, attributes: attributes, empty: empty === "/" };
+    index += all.length;
+  }
+}
+
+/**
+ * The first <mxGraphModel> of a diagram, as it is written: nothing in it is
+ * taken out, and one in a comment, a CDATA section or an attribute is none.
+ *
+ * @param {string} xml
+ * @returns {?{file: boolean, xml: string}} file: it is a page of an <mxfile>; null where there is none that ends
+ */
+export function firstPage(xml)
+{
+  let root = null;
+  let start = -1;
+  let depth = 0;
+
+  for (const m of tokensOf(xml))
+  {
+    root = root ?? m.name;
+
+    if (m.name === "mxGraphModel")
+    {
+      start = (start < 0) ? m.index : start;
+      depth += m.empty ? 0 : 1;
+    }
+    else if (m.end === "mxGraphModel" && start >= 0)
+    {
+      depth--;
+    }
+
+    if (start >= 0 && depth === 0)
+    {
+      return { file: root === "mxfile", xml: xml.slice(start, m.index + m.all.length) };
+    }
+  }
+
+  return null;
+}
 
 function decode(text)
 {
@@ -62,18 +150,18 @@ export function parse(xml)
   }
 
   // Line ends as a parser reads them
-  for (const m of xml.replace(/\r\n?/g, "\n").matchAll(TOKEN))
+  for (const m of tokensOf(xml.replace(/\r\n?/g, "\n")))
   {
     const parent = open[open.length - 1];
 
-    if (m[2] != null)
+    if (m.end != null)
     {
       // An end tag closes the nearest element of its name, if there is one
-      const at = open.findLastIndex(function(element) { return element.name === m[2]; });
+      const at = open.findLastIndex(function(element) { return element.name === m.end; });
 
       if (at !== open.length - 1 || at < 1)
       {
-        problem("</" + m[2] + "> closes nothing, or not the last element");
+        problem("</" + m.end + "> closes nothing, or not the last element");
       }
 
       if (at > 0)
@@ -81,17 +169,17 @@ export function parse(xml)
         open.length = at;
       }
     }
-    else if (m[3] != null)
+    else if (m.name != null)
     {
-      const element = { name: m[3], attributes: new Map(), children: [], text: "" };
+      const element = { name: m.name, attributes: new Map(), children: [], text: "" };
 
-      for (const a of m[4].matchAll(ATTRIBUTE))
+      for (const a of m.attributes.matchAll(ATTRIBUTE))
       {
         const raw = a[2] ?? a[3];
 
         if (element.attributes.has(a[1]) || !NAME.test(a[1]) || raw.includes("<") || badText(raw) != null)
         {
-          problem("the attribute " + a[1] + " of <" + m[3] + ">: " + (element.attributes.has(a[1]) ? "there twice" :
+          problem("the attribute " + a[1] + " of <" + m.name + ">: " + (element.attributes.has(a[1]) ? "there twice" :
             raw.includes("<") ? "a raw <" : badText(raw) ?? "its name"));
         }
 
@@ -99,14 +187,14 @@ export function parse(xml)
         element.attributes.set(a[1], decode(raw.replace(/[\n\t]/g, " ")));
       }
 
-      if (!NAME.test(m[3]) || (parent === top && top.children.length > 0))
+      if (!NAME.test(m.name) || (parent === top && top.children.length > 0))
       {
-        problem("<" + m[3] + ">: " + (NAME.test(m[3]) ? "a second root" : "its name"));
+        problem("<" + m.name + ">: " + (NAME.test(m.name) ? "a second root" : "its name"));
       }
 
       parent.children.push(element);
 
-      if (m[5] !== "/")
+      if (!m.empty)
       {
         // No diagram is nested like this, and the functions below recurse
         if (open.push(element) > DEEPEST)
@@ -115,36 +203,47 @@ export function parse(xml)
         }
       }
     }
-    else if (m[1] != null)
+    else if (m.span === "<![CDATA[")
     {
-      parent.text += m[1];
+      const text = m.all.slice(9, -3);
 
-      if (parent === top || NOT_XML.test(m[1]))
+      parent.text += text;
+
+      if (parent === top || NOT_XML.test(text))
       {
         problem("a CDATA section outside the diagram, or a character XML can't hold in it");
       }
     }
-    else if (m[0].startsWith("<!--"))
+    else if (m.span === "<!--")
     {
-      if (/--|-$/.test(m[0].slice(4, -3)))
+      if (/--|-$/.test(m.all.slice(4, -3)))
       {
         problem("-- in a comment");
       }
     }
-    else if (m[0].startsWith("<?"))
+    else if (m.span === "<?")
     {
-      if (/^<\?xml\s/i.test(m[0]) && m.index > 0)
+      const target = m.all.slice(2, -2).split(/[ \t\n]/)[0];
+
+      if (target.toLowerCase() === "xml")
       {
-        problem("an XML declaration that is not at the start");
+        if (m.index > 0 || !DECLARATION.test(m.all))
+        {
+          problem((m.index > 0) ? "an XML declaration that is not at the start" : "an XML declaration that is none");
+        }
+      }
+      else if (!NAME.test(target) || NOT_XML.test(m.all))
+      {
+        problem("an instruction without a name, or a character XML can't hold in it");
       }
     }
     else
     {
-      parent.text += decode(m[0]);
+      parent.text += decode(m.all);
 
-      if (m[0] === "<" || m[0].includes("]]>") || badText(m[0]) != null || (parent === top && m[0].trim() !== ""))
+      if (m.all === "<" || m.all.includes("]]>") || badText(m.all) != null || (parent === top && m.all.trim() !== ""))
       {
-        problem((m[0] === "<") ? "a < that starts no element" : badText(m[0]) ?? "text outside the diagram, or ]]>");
+        problem((m.all === "<") ? "a < that starts no element" : badText(m.all) ?? "text outside the diagram, or ]]>");
       }
     }
   }
@@ -167,7 +266,7 @@ function addStyle(facts, style)
   const entries = style.split(";").map(function(entry) { return entry.trim(); });
   const firstKey = entries.findIndex(function(entry) { return entry.indexOf("=") > 0; });
 
-  if ((style.startsWith(";") && style !== ";") || (firstKey >= 0 && entries.some(function(entry, i)
+  if (style.startsWith(";") || (firstKey >= 0 && entries.some(function(entry, i)
   {
     return i > firstKey && entry !== "" && entry.indexOf("=") <= 0;
   })))

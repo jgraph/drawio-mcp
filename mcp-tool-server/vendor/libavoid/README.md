@@ -82,7 +82,9 @@ The recorded diagrams are few, so also compare the core that is on the CDN now
 with the new one over the 1,299 diagrams of the fixed set, 579 of them real:
 
 ```sh
-# in the repository's root, about a minute; exits with 0 only without a difference
+# in the repository's root, after npm ci in mcp-app-server/, with the whole git
+# history and Chrome; exits with 0 only without a difference in either server,
+# for edges without an edgeVersion and with each released one
 node release-check/check.mjs core <drawio-dev>/src/main/webapp/js/libavoid-js/libavoid-routing.js
 ```
 
