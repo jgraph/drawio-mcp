@@ -692,6 +692,28 @@ test("nothing is deployed to production with a token that can't read the routes"
     }
   }
 
+  // Cloudflare says so of the token: with any status, a bad token gets 400
+  for (const [status, code] of [[401, 1000], [403, 9109], [400, 6003], [400, 10000], [400, 9106]])
+  {
+    const denied = [status, { success: false, errors: [{ code: code, message: "no" }], result: null }];
+
+    assert.match(ask(denied, routes).output, /::error::.*Zone > Zone > Read/, status + " " + code);
+    assert.match(ask(zones, denied).output, /::error::.*neither Zone/, status + " " + code);
+  }
+
+  // an error about something else is told as what it is
+  for (const [status, code, message] of [[400, 7003, "Could not route to the zone"], [404, 1001, "zone\n::warning::gone"], [422, 1004, "50% invalid"]])
+  {
+    const other = [status, { success: false, errors: [{ code: code, message: message }], result: null }];
+
+    for (const result of [ask(other, routes), ask(zones, other)])
+    {
+      assert.equal(result.status, 1, result.output);
+      assert.match(result.output, new RegExp("^::error::Cloudflare refused .*Nothing was deployed.*" + status + ".*" + code + ".*" + message.slice(-4), "m"));
+      assert.doesNotMatch(result.output, /it needs Zone|neither Zone|not checked here|Run this workflow again|^::warning/m);
+    }
+  }
+
   // one that curl asks again is read by its last answer
   const retried = ask({ tries: [[503, down], zones] }, { tries: [[502, "<html>"], routes] });
 
