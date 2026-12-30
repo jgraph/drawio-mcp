@@ -5,7 +5,8 @@
 //   node release-check/check.mjs tool-server     @drawio/mcp on npm against this checkout
 //   node release-check/check.mjs app-server      the commit mcp.draw.io runs against this checkout
 //   node release-check/check.mjs image           the commit of the Docker image against this checkout
-//   node release-check/check.mjs core <file>     draw.io's current libavoid-routing.js against another one
+//   node release-check/check.mjs core <file>     draw.io's current libavoid-routing.js against another one,
+//                                               in the last releases of both servers
 //
 // Exits with 0 only when every diagram of the fixed set was drawn by both and
 // comes out alike; 1 when one doesn't, 2 when it could not be checked. Both
@@ -26,9 +27,11 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadDiagrams } from "./lib/diagrams.js";
 import { baselineFor, checkoutAppServer, drawioFiles, installToolServer, isAppServerRelease, liveAppServers, liveImage, liveToolServer, notCompared,
-  ownAppServer, packToolServer, readExceptions, requireCommit } from "./lib/releases.js";
+  ownAppServer, packToolServer, readExceptions, requireCommit, wranglerOf } from "./lib/releases.js";
 import { judge, markdown, writeReport } from "./lib/report.js";
-import { appServerSections, coreSections, toolServerSections } from "./lib/sections.js";
+import { appServerSections, coreSections, edgeVersionsOf, toolServerSections } from "./lib/sections.js";
+import { appServer, workerServer } from "./lib/server.js";
+import { startViewers } from "./lib/viewer.js";
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const USAGE = "Usage: check.mjs tool-server|app-server|image|core <file> [--report <folder>] [--before <release>] [--after <release>]\n" +
@@ -102,6 +105,12 @@ async function requireResult(live, env)
   }
 }
 
+/** The app server in a folder as its users run it: the image has the Node server, mcp.draw.io (and so the core's viewer) the Worker. */
+export async function startAppServer(kind, app, state)
+{
+  return (kind === "image") ? appServer(app) : workerServer(app, wranglerOf(app), state);
+}
+
 /**
  * The comparisons to make, as { about, sections }, where sections() draws: one,
  * or one for each release that is live. None where there is no release yet.
@@ -115,10 +124,42 @@ async function comparisons(options, live, temp)
   if (kind === "core")
   {
     const version = await liveToolServer(ROOT);
-    const [files, dir] = await Promise.all([drawioFiles(join(temp, "drawio")), installToolServer("@drawio/mcp@" + version, join(temp, "before"))]);
+    const commits = (await liveAppServers(ROOT)).map(function(commit) { return baselineFor("app-server", commit, readExceptions()).release; });
+    const [files, dir, ...apps] = await Promise.all([drawioFiles(join(temp, "drawio")), installToolServer("@drawio/mcp@" + version, join(temp, "before")),
+      ...[...new Set(commits)].map(function(commit, i) { return checkoutAppServer(ROOT, commit, join(temp, "app-" + i), { dev: true }); })]);
+    const core = resolve(options.core);
 
-    return [{ about: { what: "the routing core", before: "draw.io's current core, in @drawio/mcp " + version, after: options.core },
-      sections: function() { return coreSections(dir, files, resolve(options.core), diagrams, workers, join(temp, "cache")); } }];
+    return apps.map(function(app, i)
+    {
+      return { about: { what: "the routing core", before: "draw.io's current core, in @drawio/mcp " + version + " and the hosted app server", after: options.core },
+        sections: async function()
+        {
+          const server = await startAppServer(kind, app, join(temp, "worker-" + i));
+          let page;
+
+          try
+          {
+            page = await server.page();
+          }
+          finally
+          {
+            await server.close();
+          }
+
+          const viewers = await startViewers(ROOT, { before: app, after: app }, { before: page, after: page }, { before: files.routing, after: core });
+
+          try
+          {
+            const edgeVersions = await edgeVersionsOf(join(app, "../shared/edge-version.js"), join(app, "package.json"));
+
+            return await coreSections(dir, files, core, diagrams, workers, join(temp, "cache"), { routes: viewers.routes, edgeVersions: edgeVersions });
+          }
+          finally
+          {
+            await viewers.close();
+          }
+        } };
+    });
   }
 
   const baselines = new Map(live.map(function(release)
@@ -151,12 +192,32 @@ async function comparisons(options, live, temp)
     } }];
   }
 
-  const [after, ...befores] = await Promise.all([(options.after != null) ? checkoutAppServer(ROOT, options.after, join(temp, "after")) : ownAppServer(ROOT)]
-    .concat(abouts.map(function(about, i) { return checkoutAppServer(ROOT, about.before, join(temp, "before-" + i)); })));
+  const [after, ...befores] = await Promise.all([(options.after != null) ? checkoutAppServer(ROOT, options.after, join(temp, "after"), { dev: kind === "app-server" }) : ownAppServer(ROOT, join(temp, "after"))]
+    .concat(abouts.map(function(about, i) { return checkoutAppServer(ROOT, about.before, join(temp, "before-" + i), { dev: kind === "app-server" }); })));
 
   return abouts.map(function(about, i)
   {
-    return { about: about, sections: function() { return appServerSections(ROOT, { before: befores[i], after: after }, diagrams, workers); } };
+    return { about: about, sections: async function()
+    {
+      const dirs = { before: befores[i], after: after };
+
+      const servers = {};
+
+      try
+      {
+        for (const side of ["before", "after"])
+        {
+          servers[side] = await startAppServer(kind, dirs[side], join(temp, "worker-" + i + "-" + side));
+        }
+
+        return await appServerSections(ROOT, dirs, diagrams, workers, servers);
+      }
+      finally
+      {
+        await servers.before?.close();
+        await servers.after?.close();
+      }
+    } };
   });
 }
 

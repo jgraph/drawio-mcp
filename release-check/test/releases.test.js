@@ -1,5 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { baselineFor, checkoutAppServer, liveAppServers, liveImage, notCompared, readExceptions, readVersions } from "../lib/releases.js";
 
 test("compares with the live release, unless it is one that baseline.json takes back", function()
@@ -15,6 +19,38 @@ test("compares with the live release, unless it is one that baseline.json takes 
   // The image says its whole commit, the hosted server a short one
   assert.equal(baselineFor("app-server", "8b2ee2c" + "0".repeat(33), exceptions).release, "5ecb807");
   assert.equal(baselineFor("image", "8b2ee2c", exceptions).release, "8b2ee2c");
+});
+
+test("an exception for a build with uncommitted changes is none for its commit, nor the other way round", function()
+{
+  const full = "8b2ee2c" + "0".repeat(33);
+  const dirty = { "app-server": { "8b2ee2c-dirty": { compareWith: "5ecb807", why: "a bad build" } } };
+  const clean = { "app-server": { "8b2ee2c": { compareWith: "5ecb807", why: "a bad commit" } } };
+
+  for (const live of ["8b2ee2c", full])
+  {
+    assert.equal(baselineFor("app-server", live, dirty).release, live);
+    assert.equal(baselineFor("app-server", live + "-dirty", clean).release, live + "-dirty");
+    assert.equal(baselineFor("app-server", live, clean).release, "5ecb807");
+  }
+});
+
+test("an exception for a build with uncommitted changes is for that build alone, as nothing else says what was in it", async function()
+{
+  const bad = "8b2ee2c-dirty@2026-12-18T10:00:00.000Z";
+  const other = "8b2ee2c-dirty@2026-12-19T10:00:00.000Z";
+  const entry = { compareWith: "5ecb807", why: "a bad build" };
+  const releaseOf = async function(build, key)
+  {
+    return baselineFor("app-server", (await liveOf(async function() { return build; }))[0], { "app-server": { [key]: entry } }).release;
+  };
+
+  assert.equal(await releaseOf(other, "8b2ee2c-dirty"), other);
+  assert.equal(await releaseOf(bad, bad), "5ecb807");
+  assert.equal(await releaseOf(other, bad), other);
+  assert.deepEqual(notCompared([other], [bad]), [other]);
+  assert.deepEqual(notCompared([bad], [bad]), []);
+  await assert.rejects(checkoutAppServer(".", other, "/nonexistent"), new RegExp("8b2ee2c with changes.*baseline\\.json.*" + other));
 });
 
 test("an exception says what to compare with, and why", function()
@@ -48,9 +84,9 @@ function liveOf(ask, versions = async function() { return ["a"]; }, strict = fal
 test("the hosted app server's commit comes from its build", async function()
 {
   assert.deepEqual(await liveOf(async function() { return "d6e6e6d@2026-12-28T11:58:00.000Z"; }), ["d6e6e6d"]);
-  assert.deepEqual(await liveOf(async function() { return "d6e6e6d-dirty@2026-12-28T11:58:00.000Z"; }), ["d6e6e6d-dirty"]);
+  assert.deepEqual(await liveOf(async function() { return "d6e6e6d-dirty@2026-12-28T11:58:00.000Z"; }), ["d6e6e6d-dirty@2026-12-28T11:58:00.000Z"]);
 
-  for (const build of ["", "unknown", "unreachable", "main@2026", "--output=x@2026", "$(id)@2026"])
+  for (const build of ["", "unknown", "unreachable", "main@2026", "--output=x@2026", "$(id)@2026", "d6e6e6d-dirty@", "d6e6e6d-dirty@$(id)", "d6e6e6d-dirty@1 2"])
   {
     await assert.rejects(liveOf(async function() { return build; }), /names no commit/, build);
   }
@@ -172,4 +208,32 @@ test("an image that can't be read is no first one", async function()
   {
     await assert.rejects(imageOf(latest, tags), Error, JSON.stringify([latest, tags]));
   }
+});
+
+test("a checkout of a hosted release has the wrangler that built it, the one for the image doesn't", async function(t)
+{
+  const root = mkdtempSync(join(tmpdir(), "release-check-checkout-"));
+  const app = join(root, "repository/mcp-app-server");
+  const git = function(...args)
+  {
+    return execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd: join(root, "repository"), encoding: "utf-8" }).trim();
+  };
+
+  t.after(function() { rmSync(root, { recursive: true, force: true }); });
+  mkdirSync(join(app, "wrangler/bin"), { recursive: true });
+  writeFileSync(join(app, "wrangler/package.json"), '{ "name": "wrangler", "version": "4.0.0" }');
+  writeFileSync(join(app, "wrangler/bin/wrangler.js"), "// 4.0.0");
+  writeFileSync(join(app, "package.json"), '{ "name": "a", "version": "1.0.0", "devDependencies": { "wrangler": "file:wrangler" } }');
+  writeFileSync(join(app, "package-lock.json"), JSON.stringify({ name: "a", version: "1.0.0", lockfileVersion: 3, requires: true, packages: {
+    "": { name: "a", version: "1.0.0", devDependencies: { wrangler: "file:wrangler" } },
+    "node_modules/wrangler": { resolved: "wrangler", link: true }, wrangler: { version: "4.0.0", dev: true } } }));
+  git("init", "--quiet");
+  git("add", ".");
+  git("commit", "--quiet", "-m", "a");
+
+  const commit = git("rev-parse", "HEAD");
+  const wrangler = "node_modules/wrangler/bin/wrangler.js";
+
+  assert.ok(existsSync(join(await checkoutAppServer(join(root, "repository"), commit, join(root, "hosted"), { dev: true }), wrangler)));
+  assert.ok(!existsSync(join(await checkoutAppServer(join(root, "repository"), commit, join(root, "image")), wrangler)));
 });

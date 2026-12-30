@@ -190,9 +190,9 @@ async function downloadWithRetry(fetcher, url, limits, closed)
 /**
  * Starts the mirror. It logs every file asked for, keeps the CDN's answers for
  * the next page, serves options.mermaidJs as the drawio-mermaid bundle when
- * given, answers 404 for libavoid while withoutRouter is set and sends it
- * routerDelay ms late. sent logs the files it has answered, pending counts
- * those it has yet to answer.
+ * given, answers 404 for libavoid while withoutRouter is set and sends it only
+ * once the promise of routerGate(), called for each request, has resolved. sent
+ * logs the files it has answered, pending counts those it has yet to answer.
  *
  * @param {object} [options]
  * @param {string} [options.mermaidJs] - A drawio-mermaid build to serve in place of the CDN's.
@@ -211,7 +211,7 @@ export async function startMirror(options)
   const closing = new AbortController();
   let fetcher = null;
   const mirror = { log: [], sent: [], pending: 0, status: Object.create(null), withoutRouter: false,
-    routerDelay: 0, mermaidJs: null };
+    routerGate: null, mermaidJs: null };
 
   // address is the file's path with its query, which can choose the answer
   function upstream(address)
@@ -235,7 +235,7 @@ export async function startMirror(options)
     const url = new URL(req.url, "http://mirror/");
     const file = url.pathname.replace(/^\/+/, "");
     const router = file.indexOf("libavoid-js/") === 0;
-    const delay = router ? mirror.routerDelay : 0;
+    const gate = router ? mirror.routerGate : null;
     const missing = router && mirror.withoutRouter;
 
     mirror.log.push(file);
@@ -245,9 +245,9 @@ export async function startMirror(options)
     {
       const answer = missing ? { status: 404, body: Buffer.alloc(0) } : await upstream(file + url.search);
 
-      if (delay > 0)
+      if (gate != null)
       {
-        await new Promise(function(resolve) { setTimeout(resolve, delay); });
+        await gate();
       }
 
       mirror.status[file] = answer.status;

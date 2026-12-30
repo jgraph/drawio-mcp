@@ -20,9 +20,9 @@ name: Deploy App Server
 #     CLOUDFLARE_ACCOUNT_ID  the ID of the account JGraph Ltd
 #     CLOUDFLARE_API_TOKEN   an account-owned API token of its own, with the
 #                            Workers role Editor on that environment's Worker
-#                            only; production's also needs Zone > Workers
-#                            Routes > Write on draw.io, for the routes in
-#                            wrangler.toml
+#                            only; production's also needs, on the zone draw.io
+#                            only, Zone > Zone > Read and Zone > Workers
+#                            Routes > Write, for the routes in wrangler.toml
 #
 # A version that draws an existing diagram differently from the live one is not
 # deployed (release-check/). The job `check` compares them, without a secret, as
@@ -32,11 +32,14 @@ name: Deploy App Server
 # miss one with a small share: the production job then stops before it deploys
 # and names the commit for `also_compare`.
 #
-# A production deploy that fails its smoke test is rolled back by the run, to
-# the version before or, where the traffic was split, to the same split. By
-# hand: `npx wrangler rollback --env ""` or in the Cloudflare dashboard
-# (Workers > drawio-mcp-app > Deployments). A run replaces a live commit it
-# knows only with that commit or one that contains it.
+# A production deploy that fails its smoke test, or fails itself once its
+# version is live, is rolled back by the run, to the version before or, where
+# the traffic was split, to the same split. By hand, first look at what is live
+# (`npx wrangler deployments status --env ""`): a run that failed may have
+# replaced nothing. Then `npx wrangler rollback <version> --env ""`, with the
+# version to go back to, as without one it takes whichever was live before; or
+# in the Cloudflare dashboard (Workers > drawio-mcp-app > Deployments). A run
+# replaces a live commit it knows only with that commit or one that contains it.
 
 on:
   workflow_dispatch:
@@ -280,6 +283,42 @@ jobs:
         working-directory: mcp-app-server
         run: npm ci
 
+      # wrangler sets the routes when the new version is live already, and looks
+      # up their zone for it. A token that can't would fail only then, so the
+      # same two questions are asked here, before anything is deployed. They
+      # only read: whether the token may set the routes as well (Workers Routes >
+      # Write) shows in the deploy itself, as trying it would change production.
+      - name: Check that the token can read the routes
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error::The environment 'production' lacks the secret CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID."
+            exit 1
+          fi
+
+          # ask <path> <what to print of its result>; the token goes in by stdin,
+          # as arguments show in the list of processes
+          ask() {
+            curl -sS --max-time 30 --retry 2 -H @- "https://api.cloudflare.com/client/v4/$1" <<< "Authorization: Bearer $CLOUDFLARE_API_TOKEN" |
+              node -p 'const { success, errors, result } = JSON.parse(fs.readFileSync(0, "utf8")); if (!success) throw new Error("Cloudflare answers " + JSON.stringify(errors)); '"$2"
+          }
+
+          zone=$(ask "zones?name=draw.io&account.id=$CLOUDFLARE_ACCOUNT_ID" 'result[0]?.id ?? ""') || zone=""
+
+          if [ -z "$zone" ]; then
+            echo "::error::The token of the environment 'production' can't find the zone draw.io: it needs Zone > Zone > Read on it, and CLOUDFLARE_ACCOUNT_ID has to be the account of the zone. Nothing was deployed."
+            exit 1
+          fi
+
+          if ! ask "zones/$zone/workers/routes" '"Routes on draw.io: " + result.length'; then
+            echo "::error::The token of the environment 'production' can't read the routes of draw.io: it has neither Zone > Workers Routes > Read nor Write on it. The deploy needs Write, which includes Read. Nothing was deployed."
+            exit 1
+          fi
+
+          echo "The token can read the routes. Whether it can set them too, which the deploy needs (Zone > Workers Routes > Write), is not checked here."
+
       # Another run may have deployed since this one started; from here on none
       # can, as this job has the concurrency group. The build is read on its own,
       # so that a production that fails its smoke test still says it; one that
@@ -411,26 +450,65 @@ jobs:
 
       # Only while the version of this run is still the live one
       - name: Restore the previous version
-        if: failure() && steps.smoke.outcome == 'failure'
+        if: failure() && (steps.smoke.outcome == 'failure' || (steps.deploy.outcome == 'failure' && steps.deploy.outputs.previous != ''))
         working-directory: mcp-app-server
         env:
+          DEPLOY: ${{ steps.deploy.outcome }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           PREVIOUS: ${{ steps.deploy.outputs.previous }}
           DEPLOYED: ${{ steps.deploy.outputs.deployed }}
         run: |
-          active=$(npx --no-install wrangler deployments status --json --env "" |
-            node -p 'JSON.parse(fs.readFileSync(0, "utf8")).versions.map((v) => v.version_id).join(" ")') || active=""
+          for attempt in 1 2 3 4 5; do
+            active=$(npx --no-install wrangler deployments status --json --env "" |
+              node -p 'JSON.parse(fs.readFileSync(0, "utf8")).versions.map((v) => v.version_id).join(" ")') || active=""
 
-          if [ -z "$active" ] || [ -z "$DEPLOYED" ] || [ -z "$PREVIOUS" ] || [ "$PREVIOUS" = "$DEPLOYED@100" ]; then
-            echo "::error::Production failed its smoke test and the version to go back to is unknown: roll back by hand, see the top of this workflow's file."
+            if [ -n "$active" ] || [ "$attempt" = 5 ]; then
+              break
+            fi
+
+            sleep 5
+          done
+
+          failed=$([ "$DEPLOY" = "failure" ] && echo "its deploy" || echo "its smoke test")
+
+          # wrangler names its version only when all went well. It can fail with
+          # it live already, at the routes: then one version has all the traffic
+          # that had none before, and answers with the build of this commit (the
+          # old one may still answer at first).
+          if [ "$DEPLOY" = "failure" ] && [ -n "$active" ]; then
+            if [[ "$active" == *" "* ]] || [[ " $PREVIOUS" == *" $active@"* ]]; then
+              echo "::notice::The deploy failed before its version was live (now: $active): nothing to restore."
+              exit 0
+            fi
+
+            for attempt in 1 2 3 4 5 6; do
+              build=$(node ../.github/scripts/smoke-app-server.mjs "$PRODUCTION_URL" --worker-version "$active" --build |
+                sed -nE 's/^([0-9a-f]{7,40})@.*/\1/p')
+
+              if [ -n "$build" ] && [[ "$GITHUB_SHA" == "$build"* ]]; then
+                DEPLOYED="$active"
+                break
+              fi
+
+              sleep 5
+            done
+          fi
+
+          # nothing says that this run's version is live, so a rollback could
+          # replace a healthy one with an older one
+          if [ -z "$active" ] || [ -z "$DEPLOYED" ]; then
+            echo "::error::Production failed $failed, live version unknown: check it before any rollback. ${active:+Now live: $active, not known to be of this run. }Live before this run: ${PREVIOUS:-unknown}. See the top of this workflow's file."
+            exit 1
+          elif [ -z "$PREVIOUS" ] || [ "$PREVIOUS" = "$DEPLOYED@100" ]; then
+            echo "::error::Production failed $failed and the version to go back to is unknown: roll back by hand, see the top of this workflow's file."
             exit 1
           elif [ "$active" != "$DEPLOYED" ]; then
             echo "::notice::Production serves $active, no longer the version of this run ($DEPLOYED): nothing to restore."
             exit 0
           fi
 
-          message="Smoke test of ${GITHUB_SHA:0:7} failed"
+          message="${GITHUB_SHA:0:7} failed $failed"
 
           if [[ "$PREVIOUS" == *" "* ]]; then
             # split traffic: one argument for each version
@@ -440,7 +518,7 @@ jobs:
             npx --no-install wrangler rollback "${PREVIOUS%@*}" --env "" --yes --message "$message"
           fi
 
-          echo "### Production is back on version $PREVIOUS: $DEPLOYED failed its smoke test" >> "$GITHUB_STEP_SUMMARY"
+          echo "### Production is back on version $PREVIOUS: $DEPLOYED failed $failed" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Summary
         env:
