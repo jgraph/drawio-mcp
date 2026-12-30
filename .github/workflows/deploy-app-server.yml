@@ -37,9 +37,13 @@ name: Deploy App Server
 # the traffic was split, to the same split. By hand, first look at what is live
 # (`npx wrangler deployments status --env ""`): a run that failed may have
 # replaced nothing. Then `npx wrangler rollback <version> --env ""`, with the
-# version to go back to, as without one it takes whichever was live before; or
-# in the Cloudflare dashboard (Workers > drawio-mcp-app > Deployments). A run
-# replaces a live commit it knows only with that commit or one that contains it.
+# version to go back to, as without one it takes whichever was live before.
+# Where the traffic was split, that would give all of it to one version, so
+# there each comes back with its share:
+# `npx wrangler versions deploy <version>@<percent> <version>@<percent> --env ""`,
+# as the run names them ("Live before this run"). Or in the Cloudflare
+# dashboard (Workers > drawio-mcp-app > Deployments). A run replaces a live
+# commit it knows only with that commit or one that contains it.
 
 on:
   workflow_dispatch:
@@ -297,23 +301,50 @@ jobs:
             exit 1
           fi
 
-          # ask <path> <what to print of its result>; the token goes in by stdin,
-          # as arguments show in the list of processes
+          # ask <path> <what to print of its result, a list>; the token goes in
+          # by stdin, as arguments show in the list of processes. The answer goes
+          # to a file, which curl starts anew when it asks again. Fails with 1
+          # where Cloudflare refuses, with 2 where it gave no answer about the
+          # token: no connection, a limit, an error of its own.
           ask() {
-            curl -sS --max-time 30 --retry 2 -H @- "https://api.cloudflare.com/client/v4/$1" <<< "Authorization: Bearer $CLOUDFLARE_API_TOKEN" |
-              node -p 'const { success, errors, result } = JSON.parse(fs.readFileSync(0, "utf8")); if (!success) throw new Error("Cloudflare answers " + JSON.stringify(errors)); '"$2"
+            local body="$RUNNER_TEMP/cloudflare-answer" status
+
+            status=$(curl -sS --max-time 30 --retry 2 -o "$body" -w '%{http_code}' -H @- "https://api.cloudflare.com/client/v4/$1" <<< "Authorization: Bearer $CLOUDFLARE_API_TOKEN") || return 2
+
+            node -e '
+              const [, file, status] = process.argv;
+              let answer = null;
+              try { answer = JSON.parse(fs.readFileSync(file, "utf8")); } catch (e) {}
+              const { success, errors, result } = answer ?? {};
+              if (status !== "200" || success !== true || !Array.isArray(result)) {
+                console.error("Cloudflare answers " + status + ": " + JSON.stringify(errors ?? "nothing that can be read"));
+                process.exit((success === false && /^4/.test(status) && !/^4(08|29)$/.test(status)) ? 1 : 2);
+              }
+              console.log('"$2"');' "$body" "$status"
           }
 
-          zone=$(ask "zones?name=draw.io&account.id=$CLOUDFLARE_ACCOUNT_ID" 'result[0]?.id ?? ""') || zone=""
+          # refused <what the token lacks>, after ask failed with $failed
+          refused() {
+            if [ "$failed" = 2 ]; then
+              echo "::error::Cloudflare could not be asked what the token of the environment 'production' can read, which says nothing about its rights. Nothing was deployed. Run this workflow again."
+            else
+              echo "::error::The token of the environment 'production' $1 Nothing was deployed."
+            fi
 
-          if [ -z "$zone" ]; then
-            echo "::error::The token of the environment 'production' can't find the zone draw.io: it needs Zone > Zone > Read on it, and CLOUDFLARE_ACCOUNT_ID has to be the account of the zone. Nothing was deployed."
             exit 1
+          }
+
+          failed=0
+          zone=$(ask "zones?name=draw.io&account.id=$CLOUDFLARE_ACCOUNT_ID" 'result[0]?.id ?? ""') || failed=$?
+
+          if [ "$failed" != 0 ] || [ -z "$zone" ]; then
+            refused "can't find the zone draw.io: it needs Zone > Zone > Read on it, and CLOUDFLARE_ACCOUNT_ID has to be the account of the zone."
           fi
 
-          if ! ask "zones/$zone/workers/routes" '"Routes on draw.io: " + result.length'; then
-            echo "::error::The token of the environment 'production' can't read the routes of draw.io: it has neither Zone > Workers Routes > Read nor Write on it. The deploy needs Write, which includes Read. Nothing was deployed."
-            exit 1
+          ask "zones/$zone/workers/routes" '"Routes on draw.io: " + result.length' || failed=$?
+
+          if [ "$failed" != 0 ]; then
+            refused "can't read the routes of draw.io: it has neither Zone > Workers Routes > Read nor Write on it. The deploy needs Write, which includes Read."
           fi
 
           echo "The token can read the routes. Whether it can set them too, which the deploy needs (Zone > Workers Routes > Write), is not checked here."
@@ -406,8 +437,12 @@ jobs:
 
           echo "previous=$previous" >> "$GITHUB_OUTPUT"
 
+          # From here on something may be live, also when wrangler fails without
+          # a word of it. The tag names this run with the version at Cloudflare.
+          echo "started=true" >> "$GITHUB_OUTPUT"
+
           export WRANGLER_OUTPUT_FILE_PATH="$RUNNER_TEMP/wrangler-deploy.ndjson"
-          npx --no-install wrangler deploy --env ""
+          npx --no-install wrangler deploy --env "" --tag "run-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
 
           deployed=$(node -p 'fs.readFileSync(process.env.WRANGLER_OUTPUT_FILE_PATH, "utf8").trim().split("\n").map(JSON.parse).find((e) => e.type === "deploy").version_id') || deployed=""
           echo "deployed=$deployed" >> "$GITHUB_OUTPUT"
@@ -420,7 +455,7 @@ jobs:
 
       # Only while the version of this run is still the live one
       - name: Restore the previous version
-        if: failure() && (steps.smoke.outcome == 'failure' || (steps.deploy.outcome == 'failure' && steps.deploy.outputs.previous != ''))
+        if: failure() && steps.deploy.outputs.started == 'true' && (steps.smoke.outcome == 'failure' || steps.deploy.outcome == 'failure')
         working-directory: mcp-app-server
         env:
           DEPLOY: ${{ steps.deploy.outcome }}
@@ -429,52 +464,90 @@ jobs:
           PREVIOUS: ${{ steps.deploy.outputs.previous }}
           DEPLOYED: ${{ steps.deploy.outputs.deployed }}
         run: |
-          for attempt in 1 2 3 4 5; do
-            active=$(npx --no-install wrangler deployments status --json --env "" |
-              node -p 'JSON.parse(fs.readFileSync(0, "utf8")).versions.map((v) => v.version_id).join(" ")') || active=""
+          # the versions that are live, "none" without any, empty where wrangler
+          # doesn't say it
+          live() {
+            local status="$RUNNER_TEMP/wrangler-status" versions attempt
 
-            if [ -n "$active" ] || [ "$attempt" = 5 ]; then
-              break
-            fi
+            for attempt in 1 2 3 4 5; do
+              if npx --no-install wrangler deployments status --json --env "" > "$status" 2> "$status.err" &&
+                versions=$(node -p 'JSON.parse(fs.readFileSync(process.argv[1], "utf8")).versions.map((v) => v.version_id).join(" ")' "$status") &&
+                [ -n "$versions" ]; then
+                echo "$versions"
+                return
+              elif grep -qE 'has no deployments|code: 10007' "$status" "$status.err"; then
+                echo none
+                return
+              fi
 
-            sleep 5
-          done
+              cat "$status.err" >&2
+              [ "$attempt" = 5 ] || sleep 5
+            done
+          }
 
+          active=$(live)
           failed=$([ "$DEPLOY" = "failure" ] && echo "its deploy" || echo "its smoke test")
+
+          if [ "$active" = "none" ] && [ -z "$PREVIOUS" ]; then
+            echo "::notice::Production failed $failed before its version was live: nothing is live, as before."
+            exit 0
+          elif [ "$active" = "none" ]; then
+            echo "::error::Production failed $failed and nothing is live any more: check it, see the top of this workflow's file. Live before this run: $PREVIOUS."
+            exit 1
+          fi
 
           # wrangler names its version only when all went well. It can fail with
           # it live already, at the routes: then one version has all the traffic
-          # that had none before, and answers with the build of this commit (the
-          # old one may still answer at first).
+          # that had none before, and Cloudflare has the tag of this run for it.
+          # The version itself isn't asked, as a broken one doesn't answer.
           if [ "$DEPLOY" = "failure" ] && [ -n "$active" ]; then
             if [[ "$active" == *" "* ]] || [[ " $PREVIOUS" == *" $active@"* ]]; then
               echo "::notice::The deploy failed before its version was live (now: $active): nothing to restore."
               exit 0
             fi
 
-            for attempt in 1 2 3 4 5 6; do
-              build=$(node ../.github/scripts/smoke-app-server.mjs "$PRODUCTION_URL" --worker-version "$active" --build |
-                sed -nE 's/^([0-9a-f]{7,40})@.*/\1/p')
+            for attempt in 1 2 3 4 5; do
+              if tag=$(npx --no-install wrangler versions view "$active" --json --env "" |
+                node -p 'JSON.parse(fs.readFileSync(0, "utf8")).annotations?.["workers/tag"] ?? ""'); then
+                if [ "$tag" = "run-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" ]; then
+                  DEPLOYED="$active"
+                fi
 
-              if [ -n "$build" ] && [[ "$GITHUB_SHA" == "$build"* ]]; then
-                DEPLOYED="$active"
                 break
               fi
 
-              sleep 5
+              [ "$attempt" = 5 ] || sleep 5
             done
           fi
+
+          unknown() {
+            echo "::error::Production failed $failed, live version unknown: check it before any rollback. ${active:+Now live: $active, not known to be of this run. }Live before this run: ${PREVIOUS:-none}. See the top of this workflow's file."
+            exit 1
+          }
 
           # nothing says that this run's version is live, so a rollback could
           # replace a healthy one with an older one
           if [ -z "$active" ] || [ -z "$DEPLOYED" ]; then
-            echo "::error::Production failed $failed, live version unknown: check it before any rollback. ${active:+Now live: $active, not known to be of this run. }Live before this run: ${PREVIOUS:-unknown}. See the top of this workflow's file."
-            exit 1
-          elif [ -z "$PREVIOUS" ] || [ "$PREVIOUS" = "$DEPLOYED@100" ]; then
-            echo "::error::Production failed $failed and the version to go back to is unknown: roll back by hand, see the top of this workflow's file."
-            exit 1
+            unknown
           elif [ "$active" != "$DEPLOYED" ]; then
             echo "::notice::Production serves $active, no longer the version of this run ($DEPLOYED): nothing to restore."
+            exit 0
+          elif [ -z "$PREVIOUS" ]; then
+            echo "::error::Production failed $failed, live as version $DEPLOYED: there was none before it to go back to. Repair it with a new run of this workflow."
+            exit 1
+          elif [ "$PREVIOUS" = "$DEPLOYED@100" ]; then
+            echo "::error::Production failed $failed and the version to go back to is unknown: roll back by hand, see the top of this workflow's file."
+            exit 1
+          fi
+
+          # The questions above take a while, and a deploy by hand doesn't wait
+          # for this job: what is live is read again right before it is replaced
+          active=$(live)
+
+          if [ -z "$active" ]; then
+            unknown
+          elif [ "$active" != "$DEPLOYED" ]; then
+            echo "::notice::Production serves $active, no longer only the version of this run ($DEPLOYED): nothing to restore."
             exit 0
           fi
 
