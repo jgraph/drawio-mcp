@@ -7042,6 +7042,19 @@ function routeWithLibavoid(graph, Avoid, rules)
   var drawnPins;
   var firstRouted = [];
 
+  // With version 2 edges that aren't routed count too: a straight or a loose one
+  // that was there before says as well that the diagram is an existing one
+  var found = Object.keys(model.cells).filter(function(key)
+  {
+    return model.cells[key].edge;
+  }).map(function(key)
+  {
+    return versions[key] || 0;
+  });
+  var second = createEdgeVersions().pageHas(2, found);
+
+  once = once || (second && found.indexOf(0) >= 0);
+
   // Routes the edges and writes the routes, with the connection points in
   // pins for the ends the author left open, or with the candidates above for
   // null. Returns what the view then shows (libavoidScene), or null, with
@@ -7101,7 +7114,7 @@ function routeWithLibavoid(graph, Avoid, rules)
     var staying = keptRoutes.keep(asDrawn.vertices, asDrawn.edges, routes);
 
     routes = keptRoutes.apart(drawn.vertices, drawn.edges, routes, staying);
-    routes = endRoom.widenRoutes(drawn.vertices, drawn.edges, routes);
+    routes = endRoom.widenRoutes(drawn.vertices, drawn.edges, routes, second);
 
     // With points of its own a straight line gets two waypoints, so that its
     // ends stay floating and still meet the shapes at these points
@@ -16763,6 +16776,9 @@ export function createServer(html, options = {})
       if (explore === true) xmlPayload.explore = true;
       // Lines routed before stay (shared/kept-routes.js). Said in the result,
       // as the chats from before this key route them anew each time they open.
+      // The key is looked for in the text as written, as 1.16.3 did: read with
+      // its character references, more saved diagrams would keep lines that it
+      // routed again.
       if (/libavoidRouting\s*=/.test(normalizedXml)) xmlPayload.keepRoutes = true;
       xmlPayload._buildId = buildId;
 

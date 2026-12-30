@@ -42,6 +42,7 @@ env:
 concurrency:
   group: publish-mcp-registry
   cancel-in-progress: false
+  queue: max # a run that waits isn't cancelled by a later one
 
 jobs:
   check:

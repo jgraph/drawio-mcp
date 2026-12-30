@@ -36,7 +36,7 @@ function flowchart(points)
   return '<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>' + vertex("Choose an apple", 120, 60, "rounded=1;") +
     vertex("Put it in the basket", 260, 60, "rounded=1;") + vertex("Basket full?", 400, 90, "rhombus;") +
     '<mxCell id="no" value="No" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=classic;exitX=0;exitY=0.5;' +
-    'exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;edgeVersion=1;" edge="1" parent="1" source="Basket full?" ' +
+    'exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;edgeVersion=2;" edge="1" parent="1" source="Basket full?" ' +
     'target="Choose an apple"><mxGeometry relative="1" as="geometry">' + points + "</mxGeometry></mxCell></root></mxGraphModel>";
 }
 

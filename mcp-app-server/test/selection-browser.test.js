@@ -2104,28 +2104,33 @@ async function run()
   var askFile = path.join(dir, "ask.html");
   var chatGptFile = path.join(dir, "chatgpt.html");
   var pages = [[htmlFile, APP_STUB], [exportFile, EXPORT_STUB], [fullFile, FULL_STUB], [askFile, ASK_STUB],
-    [chatGptFile, CHATGPT_STUB]];
+    [chatGptFile, CHATGPT_STUB]].map(function(page)
+  {
+    return { file: page[0], html: buildHtml(page[1], "", null, {}) };
+  });
   var mirror = await startMirror();
 
-  try
+  for (var p = 0; p < pages.length; p++)
   {
-    for (var p = 0; p < pages.length; p++)
+    try
     {
-      fs.writeFileSync(pages[p][0], await mirror.localize(buildHtml(pages[p][1], "", null, {})));
+      pages[p].html = await mirror.localize(pages[p].html);
     }
-  }
-  catch (e)
-  {
-    await mirror.close();
-    fs.rmSync(dir, { recursive: true, force: true });
+    catch (e)
+    {
+      await mirror.close();
+      fs.rmSync(dir, { recursive: true, force: true });
 
-    return { skip: "the viewer could not be loaded: " + e.message };
+      return { skip: "the viewer could not be loaded: " + e.message };
+    }
   }
 
   var cdp = browserTools.launch(browser);
 
   try
   {
+    pages.forEach(function(entry) { fs.writeFileSync(entry.file, entry.html); });
+
     var page;
 
     try

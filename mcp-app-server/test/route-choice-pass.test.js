@@ -63,6 +63,11 @@ function sceneOf(graph)
 
   Object.values(model.cells).forEach(function(cell)
   {
+    if (cell.edge && (model.getTerminal(cell, true) == null || model.getTerminal(cell, false) == null))
+    {
+      return; // a loose one
+    }
+
     if (cell.edge)
     {
       const s = boundsOf(graph, model.getTerminal(cell, true)), t = boundsOf(graph, model.getTerminal(cell, false));
@@ -90,7 +95,7 @@ function run(xml, computeRoutes, keep)
   const names = ["mxGeometry", "mxPoint", "mxConstants", "mxUtils", "AvoidRouting", "createRouteChoice", "getAbsoluteModelBounds",
     "getAbsoluteParentOffset", "libavoidShapeFrame", "libavoidOutsideLabel", "libavoidRoutesEdge", "libavoidFixedConstraint",
     "libavoidJettyFor", "libavoidIsTableRow", "libavoidFacingPins", "libavoidScene", "LIBAVOID_SIDE_MIDPOINTS", "console",
-    "createEndRoom", "createKeptRoutes"];
+    "createEndRoom", "createKeptRoutes", "createEdgeVersions"];
   const none = function() { return null; };
   const pass = new Function(...names, extract("libavoidOffMidPin") + extract("writeLibavoidRoutes") +
     extract("routeWithLibavoid") + "return routeWithLibavoid;");
@@ -109,7 +114,8 @@ function run(xml, computeRoutes, keep)
   pass(MxGeometry, MxPoint, { STYLE_EDGE: "edgeStyle" }, { setStyle: setStyle },
     { computeRoutes: computeRoutes }, createRouteChoice, boundsOf, function() { return { x: 0, y: 0 }; }, none, none,
     function() { return true; }, none, none, function() { return false; },
-    function() { return { source: SIDES, target: SIDES }; }, sceneOf, SIDES, { log: function() {} }, createEndRoom, createKeptRoutes)(graph, {},
+    function() { return { source: SIDES, target: SIDES }; }, sceneOf, SIDES, { log: function() {} }, createEndRoom, createKeptRoutes,
+    createEdgeVersions)(graph, {},
     { versions: taken.versions, keep: keep === true });
 
   Object.values(model.cells).forEach(function(cell)
@@ -134,7 +140,7 @@ function box(id, x, y)
 // Edges drawn for the rules there are today (shared/edge-version.js)
 function edge(id, from, to, style)
 {
-  return '<mxCell id="' + id + '" value="" style="edgeStyle=orthogonalEdgeStyle;edgeVersion=1;' + (style || "") + '" edge="1" parent="1" source="' + from +
+  return '<mxCell id="' + id + '" value="" style="edgeStyle=orthogonalEdgeStyle;edgeVersion=2;' + (style || "") + '" edge="1" parent="1" source="' + from +
     '" target="' + to + '"><mxGeometry relative="1" as="geometry"/></mxCell>';
 }
 
@@ -200,7 +206,7 @@ test("where a route turns back at its shape, the lane goes out until the arrowhe
 // Edges of a diagram that existed before: no edgeVersion in their style
 function existing(xml)
 {
-  return xml.replaceAll("edgeVersion=1;", "");
+  return xml.replaceAll("edgeVersion=2;", "");
 }
 
 test("an existing diagram is routed once, and its routes stay as the router gives them", function()
@@ -267,4 +273,28 @@ test("a new line keeps its distance to a line that stays, not to the route that 
   // Far enough from it already, and in a chat from before keepRoutes
   assert.deepEqual(besideKept(216, true).n.at, [[216, 120], [216, 220]]);
   assert.deepEqual(besideKept(201, false).n.at, [[201, 120], [201, 220]]);
+});
+
+test("an existing edge that isn't routed, straight, curved or loose, keeps the first routing for all as well", function()
+{
+  const loose = '<mxCell id="old" value="" style="html=1;STYLE" edge="1" parent="1" source="a"><mxGeometry relative="1" as="geometry">' +
+    '<mxPoint x="500" y="500" as="targetPoint"/></mxGeometry></mxCell>';
+
+  function solves(style)
+  {
+    const pinned = [];
+
+    run(TWO.replace("</root>", loose.replace("STYLE", style) + "</root>"), function(Avoid, vertices, solve)
+    {
+      pinned.push(isPinned(solve));
+
+      return BENT;
+    });
+
+    return pinned;
+  }
+
+  assert.deepEqual(solves(""), [false], "no second routing");
+  assert.deepEqual(solves("curved=1;"), [false]);
+  assert.ok(solves("edgeVersion=2;").includes(true), "a new one is no reason");
 });

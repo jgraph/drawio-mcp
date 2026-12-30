@@ -4,7 +4,7 @@ import http from "node:http";
 import { createRequire } from "node:module";
 import { buildHtml } from "../src/shared.js";
 import { makeRoomForArrows } from "../../shared/edge-end-room.js";
-import { startMirror } from "../test-support/viewer-mirror.js";
+import { ROUTER_FILES, VIEWER_FILE, startMirror } from "../test-support/viewer-mirror.js";
 import { waitForViewer } from "./viewer-ready.js";
 
 // Whether draw.io draws the room for the arrowhead that shared/edge-end-room.js
@@ -49,7 +49,7 @@ function loop(shapes, source, target, style, points)
     points.map(function(p) { return '<mxPoint x="' + p[0] + '" y="' + p[1] + '"/>'; }).join("") + "</Array></mxGeometry>";
 
   return '<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>' + shapes.join("") +
-    '<mxCell id="e" value="No" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;edgeVersion=1;' + style + '" edge="1" parent="1" source="' +
+    '<mxCell id="e" value="No" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;edgeVersion=2;' + style + '" edge="1" parent="1" source="' +
     source + '" target="' + target + '">' + geometry + "</mxCell></root></mxGraphModel>";
 }
 
@@ -162,12 +162,13 @@ async function run()
     return { skip: "no Chrome, Edge or Chromium found (set CHROME_PATH)" };
   }
 
+  const html = buildHtml(APP_STUB, "", null, {});
   const mirror = await startMirror();
   let viewer;
 
   try
   {
-    viewer = await mirror.localize(buildHtml(APP_STUB, "", null, {}));
+    viewer = await mirror.localize(html, [VIEWER_FILE, ROUTER_FILES]);
   }
   catch (e)
   {
@@ -232,7 +233,7 @@ async function run()
     for (const [name, c] of Object.entries(JETTY))
     {
       const xml = loop(c[0], "full", "choose", c[1], c[2]);
-      const old = xml.replace("edgeVersion=1;", "");
+      const old = xml.replace("edgeVersion=2;", "");
       const seen = out.jetty[name] = {};
 
       for (const libavoid of [false, true])

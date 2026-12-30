@@ -768,7 +768,7 @@ function insertSpace(graph, horizontal, at, size, span)
 /**
  * Opens the gap between two shapes where the label of a straight edge
  * between them has no room.
- * Only on a page whose edges all have edgeVersion=1 (edge-version.js), as
+ * Only on a page whose edges all have an edgeVersion (edge-version.js), as
  * this moves shapes: an existing diagram stays as it is.
  *
  * @param {string} xml - mxGraphModel or mxfile XML

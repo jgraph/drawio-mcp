@@ -247,12 +247,13 @@ async function run()
     return { skip: "no Chrome, Edge or Chromium found (set CHROME_PATH)" };
   }
 
+  var html = buildHtml(APP_STUB, pakoDeflateJs(), null, {});
   var mirror = await startMirror();
   var viewer;
 
   try
   {
-    viewer = await mirror.localize(buildHtml(APP_STUB, pakoDeflateJs(), null, {}));
+    viewer = await mirror.localize(html);
   }
   catch (e)
   {

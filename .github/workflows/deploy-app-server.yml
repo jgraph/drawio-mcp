@@ -195,6 +195,7 @@ jobs:
     concurrency:
       group: deploy-app-server-staging
       cancel-in-progress: false
+      queue: max # a run on its way to production isn't cancelled by a later one
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -354,18 +355,35 @@ jobs:
       # so that a production that fails its smoke test still says it; one that
       # is down or has an unknown build doesn't keep its repair from going out.
       # Where the traffic is split, each version that gets some is asked by its
-      # id; where the versions can't be read, whichever answers.
+      # id; where the versions can't be read, whichever answers. The next step
+      # deploys only while the versions are still the ones asked here.
       - name: Check what production serves
         id: live
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
-          active=""
+          # Asked up to three times, since the next step refuses to deploy over
+          # versions this one couldn't read
+          status="$RUNNER_TEMP/wrangler-live"
 
-          if (cd mcp-app-server && npx --no-install wrangler deployments status --json --env "") > "$RUNNER_TEMP/wrangler-live"; then
-            active=$(node -p 'JSON.parse(fs.readFileSync(process.argv[1], "utf8")).versions.filter((v) => v.percentage > 0).map((v) => v.version_id).join(" ")' "$RUNNER_TEMP/wrangler-live") || active=""
-          fi
+          for attempt in 1 2 3; do
+            if (cd mcp-app-server && npx --no-install wrangler deployments status --json --env "") > "$status" 2> "$status.err" &&
+              active=$(node -p 'JSON.parse(fs.readFileSync(process.argv[1], "utf8")).versions.filter((v) => v.percentage > 0).map((v) => v.version_id).join(" ")' "$status"); then
+              break
+            fi
+
+            active=""
+
+            if grep -qE 'has no deployments|code: 10007' "$status" "$status.err"; then
+              break
+            elif [ "$attempt" = 3 ]; then
+              cat "$status" "$status.err"
+              echo "The versions production runs could not be read."
+            else
+              sleep 5
+            fi
+          done
 
           read -ra versions <<< "$active"
 
@@ -387,6 +405,7 @@ jobs:
             fi
           done
 
+          echo "checked=$active" >> "$GITHUB_OUTPUT"
           tools=$(node mcp-app-server/src/tools-list-hash.js "$PRODUCTION_URL" | head -n 1) || tools=""
           echo "tools=$tools" >> "$GITHUB_OUTPUT"
 
@@ -399,6 +418,7 @@ jobs:
           EXISTING_DIAGRAMS_COMPARED: ${{ needs.check.outputs.compared }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CHECKED: ${{ steps.live.outputs.checked }}
         run: |
           if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
             echo "::error::The environment 'production' lacks the secret CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID."
@@ -408,14 +428,15 @@ jobs:
           # what is live, to go back to: each version with its share of the
           # traffic, as "<id>@<percent> <id>@<percent>"; empty where nothing was
           # deployed yet. Where it can't be read, or the shares are no whole
-          # split that could be restored, nothing is replaced.
+          # split that could be restored, nothing is replaced (0.001 is what
+          # wrangler allows a split to be off by).
           status="$RUNNER_TEMP/wrangler-status"
           split='
             const v = JSON.parse(fs.readFileSync(process.argv[1], "utf8")).versions;
             const whole = v.every((e) => typeof e.version_id === "string" && /^\w[\w-]*$/.test(e.version_id) &&
               Number.isFinite(e.percentage) && e.percentage >= 0 && e.percentage <= 100) &&
               new Set(v.map((e) => e.version_id)).size === v.length &&
-              Math.abs(v.reduce((sum, e) => sum + e.percentage, 0) - 100) < 0.1;
+              Math.abs(v.reduce((sum, e) => sum + e.percentage, 0) - 100) < 0.0011;
             if (!whole) throw new Error("no versions with their shares of the traffic");
             v.map((e) => e.version_id + "@" + e.percentage).join(" ")'
 
@@ -434,6 +455,15 @@ jobs:
 
             sleep 5
           done
+
+          # these are the versions the step before compared with this commit, or
+          # somebody has changed what is live since
+          live=$(tr ' ' '\n' <<< "$previous" | sed -E '/@0(\.0*)?$/d; s/@.*//' | sort)
+
+          if [ "$live" != "$(tr ' ' '\n' <<< "$CHECKED" | sort)" ]; then
+            echo "::error::Production runs ${previous:-nothing}, not what was compared with $GITHUB_SHA (${CHECKED:-unknown}): nothing was deployed. Run this workflow again."
+            exit 1
+          fi
 
           echo "previous=$previous" >> "$GITHUB_OUTPUT"
 

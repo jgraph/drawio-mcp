@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createRequire } from "node:module";
 import { buildHtml } from "../src/shared.js";
-import { startMirror } from "../test-support/viewer-mirror.js";
+import { ROUTER_FILES, VIEWER_FILE, startMirror } from "../test-support/viewer-mirror.js";
 import { drawn } from "../../mcp-tool-server/test/fixtures/drawn.js";
 
 // The viewer routes a diagram anew each time a chat is opened, so a chat from
@@ -196,7 +196,7 @@ before(async function()
 
   try
   {
-    viewer = await mirror.localize(html);
+    viewer = await mirror.localize(html, (core == null) ? [VIEWER_FILE, ROUTER_FILES] : [VIEWER_FILE]);
   }
   catch (e)
   {
@@ -272,10 +272,10 @@ function named(name)
   return DIAGRAMS.find(function(d) { return d.name === name; });
 }
 
-// Edges as a model writes them today
-function marked(xml)
+// Edges as a model writes them today, or wrote them with an earlier version
+function marked(xml, version)
 {
-  return xml.replace(/edgeStyle=orthogonalEdgeStyle;/g, "edgeStyle=orthogonalEdgeStyle;edgeVersion=1;");
+  return xml.replace(/edgeStyle=orthogonalEdgeStyle;/g, "edgeStyle=orthogonalEdgeStyle;edgeVersion=" + (version || 2) + ";");
 }
 
 DIAGRAMS.forEach(function(d)
@@ -283,6 +283,7 @@ DIAGRAMS.forEach(function(d)
   inBrowser("the viewer gives an existing diagram the routes it had: " + d.name, async function()
   {
     assert.deepEqual(drawn(await evaluate(route, d.xml)), d.viewer);
+    assert.deepEqual(drawn(await evaluate(route, marked(d.xml, 1))), d.version1.viewer, "with edgeVersion=1");
   });
 });
 

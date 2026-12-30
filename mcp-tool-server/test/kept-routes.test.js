@@ -49,6 +49,28 @@ test("a line stays where it fits its shapes", function()
   assert.equal(keeps([{ x: 50, y: 230 }], { sourceConstraint: { x: 0.2, y: 1 } }), false, "away from its connection point");
 });
 
+// As @drawio/mcp 1.15.5 and app server 1.16.3 did: a saved diagram has nothing
+// that says which release drew it, so keeping such a line would change it
+test("a line with its first or last waypoint on the border of its shape is routed again", function()
+{
+  assert.equal(keeps([{ x: 100, y: 30 }, { x: 150, y: 30 }, { x: 150, y: 230 }]), false, "away from the shape");
+  assert.equal(keeps([{ x: 150, y: 30 }, { x: 150, y: 230 }, { x: 300, y: 230 }]), false, "at its end");
+  assert.equal(keeps([{ x: 50, y: 60 }, { x: 50, y: 230 }]), false);
+  assert.equal(keeps([{ x: 100, y: 30 }, { x: 100, y: 230 }]), false, "along the side");
+  assert.equal(keeps([{ x: 150, y: 30 }, { x: 150, y: 230 }]), true, "any other line stays");
+});
+
+test("a saved file with such a line gets the route the release gave it", async function()
+{
+  const saved = page(shape("a", 0, 0) + shape("b", 300, 200) +
+    '<mxCell id="e" style="edgeStyle=orthogonalEdgeStyle;libavoidRouting=1;" edge="1" parent="1" source="a" target="b">' +
+    '<mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="100" y="30"/><mxPoint x="150" y="30"/>' +
+    '<mxPoint x="150" y="230"/></Array></mxGeometry></mxCell>');
+  const fresh = page(shape("a", 0, 0) + shape("b", 300, 200) + edge("e", "a", "b", "edgeStyle=orthogonalEdgeStyle;"));
+
+  assert.deepEqual(waypoints(await routeXml(saved), "e"), waypoints(await routeXml(fresh), "e"));
+});
+
 test("a line through a shape stays only where a new one runs through as many", function()
 {
   assert.equal(keeps([{ x: 350, y: 30 }], {}, { e: [{ x: 50, y: 230 }] }), false);
@@ -158,7 +180,7 @@ test("a line added to a routed page gets its route and moves no other", async fu
 {
   const drawn = await routeXml(page(shape("a", 0, 0) + shape("b", 300, 200) + edge("e", "a", "b", "edgeStyle=orthogonalEdgeStyle;")));
   const after = await routeXml(drawn.replace("</root>", shape("c", 0, 400) +
-    edge("n", "b", "c", "edgeStyle=orthogonalEdgeStyle;edgeVersion=1;") + "</root>"));
+    edge("n", "b", "c", "edgeStyle=orthogonalEdgeStyle;edgeVersion=2;") + "</root>"));
 
   assert.equal(cell(after, "e"), cell(drawn, "e"));
   assert.match(cell(after, "n"), /libavoidRouting=1/);
@@ -178,7 +200,7 @@ test("a line added to a routed page keeps its distance to the lines that stay", 
   const drawn = await routeXml(page(shape("a", 200, 0) + shape("b", 440, 130) + shape("c", 430, 0) + shape("d", 220, 270) + shape("g", 240, 140) +
     edge("e", "b", "a", "edgeStyle=orthogonalEdgeStyle;")));
   const after = await routeXml(drawn.replace("</root>",
-    edge("n", "d", "c", "edgeStyle=orthogonalEdgeStyle;edgeVersion=1;") + "</root>"));
+    edge("n", "d", "c", "edgeStyle=orthogonalEdgeStyle;edgeVersion=2;") + "</root>"));
   const old = waypoints(after, "e"), added = waypoints(after, "n");
 
   assert.equal(cell(after, "e"), cell(drawn, "e"));

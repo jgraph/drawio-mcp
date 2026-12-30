@@ -16,7 +16,7 @@
 // the next shape. Lines that don't turn back at an end stay as they are, and
 // so does an edge whose style names its own jettySize: the others keep off it.
 //
-// Only edges drawn since this exists get the room, those with edgeVersion=1 in
+// Only edges drawn since this exists get the room, those with an edgeVersion in
 // their style (edge-version.js): the lines of an existing diagram never move.
 // They count as what the others keep clear of.
 //
@@ -230,10 +230,12 @@ export function createEndRoom()
    *   openSource, openTarget (the first or last point is not where the line
    *   ends), most (how far its lanes may move), fixed (the line stays as it is) }
    * @param {Array} boxes - every shape, absolute: { x, y, w, h }
+   * @param {boolean} [second] - whether the page has what edgeVersion=2 has:
+   *   a lane goes as far as it can without pushing the next one onto a shape
    * @returns {Object} by the id of a line the lanes that moved:
    *   [{ axis, along, from, to, lo, hi }], for moved()
    */
-  function widen(lines, boxes)
+  function widen(lines, boxes, second)
   {
     var out = Object.create(null);
     var work = 0;
@@ -341,14 +343,16 @@ export function createEndRoom()
 
     // The lanes that have to move for one to move out by d, with how far each
     // does: null where a shape or a line that can't move is in the way, and
-    // `tooShort` says whether a longer way might get past it.
-    var tooShort = false;
+    // `tooShort` says whether a longer way might get past it, `pushed` whether
+    // that is so for a lane that a shorter way might leave where it is.
+    var tooShort = false, pushed = false;
 
     function moves(lane, d)
     {
       var plan = [{ lane: lane, by: d }];
 
       tooShort = false;
+      pushed = false;
 
       for (var i = 0; i < plan.length; i++)
       {
@@ -366,6 +370,7 @@ export function createEndRoom()
         if (refused !== 0)
         {
           tooShort = refused < 0;
+          pushed = tooShort && i > 0;
 
           return null;
         }
@@ -440,26 +445,46 @@ export function createEndRoom()
     function best(lane, d)
     {
       var plan = moves(lane, d);
-      var low = 1, high = (plan != null) ? 0 : Math.ceil(d) - 1;
+      var stopped = pushed;
 
-      while (low <= high)
+      // Looks for the longest way below d. Where a lane next to it would come to
+      // lie on a shape, a longer way may get it past that one, and a shorter one
+      // (stay) may not reach the lane at all
+      function search(stay)
       {
-        var middle = Math.floor((low + high) / 2);
-        var tried = moves(lane, middle);
+        var low = 1, high = Math.ceil(d) - 1;
 
-        if (tried != null)
+        while (low <= high)
         {
-          plan = tried;
-          low = middle + 1;
+          var middle = Math.floor((low + high) / 2);
+          var tried = moves(lane, middle);
+
+          stopped = stopped || pushed;
+
+          if (tried != null)
+          {
+            plan = tried;
+            low = middle + 1;
+          }
+          else if (tooShort && !(stay && pushed))
+          {
+            low = middle + 1;
+          }
+          else
+          {
+            high = middle - 1;
+          }
         }
-        else if (tooShort)
-        {
-          low = middle + 1;
-        }
-        else
-        {
-          high = middle - 1;
-        }
+      }
+
+      if (plan == null)
+      {
+        search(false);
+      }
+
+      if (plan == null && stopped && second)
+      {
+        search(true);
       }
 
       return plan;
@@ -529,9 +554,10 @@ export function createEndRoom()
    * @param {Array} edges - { id, source, target, sourceConstraint,
    *   targetConstraint, room: {source, target}, fixed (its route stays as it is) }
    * @param {Object} routes - the waypoints by the id of the edge; not changed
+   * @param {boolean} [second] - as for widen
    * @returns {Object} the routes, with new points where a lane moved
    */
-  function widenRoutes(vertices, edges, routes)
+  function widenRoutes(vertices, edges, routes, second)
   {
     var shapes = Object.create(null);
     var result = Object.create(null);
@@ -569,7 +595,7 @@ export function createEndRoom()
       return { id: e.id, points: (from != null ? [from] : []).concat(route, to != null ? [to] : []),
         openSource: from == null, openTarget: to == null, room: (e.source === e.target) ? null : e.room,
         fixed: e.fixed };
-    }).filter(Boolean), vertices);
+    }).filter(Boolean), vertices, second);
 
     Object.keys(changes).forEach(function(id)
     {
@@ -634,7 +660,7 @@ function routerJetty(style, source)
  * turns back at the shape. A line with waypoints gets them moved out. A line
  * without, leaving and entering on the same side, gets the jettySize that puts
  * draw.io's router there, so that it goes on routing itself when a shape moves.
- * Only edges with edgeVersion=1 change. Idempotent, and a diagram without such
+ * Only edges with an edgeVersion change. Idempotent, and a diagram without such
  * lines comes back byte-identical.
  *
  * @param {string} xml - mxGraphModel or mxfile XML
@@ -652,6 +678,7 @@ export function makeRoomForArrows(xml)
     var boxes = [];
     var lines = [];
     var found = Object.create(null);
+    var second = false;
 
     function boxOf(cell)
     {
@@ -677,7 +704,8 @@ export function makeRoomForArrows(xml)
       return { x: b.x + (b.w - w) / 2, y: b.y + (b.h - h) / 2, w: w, h: h };
     }
 
-    // The ends of an edge that draw.io's router draws straight across, or null
+    // The ends of an edge that is drawn straight across, by draw.io's router or
+    // without one, or null
     function straightEnds(edge, style)
     {
       var ends = [true, false].map(function(source)
@@ -745,8 +773,25 @@ export function makeRoomForArrows(xml)
       var origin = frameOrigin(model, edge);
       var source = model.getTerminal(edge, true), target = model.getTerminal(edge, false);
 
-      if (geo == null || origin == null || source == null || target == null || source === target ||
-        style.edgeStyle !== "orthogonalEdgeStyle" || style.curved == 1)
+      if (geo == null || origin == null || source == null || target == null || source === target)
+      {
+        return;
+      }
+
+      // Drawn without a router: it never moves, the lanes of the others keep off it
+      if (second && (style.edgeStyle == null || style.edgeStyle === "none") && (geo.points || []).length === 0)
+      {
+        var level = straightEnds(edge, style);
+
+        if (level != null)
+        {
+          lines.push({ id: String(lines.length), points: level, fixed: true });
+        }
+
+        return;
+      }
+
+      if (style.edgeStyle !== "orthogonalEdgeStyle" || style.curved == 1)
       {
         return;
       }
@@ -819,6 +864,8 @@ export function makeRoomForArrows(xml)
       lines.push(line);
     }
 
+    var edges = [];
+
     (function visit(cell)
     {
       for (var i = 0; i < model.getChildCount(cell); i++)
@@ -827,7 +874,7 @@ export function makeRoomForArrows(xml)
 
         if (model.isEdge(child))
         {
-          add(child);
+          edges.push(child);
         }
         else if (model.isVertex(child))
         {
@@ -838,7 +885,13 @@ export function makeRoomForArrows(xml)
       }
     })(model.getRoot());
 
-    var changes = room.widen(lines, boxes);
+    second = versions.pageHas(2, edges.map(function(edge)
+    {
+      return versions.versionOf(model.getStyle(edge));
+    }));
+    edges.forEach(add);
+
+    var changes = room.widen(lines, boxes, second);
 
     Object.keys(changes).forEach(function(id)
     {

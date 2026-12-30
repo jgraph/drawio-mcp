@@ -11,12 +11,13 @@ import { drawn } from "./fixtures/drawn.js";
 // A diagram that was output keeps its drawing (the repository's AGENTS.md,
 // "Diagrams that were output keep their drawing"); how a new one is generated
 // may change. output-diagrams.json holds the files that @drawio/mcp 1.14.0
-// saved, plain and routed, and existing-diagrams.json what they were drawn from
-// and where their shapes, waypoints and connection points were on 12 December
-// 2026 (8b465de). Opened and saved again, those files come out as they are. A
-// change that makes one of these tests fail changes diagrams people have: never
-// record a fixture again to fit it. An update of the vendored routing core has
-// to pass them as well.
+// saved, plain and routed, and those that 1.15.5 saved of the same diagrams with
+// edgeVersion=1 on their edges (version1). existing-diagrams.json has what they
+// were drawn from and where their shapes, waypoints and connection points were
+// on 12 December 2026 (8b465de), for version1 in 1.15.5. Opened and saved again,
+// those files come out as they are. A change that makes one of these tests fail
+// changes diagrams people have: never record a fixture again to fit it. An
+// update of the vendored routing core has to pass them as well.
 
 const fixture = JSON.parse(readFileSync(new URL("fixtures/existing-diagrams.json", import.meta.url), "utf-8"));
 const outputs = JSON.parse(readFileSync(new URL("fixtures/output-diagrams.json", import.meta.url), "utf-8")).diagrams;
@@ -63,7 +64,7 @@ async function saved(content, options)
 // Edges as a model writes them today
 function marked(xml)
 {
-  return xml.replace(/edgeStyle=orthogonalEdgeStyle;/g, "edgeStyle=orthogonalEdgeStyle;edgeVersion=1;");
+  return xml.replace(/edgeStyle=orthogonalEdgeStyle;/g, "edgeStyle=orthogonalEdgeStyle;edgeVersion=2;");
 }
 
 test("the diagrams of the fixture have no version of their edges", function()
@@ -84,6 +85,22 @@ fixture.diagrams.forEach(function(d, i)
   test("a routed file that was output keeps its lines when it is routed again: " + d.name, async function()
   {
     assert.deepEqual(lines(await saved(outputs[i].routed, { routing: "libavoid" })), lines(outputs[i].routed));
+  });
+});
+
+// The same for the files of the release that brought edgeVersion=1, saved from
+// these diagrams with that number on their edges
+fixture.diagrams.forEach(function(d, i)
+{
+  test("a file that was output of edges with edgeVersion=1 stays as it is: " + d.name, async function()
+  {
+    assert.deepEqual(drawn(await saved(outputs[i].version1.saved)), d.version1.placed);
+    assert.deepEqual(drawn(await saved(outputs[i].version1.routed)), d.version1.routed);
+  });
+
+  test("a routed file of edges with edgeVersion=1 keeps its lines when it is routed again: " + d.name, async function()
+  {
+    assert.deepEqual(lines(await saved(outputs[i].version1.routed, { routing: "libavoid" })), lines(outputs[i].version1.routed));
   });
 });
 

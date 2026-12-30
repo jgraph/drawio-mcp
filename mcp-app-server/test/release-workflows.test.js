@@ -253,7 +253,9 @@ test("production is replaced only by a commit that isn't older than its own", fu
   {
     return runScript(step.script,
     {
-      npx: (versions == null) ? "exit 1" : "echo '" + JSON.stringify({ versions: versions }) + "'",
+      sleep: "",
+      npx: (typeof versions === "string") ? versions :
+        (versions == null) ? "exit 1" : "echo '" + JSON.stringify({ versions: versions }) + "'",
       node: "case \"$1\" in -p) exec '" + process.execPath + "' \"$@\";; esac\ncase \"$*\" in *smoke*--build) " + live + ";; *smoke*) echo 'tools/list lacks search_shapes' >&2; exit 1;; " +
         "*) echo tools-now; echo '3 tools';; esac",
     }, { GITHUB_SHA: candidate, PRODUCTION_URL: "https://production.invalid/mcp" }, dir);
@@ -302,6 +304,30 @@ test("production is replaced only by a commit that isn't older than its own", fu
 
       assert.equal(split.status, status, split.output);
       assert.match(split.outputs + split.output, status ? /::error::Production serves/ : /^tools=tools-now$/m);
+
+      // the versions compared, for the step that deploys
+      if (status === 0)
+      {
+        assert.match(split.outputs, /^checked=old$/m);
+      }
+    }
+
+    // the versions are asked for again where that fails once or twice, or gives
+    // no JSON, not where nothing was deployed yet
+    const asked = "echo asked >> \"$RUNNER_TEMP/calls\"\n";
+    const old = "echo '" + JSON.stringify({ versions: [{ version_id: "old", percentage: 100 }] }) + "'";
+
+    for (const [answer, calls, checked] of [
+      ["[ $(wc -l < \"$RUNNER_TEMP/calls\") -gt 1 ] || exit 1\n" + old, 2, "old"],
+      ["[ $(wc -l < \"$RUNNER_TEMP/calls\") -gt 2 ] || { echo '{'; exit 0; }\n" + old, 3, "old"],
+      ["echo 'fetch failed' >&2; exit 1", 3, ""],
+      ["echo 'The Worker drawio-mcp-app has no deployments.' >&2; exit 1", 1, ""]])
+    {
+      const result = check(second, build(first.slice(0, 7)), asked + answer);
+
+      assert.equal(result.status, 0, result.output);
+      assert.equal(result.calls.trim().split("\n").length, calls, answer);
+      assert.ok(result.outputs.split("\n").includes("checked=" + checked), answer + ": " + result.outputs);
     }
 
     // a production that is down or has a build nobody knows can be replaced
@@ -329,7 +355,7 @@ test("a production deploy that fails its smoke test is taken back", function()
   const production = readJob(DEPLOY, "production");
   const deploy = readStep(production, "Deploy to production");
   const restore = readStep(production, "Restore the previous version");
-  const secrets = { CLOUDFLARE_API_TOKEN: "t", CLOUDFLARE_ACCOUNT_ID: "a" };
+  const secrets = { CLOUDFLARE_API_TOKEN: "t", CLOUDFLARE_ACCOUNT_ID: "a", CHECKED: "old" };
 
   // Fakes for npx: `active` are the versions wrangler says are live
   function npx(active)
@@ -355,9 +381,12 @@ test("a production deploy that fails its smoke test is taken back", function()
 
   // the first deploy, or one that finds production split between two versions
   for (const [active, previous] of [["The Worker drawio-mcp-app has no deployments.", ""],
-    ["This Worker does not exist on your account. [code: 10007]", ""], [["old@90", "older@10"], "old@90 older@10"]])
+    ["This Worker does not exist on your account. [code: 10007]", ""], [["old@90", "older@10"], "old@90 older@10"],
+    [["old@33.333", "older@66.666"], "old@33.333 older@66.666"]])
   {
-    const result = runScript(deploy.script, { npx: npx(active) }, secrets);
+    // (the versions compared before, in any order)
+    const result = runScript(deploy.script, { npx: npx(active) },
+      Object.assign({}, secrets, { CHECKED: (previous === "") ? "" : "older old" }));
 
     assert.equal(result.status, 0, result.output);
     assert.ok(result.outputs.split("\n").includes("previous=" + previous), result.outputs);
@@ -372,18 +401,36 @@ test("a production deploy that fails its smoke test is taken back", function()
   assert.doesNotMatch(unknown.calls, /wrangler deploy /);
 
   // nor where the shares are no whole split to go back to
-  for (const versions of [[["old", null]], [["old", "100"]], [["old", 150]], [["old", -1], ["older", 101]], [["old", 60], ["older", 30]],
+  for (const versions of [[["old", null]], [["old", "100"]], [["old", 150]], [["old", -1], ["older", 101]], [["old", 60], ["older", 30]], [["old", 60], ["older", 39.95]],
     [["old", 50], ["old", 50]], [["--env", 100]], [["old x", 100]], [[7, 100]], []])
   {
     const result = runScript(deploy.script, { sleep: "", npx: "echo \"$*\" >> \"$RUNNER_TEMP/calls\"\n" +
       "case \"$*\" in *'deployments status'*) echo '" + JSON.stringify({ versions: versions.map(function(v)
       {
         return { version_id: v[0], percentage: v[1] };
-      }) }) + "';; *) echo '{\"type\":\"deploy\",\"version_id\":\"new\"}' > \"$WRANGLER_OUTPUT_FILE_PATH\";; esac" }, secrets);
+      }) }) + "';; *) echo '{\"type\":\"deploy\",\"version_id\":\"new\"}' > \"$WRANGLER_OUTPUT_FILE_PATH\";; esac" },
+      Object.assign({}, secrets, { CHECKED: versions.map(function(v) { return v[0]; }).join(" ") }));
 
     assert.notEqual(result.status, 0, JSON.stringify(versions));
+    assert.match(result.output, /could not be read/, JSON.stringify(versions));
     assert.doesNotMatch(result.calls, /wrangler deploy /, JSON.stringify(versions));
   }
+
+  // nor where a version is live that the step before didn't compare
+  for (const [active, checked] of [[["other"], "old"], [["old@90", "other@10"], "old"], [["old"], "old older"], [["old"], ""],
+    ["The Worker drawio-mcp-app has no deployments.", "old"]])
+  {
+    const result = runScript(deploy.script, { npx: npx(active) }, Object.assign({}, secrets, { CHECKED: checked }));
+
+    assert.notEqual(result.status, 0, active + " / " + checked);
+    assert.match(result.output, /::error::.*Run this workflow again/);
+    assert.doesNotMatch(result.calls, /wrangler deploy /);
+  }
+
+  assert.match(deploy.text, /^ {10}CHECKED: \$\{\{ steps\.live\.outputs\.checked \}\}$/m);
+
+  // a version without traffic counts on neither side
+  assert.equal(runScript(deploy.script, { npx: npx(["old@100", "idle@0"]) }, secrets).status, 0);
 
   // and a lookup that fails once is made again
   const again = runScript(deploy.script, { sleep: "",
@@ -492,7 +539,7 @@ test("a production deploy that fails with its version live already is taken back
     "case \"$*\" in\n" +
     "  *'deployments status'*) echo '" + JSON.stringify({ versions: [{ version_id: "old", percentage: 100 }] }) + "';;\n" +
     "  *'wrangler deploy '*) echo '{\"type\":\"command-failed\"}' > \"$WRANGLER_OUTPUT_FILE_PATH\"; exit 1;;\n" +
-    "esac" }, { CLOUDFLARE_API_TOKEN: "t", CLOUDFLARE_ACCOUNT_ID: "a", GITHUB_RUN_ID: "77", GITHUB_RUN_ATTEMPT: "2" });
+    "esac" }, { CLOUDFLARE_API_TOKEN: "t", CLOUDFLARE_ACCOUNT_ID: "a", CHECKED: "old", GITHUB_RUN_ID: "77", GITHUB_RUN_ATTEMPT: "2" });
 
   assert.notEqual(failed.status, 0);
   assert.match(failed.outputs, /^previous=old@100$/m);
@@ -976,6 +1023,24 @@ test("no production deploy runs between the check of the hosted server and the p
   assert.equal(lock(readJob(DEPLOY, "production")), lock(publish));
   assert.match(publish, /- name: Check the hosted server\n/);
   assert.match(publish, /- name: Publish\n/);
+});
+
+test("a release run that waits is never cancelled by a later one", function()
+{
+  // GitHub keeps one waiting run per group and cancels the others, unless the
+  // group says queue: max
+  for (const [name, workflow, groups] of [["deploy", DEPLOY, 2], ["registry", REGISTRY, 2]])
+  {
+    const blocks = workflow.match(/^( *)concurrency:\n(?:\1 {2}.*\n)+/gm);
+
+    assert.equal(blocks.length, groups, name);
+
+    blocks.forEach(function(block)
+    {
+      assert.match(block, /^ *cancel-in-progress: false$/m, name + ":\n" + block);
+      assert.match(block, /^ *queue: max(?: #.*)?$/m, name + ":\n" + block);
+    });
+  }
 });
 
 test("the registry login turns the PEM secret into the hex key and leaves no file",

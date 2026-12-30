@@ -443,7 +443,16 @@ function routeGraph(graph, Routing, Avoid, shared)
 
   // A page with an edge that was there before the rules below were made
   // (shared/edge-version.js) is routed once, as it always was.
-  var existing = edges.some(function(e) { return e.fixed; });
+  // With version 2 that goes for one that isn't routed (straight, loose) too.
+  var found = Object.keys(cells).filter(function(id)
+  {
+    return model.isEdge(cells[id]);
+  }).map(function(id)
+  {
+    return shared.versions.versionOf(model.getStyle(cells[id]));
+  });
+  var second = shared.versions.pageHas(2, found);
+  var existing = edges.some(function(e) { return e.fixed; }) || (second && found.indexOf(0) >= 0);
 
   // Routed twice, as before and with a connection point of its own for every
   // floating end, and the better one is kept (shared/route-choice.js). A
@@ -472,7 +481,7 @@ function routeGraph(graph, Routing, Avoid, shared)
       {
         return (v.frame != null && typeof Routing.obstacleBounds === "function") ?
           Object.assign({}, v, Routing.obstacleBounds(v)) : v;
-      }), cells, shared.blockWidth, shared.choice.fits);
+      }), cells, shared.blockWidth, shared.choice.fits, second);
 
       // The connection points of a turned or flipped shape where it is drawn
       world = world || ((typeof Routing.toWorldFrame === "function") ? Routing.toWorldFrame(vertices, edges).edges : edges);
@@ -514,7 +523,7 @@ function routeGraph(graph, Routing, Avoid, shared)
     // others move off them
     kept = shared.kept.keep(asDrawn.vertices, asDrawn.edges, routes);
     routes = shared.kept.apart(drawnAs.vertices, drawnAs.edges, routes, kept);
-    routes = shared.endRoom.widenRoutes(drawnAs.vertices, drawnAs.edges, routes);
+    routes = shared.endRoom.widenRoutes(drawnAs.vertices, drawnAs.edges, routes, second);
 
     // A straight line gets two waypoints, so that its floating ends meet the
     // shapes at the points they were given

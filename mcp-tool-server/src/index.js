@@ -126,11 +126,11 @@ const references =
 // its place the template has the mark of an edge drawn now, which this server
 // reads and takes out again (shared/edge-version.js).
 const xmlEssentials = readShared("xml-essentials.md").trim()
-  .replace("defaultLabelBackgroundColor=page;", "edgeVersion=1;");
+  .replace("defaultLabelBackgroundColor=page;", "edgeVersion=2;");
 
 // Without the mark an edge keeps the routing it always had, so an existing
 // diagram looks as it did when it is sent again
-const EDGE_VERSION_NOTE = "Edges you draw have edgeVersion=1 in their style; never add it to the edges of a " +
+const EDGE_VERSION_NOTE = "Edges you draw have edgeVersion=2 in their style; never add it to the edges of a " +
   "diagram that existed before.";
 
 // Shape search. To keep the npm package lean, the ~4.6 MB shape index is NOT
@@ -283,7 +283,7 @@ function loadEdgeEndRoom()
   return edgeEndRoomPromise;
 }
 
-// shared/edge-version.js (`edgeVersion=1` in the style of an edge drawn now:
+// shared/edge-version.js (`edgeVersion=2` in the style of an edge drawn now:
 // only those get what the routing learned since, an existing diagram stays as
 // it is), copied into src/ by copy-shared - same import. Memoized.
 let edgeVersionsPromise = null;

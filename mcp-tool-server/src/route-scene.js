@@ -177,10 +177,12 @@ function atLabel(b, end, from)
  * @param {function(string, number, boolean): number} blockWidth - the width of a text
  * @param {function(Object): boolean} [fits] - whether a scene, its labels only counted, is small
  *   enough to place them (`fits` of the route choice)
+ * @param {boolean} [second] - whether the page has what edgeVersion=2 has: the label of an edge
+ *   of one point is left out of the scene
  * @returns {function(Array, Object): Object} the scene for the edges, as given to the router, and
  *   their routes; null for one that doesn't fit
  */
-export function createScene(graph, vertices, cells, blockWidth, fits)
+export function createScene(graph, vertices, cells, blockWidth, fits, second)
 {
   var model = graph.getModel();
   var bounds = Object.create(null);
@@ -495,7 +497,9 @@ export function createScene(graph, vertices, cells, blockWidth, fits)
         own.push(model.getChildAt(cell, i));
       }
 
-      line.labels = own.filter(function(c) { return graph.getLabel(c) !== ""; });
+      // An edge of one point has no line for a label to sit on. With the labels
+      // of such an edge the page keeps the first routing, as version 1 has it.
+      line.labels = (line.points.length > 1 || !second) ? own.filter(function(c) { return graph.getLabel(c) !== ""; }) : [];
     });
 
     if (fits != null && !fits({ lines: lines, boxes: boxes }))

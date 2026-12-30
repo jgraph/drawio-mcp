@@ -18,7 +18,7 @@ ROUTING_CORE.url = fileURLToPath(new URL("../vendor/libavoid/libavoid-routing.js
 const BOX = "rounded=1;whiteSpace=wrap;html=1;";
 // Edges drawn for the rules there are today (shared/edge-version.js): others
 // keep the first routing.
-const EDGE = "edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;edgeVersion=1;";
+const EDGE = "edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;edgeVersion=2;";
 
 function vertex(id, x, y, w, h, style, label)
 {
@@ -369,6 +369,60 @@ test("a scene too large to measure places no labels", function()
 
   assert.equal(scene([], {}), null);
   assert.equal(texts, 0, "no label was measured or placed");
+});
+
+test("a labeled edge of one point costs the other edges of its page nothing", async function()
+{
+  const cells = [vertex("a", 0, 0, 100, 60), vertex("wall", 200, -60, 60, 180), vertex("b", 360, 0, 100, 60),
+    edge("e", "a", "b", "labelPlacement=auto;", "text")];
+
+  for (const label of ["loose", "R&amp;D &lt;b&gt;x&lt;/b&gt;", "x".repeat(5000)])
+  {
+    for (const as of ["sourcePoint", "targetPoint"])
+    {
+      const loose = '<mxCell id="p" value="' + label + '" style="' + EDGE + 'labelPlacement=auto;" edge="1" parent="1">' +
+        '<mxGeometry relative="1" as="geometry"><mxPoint x="20" y="400" as="' + as + '"/></mxGeometry></mxCell>';
+      const xml = await routeXml(model(cells.concat(loose)));
+
+      assert.ok(points(xml, "e").length > 0, as);
+      assert.ok(xml.includes(loose), "the edge itself stays as written");
+    }
+  }
+});
+
+// The three edges of the fan get lines of their own where the page gets the
+// better one of two routings
+test("one labeled edge of one point doesn't keep a page from the better routing, one without a version does", async function()
+{
+  const page = [vertex("hub", 0, 0, 120, 360), vertex("r0", 320, 0, 120, 60), vertex("r1", 320, 150, 120, 60),
+    vertex("r2", 320, 300, 120, 60), edge("e0", "hub", "r0"), edge("e1", "hub", "r1"), edge("e2", "r2", "hub")];
+  const loose = function(style)
+  {
+    return '<mxCell id="p" value="text" style="' + style + '" edge="1" parent="1"><mxGeometry relative="1" as="geometry">' +
+      '<mxPoint x="20" y="600" as="sourcePoint"/></mxGeometry></mxCell>';
+  };
+  const lines = async function(xml)
+  {
+    const routed = await routeXml(xml);
+
+    return ["e0", "e1", "e2"].map(function(id) { return points(routed, id); });
+  };
+  const first = await lines(model(page).replaceAll("edgeVersion=2;", ""));
+  const better = await lines(model(page));
+
+  assert.notDeepEqual(better, first, "the two differ, or this shows nothing");
+  assert.deepEqual(await lines(model(page.concat(loose(EDGE)))), better);
+  assert.deepEqual(await lines(model(page.concat(loose("html=1;")))), first, "an edge that isn't routed itself");
+
+  // What edgeVersion=1 did stays: the other way round in both
+  const released = function(style)
+  {
+    return lines(model(page.concat(style == null ? [] : loose(style))).replaceAll("edgeVersion=2;", "edgeVersion=1;"));
+  };
+
+  assert.deepEqual(await released(), better);
+  assert.deepEqual(await released(EDGE), first);
+  assert.deepEqual(await released("html=1;"), first);
 });
 
 test("edges of one point are not looked at for every label", function()

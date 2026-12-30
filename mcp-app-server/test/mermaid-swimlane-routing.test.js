@@ -7,7 +7,7 @@ import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import { buildHtml, processMermaidBundle } from "../src/shared.js";
 import { LIBAVOID_FILES } from "../src/libavoid-versions.js";
-import { CDN, MERMAID_FILE, VIEWER_FILE, startMirror } from "../test-support/viewer-mirror.js";
+import { CDN, ELK_FILE, MERMAID_FILE, VIEWER_FILE, startMirror } from "../test-support/viewer-mirror.js";
 
 // Swimlane edges routed around the shapes: drawio-mermaid routes the edges of
 // a swimlane-beta diagram with libavoid when the page has it and not the
@@ -471,6 +471,7 @@ async function convertAll()
 
   var mermaidJs = process.env.MERMAID_PATH ?
     processMermaidBundle(fs.readFileSync(path.resolve(process.env.MERMAID_PATH), "utf-8")) : null;
+  var html = buildHtml(APP_STUB, "", mermaidJs, {});
   var mirror = await startMirror({ mermaidJs: mermaidJs });
   var dir = fs.mkdtempSync(path.join(os.tmpdir(), "mermaid-swimlane-"));
 
@@ -485,13 +486,19 @@ async function convertAll()
     var plainLog;
     var late;
     var loader;
-    var html;
+
+    // All files are there before a page asks for them
+    try
+    {
+      html = await mirror.localize(html, mermaidJs ? [VIEWER_FILE, ELK_FILE] : [VIEWER_FILE, ELK_FILE, MERMAID_FILE]);
+    }
+    catch (e)
+    {
+      return { skip: "draw.io's files could not be loaded: " + e.message };
+    }
 
     try
     {
-      // All files are there before a page asks for them
-      html = await mirror.localize(buildHtml(APP_STUB, "", mermaidJs, {}));
-
       mirror.withoutRouter = true;
       unrouted = (await attempt(function()
       {

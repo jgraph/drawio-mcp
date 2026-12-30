@@ -34,7 +34,7 @@ function cell(id, value, style, x, y, w, h)
 
 function edge(id, value, source, target)
 {
-  return '<mxCell id="' + id + '" value="' + value + '" style="edgeStyle=orthogonalEdgeStyle;html=1;edgeVersion=1;" edge="1" parent="1" source="' +
+  return '<mxCell id="' + id + '" value="' + value + '" style="edgeStyle=orthogonalEdgeStyle;html=1;edgeVersion=2;" edge="1" parent="1" source="' +
     source + '" target="' + target + '"><mxGeometry relative="1" as="geometry"/></mxCell>';
 }
 
@@ -73,6 +73,27 @@ test("create_diagram leaves room for the labels between shapes the model placed"
   // And both sit above the line, between the shapes.
   assert.match(styleOf(sent, "timeout"), /verticalAlign=bottom;/);
   assert.match(styleOf(sent, "declined"), /verticalAlign=bottom;/);
+});
+
+test("a change made from the XML sent last leaves the shapes where they were shown", async function()
+{
+  // As the reference has it: the earlier edges keep their mark, new ones get it
+  const changed = payment.replace("</root>", cell("mail", "Mail senden", "role=step;", 230, 520, 140, 60) +
+    edge("next", "", "ship", "mail") + "</root>");
+
+  async function placesOf(xml)
+  {
+    const result = await client.callTool({ name: "create_diagram", arguments: { xml: xml } });
+    const shown = JSON.parse(result.content[0].text).xml;
+
+    return ["retry", "ok", "cancel", "ship"].map(function(id) { return geometry(shown, id); });
+  }
+
+  const before = await placesOf(payment);
+
+  assert.deepEqual(await placesOf(changed), before);
+  // One earlier edge without its mark, and the gaps would close again
+  assert.notDeepEqual(await placesOf(changed.replace("edgeVersion=2;", "")), before);
 });
 
 test("with postLayout elk the viewer gets the sizes the model declared", async function()

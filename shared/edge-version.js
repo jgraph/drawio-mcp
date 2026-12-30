@@ -1,4 +1,4 @@
-// The routing rules an edge was drawn for: `edgeVersion=1` in its style.
+// The routing rules an edge was drawn for: `edgeVersion=2` in its style.
 //
 // Changes to the routing must never change a diagram that was output: neither a
 // file somebody sends through a tool again, nor the diagram of an old chat,
@@ -7,10 +7,11 @@
 // in the viewer, a new rule asks for a mark that only edges drawn from then on
 // have. The model
 // writes it on the edges of a diagram it draws (the references tell it to), the
-// converters and the semantic engine set it on theirs (`mark`). An edge without
-// it keeps the routing of 12 December 2026, and what a version does stays as it
+// converters and the semantic engine set `edgeVersion=1` on theirs (`mark`), as
+// they were released, so the same text gives the same diagram. An edge without
+// the key keeps the routing of 12 December 2026, and what a version does stays as it
 // is once released, as stored chats have edges with it: the next change to the
-// routing is version 2, for edges marked 2.
+// routing is version 3, for edges marked 3.
 //
 // What version 1 has:
 // - room for the arrowhead where a line turns back at its shape
@@ -19,6 +20,17 @@
 //   (makeRoomForEdgeLabels in label-perimeter.js) and the better of two
 //   libavoid routings (route-choice.js), on a page whose edges all have it,
 //   since both move more than one edge.
+//
+// What version 2 has as well, on a page with such edges and none of version 1
+// (`pageHas`):
+// - a lane that can't get its room because the lane next to it would come to
+//   lie on a shape moves out as far as it can without that one, and lanes keep
+//   off straight lines that have no edge style (edge-end-room.js),
+// - an edge of one point with a label doesn't keep the tool server from
+//   choosing between two routings, and an edge without a version keeps the page
+//   on the first one also where it isn't routed itself (straight, loose),
+// - the key counts as XML reads it: written with character references, and not
+//   where a cell is only the text of a comment or a CDATA section (`take`).
 //
 // The key says that an edge is new, never how large something is: what a style of
 // draw.io's own can do, such as the larger jettySize of a loop between fixed
@@ -36,13 +48,19 @@ export function createEdgeVersions()
 {
   var KEY = "edgeVersion";
   // The newest version there is; a higher number counts as this one
-  var NEWEST = 1;
+  var NEWEST = 2;
+  // What mark() writes. The result for a text, such as Mermaid, that comes again
+  // stays as the last release gives it, so this doesn't follow NEWEST.
+  var MARKED = 1;
 
   var ENTITIES = { lt: "<", gt: ">", quot: "\"", apos: "'", amp: "&" };
 
   // A start or end tag of a cell or of the wrapper that has its id. Quoted
-  // values are taken whole, since XML allows a `>` in them.
-  var TAG = /<(\/?)(mxCell|object|UserObject)(?=[\s\/>])((?:"[^"]*"|'[^']*'|[^<>"'])*)>/g;
+  // values are taken whole, since XML allows a `>` in them, and so are comments
+  // and CDATA sections, where a cell is only text (one not closed: to the end).
+  var TAG = /<!--[\s\S]*?(?:-->|$)|<!\[CDATA\[[\s\S]*?(?:\]\]>|$)|<(\/?)(mxCell|object|UserObject)(?=[\s\/>])((?:"[^"]*"|'[^']*'|[^<>"'])*)>/g;
+  // Version 1 was released with cells in comments and sections counting too
+  var TAG_1 = /<(\/?)(mxCell|object|UserObject)(?=[\s\/>])((?:"[^"]*"|'[^']*'|[^<>"'])*)>/g;
   // An attribute, or a name alone: taken whole too, so that a very long one is
   // not tried again from each of its characters
   var ATTR = /([^\s=\/"'<>]+)(?:(\s*=\s*)("[^"]*"|'[^']*'))?/g;
@@ -65,6 +83,30 @@ export function createEdgeVersions()
   function isKey(entry)
   {
     return /^\s*edgeVersion\s*(=|$)/.test(entry);
+  }
+
+  // The entries of a style as written in an attribute, each with its semicolon:
+  // the one that ends a character reference is none, one written as a reference is
+  function entriesOf(written)
+  {
+    var entries = [""];
+
+    (written.match(/&#?\w{1,8};|;|[^&;]+|&/g) || []).forEach(function(part)
+    {
+      entries[entries.length - 1] += part;
+
+      if (part === ";" || (part !== "&" && decode(part) === ";"))
+      {
+        entries.push("");
+      }
+    });
+
+    return entries;
+  }
+
+  function isWrittenKey(entry)
+  {
+    return isKey(decode(entry).replace(/;$/, ""));
   }
 
   /**
@@ -94,14 +136,35 @@ export function createEdgeVersions()
     return version;
   }
 
+  /**
+   * Whether a page gets what a version from 2 on has: it has such an edge, and
+   * none of a version between, which had been released before. Those without a
+   * version are no reason against it, they stay as they are by themselves.
+   *
+   * @param {number} version
+   * @param {number[]} found - the version of each edge of the page, 0 for none
+   * @returns {boolean}
+   */
+  function pageHas(version, found)
+  {
+    return found.some(function(v) { return v >= version; }) &&
+      found.every(function(v) { return v === 0 || v >= version; });
+  }
+
   // Calls change(tag) for each cell's start tag, with its attributes as
-  // written: { id, style, edge }. A returned text is its new style.
-  function eachCell(xml, change)
+  // written: { id, style, edge }. A returned text is its new style. Other tags
+  // than TAG finds are for take().
+  function eachCell(xml, change, tags)
   {
     var wrapper = null;
 
-    return xml.replace(TAG, function(tag, end, name, attrs)
+    return xml.replace(tags || TAG, function(tag, end, name, attrs)
     {
+      if (name == null)
+      {
+        return tag;
+      }
+
       if (end !== "")
       {
         wrapper = (name === "mxCell") ? wrapper : null;
@@ -129,7 +192,7 @@ export function createEdgeVersions()
       }
 
       var id = (found.id != null) ? found.id : wrapper;
-      var style = change({ id: (id != null) ? decode(id) : null, style: found.style || "", edge: found.edge === "1" });
+      var style = change({ id: (id != null) ? decode(id) : null, style: found.style || "", edge: decode(found.edge || "") === "1", asWritten: found.edge === "1" });
 
       if (style == null || style === (found.style || ""))
       {
@@ -160,24 +223,45 @@ export function createEdgeVersions()
   {
     var versions = Object.create(null);
 
-    if (typeof xml !== "string" || xml.indexOf(KEY) < 0)
+    if (typeof xml !== "string" || (xml.indexOf(KEY) < 0 && xml.indexOf("&#") < 0))
     {
       return { xml: xml, versions: versions };
     }
+
+    var first = Object.create(null);
+
+    // The versions as they were read when there was only version 1
+    eachCell(xml, function(cell)
+    {
+      if (cell.asWritten && cell.id != null)
+      {
+        var version = versionOf(cell.style);
+
+        first[cell.id] = (cell.id in first) ? Math.min(first[cell.id], version) : version;
+      }
+
+      return null;
+    }, TAG_1);
 
     var taken = eachCell(xml, function(cell)
     {
       if (cell.edge && cell.id != null)
       {
-        var version = versionOf(cell.style);
+        var version = versionOf(decode(cell.style));
 
         versions[cell.id] = (cell.id in versions) ? Math.min(versions[cell.id], version) : version;
       }
 
-      return (cell.style.indexOf(KEY) < 0) ? null : cell.style.split(";").filter(function(entry)
-      {
-        return !isKey(entry);
-      }).join(";");
+      return (cell.style.indexOf(KEY) < 0 && cell.style.indexOf("&#") < 0) ? null :
+        entriesOf(cell.style).filter(function(entry)
+        {
+          return !isWrittenKey(entry);
+        }).join("");
+    });
+
+    Object.keys(versions).forEach(function(id)
+    {
+      versions[id] = (versions[id] < 2) ? Math.min(first[id] || 0, 1) : versions[id];
     });
 
     return { xml: taken, versions: versions };
@@ -194,14 +278,16 @@ export function createEdgeVersions()
   {
     return eachCell(xml, function(cell)
     {
-      if (!cell.edge || cell.style.split(";").some(isKey))
+      var entries = entriesOf(cell.style);
+
+      if (!cell.edge || entries.some(isWrittenKey))
       {
         return null;
       }
 
-      return cell.style + ((cell.style === "" || /;\s*$/.test(cell.style)) ? "" : ";") + KEY + "=" + NEWEST + ";";
+      return cell.style + ((entries[entries.length - 1].trim() === "") ? "" : ";") + KEY + "=" + MARKED + ";";
     });
   }
 
-  return { versionOf: versionOf, take: take, mark: mark };
+  return { versionOf: versionOf, pageHas: pageHas, take: take, mark: mark };
 }
