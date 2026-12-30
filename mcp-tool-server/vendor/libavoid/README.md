@@ -105,7 +105,8 @@ through a shape stays by comparison with its new route
 (`shared/kept-routes.js`), and without the limit that is another one. So where
 such a line would move, `src/libavoid-pass.js` routes the page once more with
 this copy and without the limit, and the line stays if it does by either
-(`test/packaged-core.test.js`).
+(`test/packaged-core.test.js`). On a dense page that takes minutes: when the
+time limit ends it, the page keeps the routes it got with the limit.
 
 The checks for numbers that aren't finite or are out of range are in
 `src/libavoid-pass.js`, the time limit in `src/libavoid-time-limit.js`, so that

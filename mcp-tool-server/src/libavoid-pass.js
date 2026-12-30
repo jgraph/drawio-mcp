@@ -340,9 +340,12 @@ function setEdgeStyle(style)
  * or anything goes wrong.
  *
  * @param {string} xml - mxGraphModel or mxfile XML
+ * @param {function(string)} [onLimited] - called with the XML as routed without
+ *   the step of keptBeside that can take minutes, before that step runs, and
+ *   only where one is needed: the result for a caller that can't wait for it
  * @returns {Promise<string>}
  */
-export async function routeXml(xml)
+export async function routeXml(xml, onLimited)
 {
   try
   {
@@ -354,10 +357,27 @@ export async function routeXml(xml)
     var Avoid = await getAvoid();
     var shared = await loadShared();
 
-    return shared.xml.transformPages(xml, function(graph)
+    function route(unlimited)
     {
-      routeGraph(graph, Routing, Avoid, shared);
-    }).xml;
+      var skipped = false;
+      var routed = shared.xml.transformPages(xml, function(graph)
+      {
+        skipped = routeGraph(graph, Routing, Avoid, shared, unlimited) || skipped;
+      }).xml;
+
+      return { xml: routed, skipped: skipped };
+    }
+
+    if (typeof onLimited === "function")
+    {
+      var limited = route(false);
+
+      if (!limited.skipped) return limited.xml;
+
+      onLimited(limited.xml);
+    }
+
+    return route(true).xml;
   }
   catch (e)
   {
@@ -371,8 +391,11 @@ export async function routeXml(xml)
 // routeWithLibavoid in the app server. The write-back picks up the edges'
 // new geometries and styles; a page that throws stays as authored
 // (transformPages' own error handling). `shared` is what loadShared returns.
-function routeGraph(graph, Routing, Avoid, shared)
+// Without `unlimited`, the long step of keptBeside is left out; returns whether
+// it was needed.
+function routeGraph(graph, Routing, Avoid, shared, unlimited)
 {
+  var skipped = false;
   var mx = shared.model;
   var model = graph.getModel();
   var vertices = [];
@@ -447,7 +470,7 @@ function routeGraph(graph, Routing, Avoid, shared)
     { vertices: vertices, edges: edges };
   var kept = shared.kept.keep(asDrawn.vertices, asDrawn.edges);
 
-  if (edges.every(function(e) { return kept[e.id]; })) return;
+  if (edges.every(function(e) { return kept[e.id]; })) return false;
 
   // The lines that stay beside these new routes. One that runs through a shape
   // stays by comparison with its new route, and the core in the package had no
@@ -463,6 +486,13 @@ function routeGraph(graph, Routing, Avoid, shared)
     if (Routing === packagedRouting && edges.length > limit &&
       edges.some(function(e) { return e.line != null && !stays[e.id]; }))
     {
+      if (!unlimited)
+      {
+        skipped = true;
+
+        return stays;
+      }
+
       Routing.maxUnifyingEdges = Infinity;
 
       try
@@ -615,4 +645,6 @@ function routeGraph(graph, Routing, Avoid, shared)
     model.setGeometry(edge, eGeo);
     model.setStyle(edge, setEdgeStyle(model.getStyle(edge)));
   });
+
+  return skipped;
 }

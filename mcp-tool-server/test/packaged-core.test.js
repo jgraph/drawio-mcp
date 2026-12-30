@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { routeXml } from "../src/libavoid-pass.js";
 import { ROUTING_CORE } from "../src/cdn-cache.js";
+import { ROUTING_LIMIT, routeXmlInTime } from "../src/libavoid-time-limit.js";
 
 // The routing core in the package, as a server uses it that can't reach
 // draw.io's: loaded as a module, after draw.io's failed to load. A path without
@@ -85,4 +86,56 @@ test("a line that a shape was put in the way of is routed anew", async function(
   assert.match(lineOf(routed, "e26"), /libavoidRouting=1;.*<mxPoint/);
   // Far from it, and through no shape
   assert.equal(lineOf(routed, "e0"), lineOf(FILE, "e0"));
+});
+
+test("a large page that was routed before and edited is routed, also where the step without the limit takes too long", async function()
+{
+  function box(id, x, y, width, height)
+  {
+    return '<mxCell id="' + id + '" value="" style="html=1;" vertex="1" parent="1"><mxGeometry x="' + x + '" y="' + y +
+      '" width="' + width + '" height="' + height + '" as="geometry"/></mxCell>';
+  }
+
+  // 10 x 10 shapes that are all connected: without the limit it takes minutes
+  let cells = '<mxCell id="0"/><mxCell id="1" parent="0"/>';
+
+  for (let i = 0; i < 10; i++)
+  {
+    cells += box("s" + i, 0, i * 100, 100, 40) + box("t" + i, 600, i * 100, 100, 40);
+  }
+
+  for (let i = 0; i < 100; i++)
+  {
+    cells += '<mxCell id="e' + i + '" value="" style="html=1;" edge="1" parent="1" source="s' + Math.floor(i / 10) +
+      '" target="t' + (i % 10) + '"><mxGeometry relative="1" as="geometry"/></mxCell>';
+  }
+
+  const file = await routeXml("<mxGraphModel><root>" + cells + "</root></mxGraphModel>");
+
+  assert.equal(file.match(/libavoidRouting=1/g).length, 100);
+
+  // A shape in the way of some lines, and a new line
+  const edited = file.replace("</root>", box("wall", 280, 300, 60, 80) +
+    '<mxCell id="new" value="" style="html=1;" edge="1" parent="1" source="s0" target="wall"><mxGeometry relative="1" as="geometry"/></mxCell></root>');
+  const ms = ROUTING_LIMIT.ms;
+
+  ROUTING_LIMIT.ms = 5000;
+
+  try
+  {
+    const result = await routeXmlInTime(edited);
+
+    assert.equal(result.failed, null);
+    assert.match(lineOf(result.xml, "new"), /libavoidRouting=1;.*<mxPoint/);
+
+    // The next one has a new thread
+    const next = await routeXmlInTime(FILE);
+
+    assert.equal(next.failed, null);
+    assert.equal(next.xml, FILE);
+  }
+  finally
+  {
+    ROUTING_LIMIT.ms = ms;
+  }
 });

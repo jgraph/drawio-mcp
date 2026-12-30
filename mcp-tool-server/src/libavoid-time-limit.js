@@ -4,7 +4,8 @@
 // meanwhile. The routes are those of routeXml,
 // the same code with the same order of pages. When the time is up, the
 // diagram stays as it was written, as whenever routing isn't possible, and
-// draw.io draws its lines itself.
+// draw.io draws its lines itself. Where only the long step of keptBeside
+// (libavoid-pass.js) is left by then, it has the routes from before that step.
 
 import { Worker } from "node:worker_threads";
 import { ROUTING_CORE } from "./cdn-cache.js";
@@ -19,6 +20,9 @@ let queue = Promise.resolve();
 // Ends the run that is under way: finish(result, reason), reason null when the
 // pass has run, whether it changed anything or not
 let finish = null;
+
+// The XML routed without the long step, once the run under way has it
+let limited = null;
 
 function getWorker()
 {
@@ -42,7 +46,14 @@ function getWorker()
 
     created.on("message", function(routed)
     {
-      ended(routed, null);
+      if (routed.done)
+      {
+        ended(routed.xml, null);
+      }
+      else if (worker === created && finish != null)
+      {
+        limited = routed.xml;
+      }
     });
     created.on("error", function(error)
     {
@@ -64,6 +75,7 @@ function run(xml)
   {
     let timer = null;
 
+    limited = null;
     finish = function(result, reason)
     {
       const current = worker;
@@ -82,7 +94,14 @@ function run(xml)
         current.terminate();
       }
 
-      resolve({ xml: (reason == null) ? result : xml, failed: reason });
+      if (reason != null && limited != null)
+      {
+        resolve({ xml: limited, failed: null });
+      }
+      else
+      {
+        resolve({ xml: (reason == null) ? result : xml, failed: reason });
+      }
     };
 
     try
