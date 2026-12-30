@@ -692,14 +692,28 @@ test("nothing is deployed to production with a token that can't read the routes"
     }
   }
 
-  // Cloudflare says so of the token: with any status, a bad token gets 400
-  for (const [status, code] of [[401, 1000], [403, 9109], [400, 6003], [400, 10000], [400, 9106]])
+  // a token that Cloudflare doesn't accept at all says nothing about rights:
+  // the secret is what to check, whatever the status, as a bad one gets 400 too
+  for (const [status, code, message] of [[401, 1000, "Invalid API Token"], [401, 10000, "Authentication error"], [403, 9109, "Invalid access token"],
+    [403, 9109, "Cannot use the access token from location: 192.0.2.1"], [400, 6003, "Invalid request headers"], [400, 9106, "Missing headers"],
+    [400, 9109, "Invalid access token"], [400, 10000, "Authentication error"]])
   {
-    const denied = [status, { success: false, errors: [{ code: code, message: "no" }], result: null }];
+    const rejected = [status, { success: false, errors: [{ code: code, message: message }], result: null }];
 
-    assert.match(ask(denied, routes).output, /::error::.*Zone > Zone > Read/, status + " " + code);
-    assert.match(ask(zones, denied).output, /::error::.*neither Zone/, status + " " + code);
+    for (const result of [ask(rejected, routes), ask(zones, rejected)])
+    {
+      assert.equal(result.status, 1, result.output);
+      assert.match(result.output, new RegExp("^::error::Cloudflare does not accept the token .*check the secret CLOUDFLARE_API_TOKEN.*Nothing was deployed.*" +
+        status + ".*" + code + ".*" + message, "m"));
+      assert.doesNotMatch(result.output, /it needs Zone|neither Zone|not checked here|Run this workflow again/);
+    }
   }
+
+  // the same code stands for a missing right too, told by its message
+  const forbidden = [403, { success: false, errors: [{ code: 9109, message: "Unauthorized to access requested resource" }], result: null }];
+
+  assert.match(ask(forbidden, routes).output, /::error::.*Zone > Zone > Read/);
+  assert.match(ask(zones, forbidden).output, /::error::.*neither Zone/);
 
   // an error about something else is told as what it is
   for (const [status, code, message] of [[400, 7003, "Could not route to the zone"], [404, 1001, "zone\n::warning::gone"], [422, 1004, "50% invalid"]])
