@@ -60,9 +60,16 @@ const BEFORE = `return xml.includes("made=1") ? xml : xml.replace("a=1", "a=1;ma
 
 // The sections that route the last release's files again
 const OWN_CORE = " with the core in the package";
-const TWICE = ", both times with the core in the package";
-const ROUTED_AGAIN = ["", OWN_CORE, TWICE].map(function(core) { return "a routed file whose lines stay, routed again" + core; });
-const MARKED_AGAIN = ["", OWN_CORE, TWICE].map(function(core) { return "a file drawn with edgeVersion=1 whose lines stay, routed again" + core; });
+const FROM_OWN = " from the core in the package";
+const routedAgain = function(what)
+{
+  return ["", FROM_OWN].flatMap(function(from)
+  {
+    return ["", OWN_CORE].map(function(core) { return what + from + " whose lines stay, routed again" + core; });
+  });
+};
+const ROUTED_AGAIN = routedAgain("a routed file");
+const MARKED_AGAIN = routedAgain("a file drawn with edgeVersion=1");
 const AGAIN = [...ROUTED_AGAIN, ...MARKED_AGAIN];
 
 // Loads the routing core as src/libavoid-pass.js does: draw.io's by eval, the
@@ -133,7 +140,7 @@ test("a release that saves everything as the last one did passes", async functio
 
   assert.deepEqual(failing(verdict), []);
   assert.equal(verdict.passed, true);
-  assert.equal(verdict.sections.length, 10);
+  assert.equal(verdict.sections.length, 14);
 });
 
 test("one that generates new diagrams differently, and leaves those that were output, passes", async function(t)
@@ -142,7 +149,7 @@ test("one that generates new diagrams differently, and leaves those that were ou
 
   assert.deepEqual(failing(verdict), []);
   assert.equal(verdict.passed, true);
-  assert.deepEqual(verdict.sections.map(function(s) { return s.compared; }), Array(10).fill(3));
+  assert.deepEqual(verdict.sections.map(function(s) { return s.compared; }), Array(14).fill(3));
 });
 
 test("one that changes only diagrams that were output fails", async function(t)
@@ -150,7 +157,7 @@ test("one that changes only diagrams that were output fails", async function(t)
   const verdict = await verdictOf(t, `return xml.includes("made=1") ? xml.replace('width="80"', 'width="81"') : xml;`);
 
   assert.equal(verdict.different, 3);
-  assert.equal(failing(verdict).length, 10);
+  assert.equal(failing(verdict).length, 14);
 });
 
 test("a line the last release draws anew when asked again may get another route, one it leaves may not", async function(t)
@@ -231,7 +238,7 @@ test("a shape that moves, in one diagram of the set, fails it", async function(t
 
   assert.equal(verdict.passed, false);
   assert.equal(verdict.different, 1);
-  assert.equal(failing(verdict).length, 10);
+  assert.equal(failing(verdict).length, 14);
 });
 
 test("a routed line that is drawn differently when it is routed again fails it, only there", async function(t)
@@ -250,14 +257,14 @@ test("an option that only gives the page another id has done nothing", async fun
   const verdict = await verdictOf(t, saves, saves);
 
   assert.deepEqual(verdict.sections.filter(function(s) { return s.problem != null; }).map(function(s) { return s.title; }),
-    ["a routed file, saved again", "a file laid out with ELK, saved again"]);
+    ["a routed file, saved again", "a routed file" + FROM_OWN + ", saved again", "a file laid out with ELK, saved again"]);
 });
 
 test("a file that was drawn with a released edgeVersion is compared too", async function(t)
 {
   const verdict = await verdictOf(t, `return xml.replace("edgeVersion=1;", "edgeVersion=1;b=1;");`);
 
-  assert.deepEqual(failing(verdict), ["a file drawn with edgeVersion=1, saved again", ...MARKED_AGAIN]);
+  assert.deepEqual(failing(verdict), ["a file drawn with edgeVersion=1, saved again", "a file drawn with edgeVersion=1" + FROM_OWN + ", saved again", ...MARKED_AGAIN]);
 });
 
 test("a line that was drawn with a released edgeVersion and stays when it is routed again has to go on staying", async function(t)
@@ -270,7 +277,7 @@ test("a line that was drawn with a released edgeVersion and stays when it is rou
 });
 
 // The sections of a tool server that can't reach draw.io's CDN
-const OFFLINE = [ROUTED_AGAIN[1], ROUTED_AGAIN[2], MARKED_AGAIN[1], MARKED_AGAIN[2]];
+const OFFLINE = AGAIN.filter(function(title) { return title.endsWith(OWN_CORE); });
 const MOVES = LOADS_CORE + ` return (globalThis.x != null) ? xml${via(7)} : xml;`;
 
 test("the core in the package may be the one that both use, and its notice is no error", async function(t)
@@ -310,6 +317,30 @@ test("lines that draw.io's core routed have to stay with the core in the package
 
   assert.equal(verdict.passed, false);
   assert.deepEqual(failing(verdict), [ROUTED_AGAIN[1], MARKED_AGAIN[1]]);
+});
+
+// The last release, whose files say with own=1 that the core in its package routed them
+const BEFORE_OWN = LOADS_CORE + ` const { ROUTING_CORE: core } = await import("./cdn-cache.js");
+  const offline = args.routing != null && !core.url.endsWith("core.js");
+  return xml.includes("made=1") ? xml : xml.replace("a=1", offline ? "a=1;made=1;own=1" : "a=1;made=1");`;
+
+test("lines that the core in the package routed have to stay with draw.io's core too", async function(t)
+{
+  const verdict = await verdictOf(t, LOADS_CORE + ` const { ROUTING_CORE: core } = await import("./cdn-cache.js");
+    return (args.routing != null && core.url.endsWith("core.js") && xml.includes("own=1")) ? xml${via(7)} : xml;`, BEFORE_OWN);
+
+  assert.equal(verdict.passed, false);
+  assert.equal(verdict.different, 3);
+  assert.deepEqual(failing(verdict), [ROUTED_AGAIN[2], MARKED_AGAIN[2]]);
+});
+
+test("a file that the core in the package routed has to stay when it is only saved again", async function(t)
+{
+  const verdict = await verdictOf(t, `return (args.routing == null && xml.includes("own=1")) ? xml.replace('width="80"', 'width="81"') : xml;`, BEFORE_OWN);
+
+  assert.equal(verdict.passed, false);
+  assert.equal(verdict.different, 3);
+  assert.deepEqual(failing(verdict), ["a routed file" + FROM_OWN + ", saved again", "a file drawn with edgeVersion=1" + FROM_OWN + ", saved again"]);
 });
 
 test("a release that fails, ends, or leaves out the routing or its core doesn't pass", async function(t)

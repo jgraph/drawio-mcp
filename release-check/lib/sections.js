@@ -194,46 +194,46 @@ export async function toolServerSections(dirs, files, diagrams, workers, cache)
   const routed = await outputs(sides.before, jobsOf(drawn, { routing: "libavoid" }), workers);
   const elk = await outputs(sides.before, jobsOf(drawn, { postLayout: "elk" }), workers);
 
-  // Files that are routed again: with the core that routed them, draw.io's or
-  // the package's, and those of draw.io's core with the package's, as for a
-  // user who is offline later
-  async function again(what, jobs, output)
+  // Files that the last release routed, saved again and routed again. Either core
+  // can have made the file and either can get it: the CDN can go away, or come
+  // back, between two saves.
+  async function routedFiles(what, jobs, output, unrouted)
   {
-    const ways =
-    [
-      [sides, output, ""],
-      [packaged, output, " with the core in the package"],
-      [packaged, await outputs(packaged.before, jobs, workers), ", both times with the core in the package"]
-    ];
-    const found = [];
+    const saved = [];
+    const again = [];
 
-    for (const [used, made, core] of ways)
+    for (const [made, from] of [[output, ""], [await outputs(packaged.before, jobs, workers), " from the core in the package"]])
     {
       const next = madeOf(made, asIs, { options: { routing: "libavoid" } });
 
-      found.push({ title: what + " whose lines stay, routed again" + core, ...routedAgain(await both(used, next, workers), next) });
+      saved.push({ title: what + from + ", saved again", ...await both(sides, madeOf(made, asIs, { options: {} }), workers),
+        ...((unrouted != null) ? { effect: effect(made, unrouted) } : {}) });
+
+      for (const [used, core] of [[sides, ""], [packaged, " with the core in the package"]])
+      {
+        again.push({ title: what + from + " whose lines stay, routed again" + core, ...routedAgain(await both(used, next, workers), next) });
+      }
     }
 
-    return found;
+    return { saved: saved, again: again };
   }
 
+  const ofRouted = await routedFiles("a routed file", jobsOf(drawn, { routing: "libavoid" }), routed, plain);
   const sections =
   [
     { title: "a saved file, saved again", ...await both(sides, madeOf(plain, asIs, { options: {} }), workers) },
-    { title: "a routed file, saved again", ...await both(sides, madeOf(routed, asIs, { options: {} }), workers), effect: effect(routed, plain) },
+    ...ofRouted.saved,
     { title: "a file laid out with ELK, saved again", ...await both(sides, madeOf(elk, asIs, { options: {} }), workers), effect: effect(elk, plain) },
-    ...await again("a routed file", jobsOf(drawn, { routing: "libavoid" }), routed)
+    ...ofRouted.again
   ];
 
   for (const number of await edgeVersionsOf(join(dirs.before, "src/edge-version.js"), join(dirs.before, "package.json")))
   {
-    const jobs = markedJobs(drawn, number, { routing: "libavoid" });
-    const marked = await outputs(sides.before, jobs, workers);
-
-    sections.push({ title: "a file drawn with edgeVersion=" + number + ", saved again", ...await both(sides, madeOf(marked, asIs, { options: {} }), workers) });
-
     // Their lines can have what only new edges get, which the routed files above don't
-    sections.push(...await again("a file drawn with edgeVersion=" + number, jobs, marked));
+    const jobs = markedJobs(drawn, number, { routing: "libavoid" });
+    const { saved, again } = await routedFiles("a file drawn with edgeVersion=" + number, jobs, await outputs(sides.before, jobs, workers));
+
+    sections.push(...saved, ...again);
   }
 
   return sections.map(function(section) { return { compare: compareAll, ...section }; });
