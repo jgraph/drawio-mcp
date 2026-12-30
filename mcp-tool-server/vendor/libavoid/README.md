@@ -93,13 +93,15 @@ in drawio-dev first, before the draw.io release that ships it, since both
 servers load the released core from the CDN without a release here. Without
 `LIBAVOID_PATH` the browser test checks the core that is on the CDN.
 
-This copy is the one `@drawio/mcp` 1.15.3 shipped. The core of drawio-dev
-`c2ea522660` (23 December 2026) is not taken over: it routes a page with more
-than 50 lines in another way (`maxUnifyingEdges`), which moved lines in 17 of
-1,299 diagrams compared, all of them draw.io templates and examples. Generated
-diagrams don't show it unless they are that large, so compare real ones too; the
-recorded "more than 50 lines" is one of them, reduced to plain boxes. The core
-on the CDN has that change, so this holds for where the CDN can't be reached.
+This copy is the core of drawio-dev's `dev` at `0eb30184b0` (29 December 2026,
+blob `162d613ead`). What it can do beyond the core on the CDN that day is behind
+options that the passes here don't set, and both route the 1,299 diagrams alike.
+Up to then the copy was the one `@drawio/mcp` 1.15.3 shipped, which routes a page
+with more than 50 lines in another way (`maxUnifyingEdges`): where the CDN can't
+be reached, such a page now gets the routes that everybody else already got (17
+of the 1,299 differ, all draw.io templates and examples). That is for diagrams
+routed for the first time only. Files that were output stay as they are with
+either copy, also when they are routed again.
 
 The checks for numbers that aren't finite or are out of range are in
 `src/libavoid-pass.js`, the time limit in `src/libavoid-time-limit.js`, so that
