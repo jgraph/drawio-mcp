@@ -297,6 +297,23 @@ test("another core in the package that moves lines which stay fails it, though d
   assert.deepEqual(failing(verdict), OFFLINE);
 });
 
+test("a release that draws a line anew only with the core in its package fails", async function(t)
+{
+  const change = `const { ROUTING_CORE } = await import("./cdn-cache.js");
+
+    return (args.routing != null && !ROUTING_CORE.url.endsWith("core.js")) ? xml${via(7)} : xml;`;
+  const verdict = await verdictOf(t, change);
+
+  assert.deepEqual(failing(verdict), OFFLINE);
+  assert.equal(verdict.different, 3);
+
+  // Only the lines that were drawn with a released edgeVersion
+  const marked = await verdictOf(t, change.replace("args.routing != null", '$& && xml.includes("edgeVersion=1")'));
+
+  assert.deepEqual(failing(marked), MARKED_AGAIN.filter(function(title) { return title.endsWith(OWN_CORE); }));
+  assert.equal(marked.different, 3);
+});
+
 test("a core in the package that is none once it is loaded as a module fails it", async function(t)
 {
   // By eval its variable is a global one, in a module it isn't
