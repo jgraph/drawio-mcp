@@ -1,11 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { exitCode, readArguments, releasesNothing } from "../check.mjs";
+import { exitCode, readArguments, releasesNothing, startAppServer } from "../check.mjs";
 
 const CHECK = fileURLToPath(new URL("../check.mjs", import.meta.url));
 
@@ -116,4 +116,69 @@ test("the workflows run the check before they deploy, build an image or merge", 
   assert.match(tests, /server: \[tool-server, app-server\]/);
   assert.match(tests, /run: node release-check\/check\.mjs \$\{\{ matrix\.server \}\}/);
   assert.doesNotMatch(deploy + image + tests, /check\.mjs [^\n]*(\|\||--before|--after)/);
+});
+
+// An app server whose Node entry, Worker and wrangler each say in the page whose they are
+function appWith(root, name)
+{
+  const app = join(root, name, "mcp-app-server");
+
+  mkdirSync(join(app, "src"), { recursive: true });
+  mkdirSync(join(app, "node_modules/wrangler/bin"), { recursive: true });
+  writeFileSync(join(app, "package.json"), '{ "type": "module" }');
+
+  const answers = function(who)
+  {
+    return `function(m)
+    {
+      return { jsonrpc: "2.0", id: m.id, result: (m.method === "tools/list") ? { tools: [{ name: "create_diagram", _meta: { ui: { resourceUri: "ui://a" } } }] } :
+        (m.method === "resources/list") ? { resources: [{ uri: "ui://a" }] } : { contents: [{ uri: "ui://a", text: "${who} of ${name}" }] } };
+    }`;
+  };
+
+  writeFileSync(join(app, "src/index.js"), `import { createInterface } from "node:readline";
+    const answer = ${answers("the Node server")};
+    createInterface({ input: process.stdin }).on("line", function(line)
+    {
+      const m = JSON.parse(line);
+      if (m.id != null) { console.log(JSON.stringify(answer(m))); }
+    });`);
+  writeFileSync(join(app, "node_modules/wrangler/bin/wrangler.js"), `import http from "node:http";
+    const answer = ${answers("the Worker, built with the wrangler")};
+    const server = http.createServer(async function(req, res)
+    {
+      let body = "";
+      for await (const chunk of req) { body += chunk; }
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify(answer(JSON.parse(body))));
+    }).listen(0, "127.0.0.1", function() { console.log("Ready on http://127.0.0.1:" + server.address().port); });`);
+
+  return app;
+}
+
+test("the hosted server is the Worker built with the wrangler of its own release, for the routing core too, and the image is the Node server", async function(t)
+{
+  const root = mkdtempSync(join(tmpdir(), "release-check-start-"));
+
+  t.after(function() { rmSync(root, { recursive: true, force: true }); });
+  appWith(root, "this checkout");
+
+  const last = appWith(root, "the last release");
+  const pageOf = async function(kind)
+  {
+    const server = await startAppServer(kind, last, join(root, "state-" + kind));
+
+    try
+    {
+      return await server.page();
+    }
+    finally
+    {
+      await server.close();
+    }
+  };
+
+  assert.equal(await pageOf("image"), "the Node server of the last release");
+  assert.equal(await pageOf("app-server"), "the Worker, built with the wrangler of the last release");
+  assert.equal(await pageOf("core"), "the Worker, built with the wrangler of the last release");
 });

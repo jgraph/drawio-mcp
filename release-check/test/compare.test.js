@@ -123,6 +123,10 @@ test("the order in a style counts where it decides", function()
   assert.deepEqual(what(XML.replace("ellipse;html=1;", "fillColor=none;ellipse;"), XML.replace("ellipse;html=1;", "ellipse;fillColor=none;")), ["style b"]);
   assert.deepEqual(what(XML.replace("ellipse;html=1;", ";ellipse;html=1;")), ["style b"], "without the default style");
   assert.deepEqual(what(XML.replace("ellipse;html=1;", "ellipse;;html=1;")), []);
+  // A style that is only a semicolon switches the default style off, none and an empty one don't
+  assert.deepEqual(what(XML.replace("ellipse;html=1;", ";"), XML.replace("ellipse;html=1;", "")), ["style b"]);
+  assert.deepEqual(what(XML.replace("ellipse;html=1;", ";"), XML.replace(' style="ellipse;html=1;"', "")), ["style b"]);
+  assert.deepEqual(what(XML.replace("ellipse;html=1;", ""), XML.replace(' style="ellipse;html=1;"', "")), []);
 });
 
 test("XML that a browser no longer reads is a difference, whatever is left of it", function()
@@ -145,6 +149,19 @@ test("XML that a browser no longer reads is a difference, whatever is left of it
     assert.ok(found.includes("XML the diagram"), name + ": " + found);
     assert.deepEqual(what(broken, broken), [], name + ", on both sides");
     assert.match(compareXml(XML, broken)[0].before, /^well-formed$/, name);
+  }
+
+  for (const declaration of ['<?xml version="1.0" encoding=UTF-8?>', '<?xml version=1.0?>', "<?xml?>", '<?xml encoding="UTF-8"?>', '<?xml version="1.0"encoding="UTF-8"?>',
+    '<?xml encoding="UTF-8" version="1.0"?>', '<?xml version="1.0" encoding="UTF 8"?>', '<?xml version="1.0" standalone="maybe"?>', '<?XML version="1.0"?>', "<? xml ?>",
+    '<?xml version="1.0\'?>'])
+  {
+    assert.deepEqual(what(declaration + XML), ["XML the diagram"], declaration);
+  }
+
+  for (const declaration of ['<?xml version="1.0"?>', "<?xml version='1.0' encoding='utf-8' standalone='no' ?>", '<?xml\n version = "1.0"\tencoding = "ISO-8859-1"?>',
+    '<?xml version="1.0"?><?xml-stylesheet href="a"?><?x?>'])
+  {
+    assert.deepEqual(what(declaration + XML), [], declaration);
   }
 
   assert.deepEqual(what('<?xml version="1.0" encoding="UTF-8"?>\n<!-- a & b < c -->\n' + XML + "\n"), []);
@@ -179,5 +196,20 @@ test("thousands of cells and deep nesting stay within seconds", { timeout: 10000
   assert.deepEqual(what(model(many).replace('id="a19999" value="A"', 'id="a19999" value="Z"'), model(many)), ["cell a19999"]);
   assert.equal(compareXml(model("<a>".repeat(100)), model("<a>".repeat(99))).length, 1);
   assert.throws(function() { compareXml(XML, model("<a>".repeat(100000))); }, /nested/);
-  assert.equal(pages("<".repeat(100000)).length, 1);
+});
+
+// The time is taken around each call: a test's own timeout can't end one that
+// blocks its timer
+test("XML that opens something again and again without an end is read in one pass", function()
+{
+  for (const piece of ["<", "</", "<a", "<!--", "<![CDATA[", "<?", "<a b='", "<a b=\"<", "<a b='<' ", "< ", "<a "])
+  {
+    const start = performance.now();
+
+    assert.equal(pages(piece.repeat(100000)).length, 1);
+
+    const ms = performance.now() - start;
+
+    assert.ok(ms < 2000, JSON.stringify(piece) + " took " + Math.round(ms) + " ms");
+  }
 });

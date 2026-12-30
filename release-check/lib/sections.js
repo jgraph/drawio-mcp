@@ -1,8 +1,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { compareXml, redrawnLines } from "./compare.js";
-import { appServer, runAll, toolServer } from "./server.js";
+import { compareXml, firstPage, redrawnLines } from "./compare.js";
+import { runAll, toolServer } from "./server.js";
 import { startViewers } from "./viewer.js";
 import { kindOf } from "./diagrams.js";
 
@@ -140,12 +140,18 @@ function markedJobs(diagrams, number, options)
   return jobsOf(diagrams.filter(function(d) { return /^(written|recorded)$/.test(kindOf(d)); }).map(function(d) { return { name: d.name, xml: withEdgeVersion(d.xml, number) }; }), options);
 }
 
-/** How many of the last release's outputs differ from its plain ones: that the option did something. */
+/**
+ * How many of the last release's outputs are drawn differently from its plain
+ * ones: that the option did something. Not only written differently, such as
+ * with the id that a saved page gets.
+ */
 function effect(output, plain)
 {
   return output.made.filter(function(result, i)
   {
-    return result.value != null && result.value !== plain.made[i].value;
+    const other = plain.made[i].value;
+
+    return result.value != null && other != null && compareXml(other, result.value).length > 0;
   }).length;
 }
 
@@ -227,19 +233,62 @@ export async function toolServerSections(dirs, files, diagrams, workers, cache)
 }
 
 /**
- * Two routing cores in the same tool server: draw.io's current one and the
- * next. The viewer routes the chats of every release with it when they are
- * opened, so here each route counts.
+ * Two routing cores in the same release: draw.io's current one and the next,
+ * in the tool server and in the viewer, with edges that have no edgeVersion and
+ * with each released one, as saved chats have them. In the viewer also those
+ * that have their routes already.
+ *
+ * @param {string} dir - the installed @drawio/mcp
+ * @param {{routes: function, edgeVersions: number[]}} viewers - startViewers with the core of each side, and the numbers
+ * the app server of its page knows
  */
-export async function coreSections(dir, files, core, diagrams, workers, cache)
+export async function coreSections(dir, files, core, diagrams, workers, cache, viewers)
 {
   const drawn = diagrams.filter(function(d) { return d.xml != null; });
   const now = toolServer(dir, files, cache);
-  const routed = await both({ before: now, after: toolServer(dir, { routing: core, elk: files.elk }, cache) },
-    jobsOf(drawn, { routing: "libavoid" }), workers);
+  const servers = { before: now, after: toolServer(dir, { routing: core, elk: files.elk }, cache) };
+  const routed = await both(servers, jobsOf(drawn, { routing: "libavoid" }), workers);
   const plain = await outputs(now, jobsOf(drawn, {}), workers);
+  const sections = [{ title: "routed (libavoid)", ...routed, effect: effect({ made: routed.before }, plain), compare: compareAll }];
 
-  return [{ title: "routed (libavoid)", ...routed, effect: effect({ made: routed.before }, plain), compare: compareAll }];
+  for (const number of await edgeVersionsOf(join(dir, "src/edge-version.js"), join(dir, "package.json")))
+  {
+    sections.push({ title: "new edges (edgeVersion=" + number + "), routed", compare: compareAll,
+      ...await both(servers, markedJobs(drawn, number, { routing: "libavoid" }), workers) });
+  }
+
+  const routes = { before: viewers.routes("before"), after: viewers.routes("after") };
+  const chats = function(jobs) { return jobs.map(function(job) { return { name: job.name, xml: job.xml, keep: false }; }); };
+  // What the viewer made of a chat, sent again: its result says keepRoutes, and
+  // the core decides about the lines that don't stay
+  const kept = async function(routed, of)
+  {
+    const jobs = madeOf({ names: routed.names, made: routed.before }, function(value) { return value.xml; }, { keep: true });
+    const again = await both(routes, jobs, workers);
+
+    sections.push({ title: "a chat with routes" + of + ", kept by the viewer", ...again, compare: compareDrawn,
+      effect: again.before.filter(function(r, i) { return r.value != null && redrawnLines(jobs[i].xml, r.value.xml).left > 0; }).length });
+  };
+  const old = await both(routes, chats(drawn), workers);
+
+  sections.push({ title: "a chat, routed by the viewer", ...old, effect: routedIn(old), compare: compareDrawn });
+  await kept(old, "");
+
+  for (const number of viewers.edgeVersions)
+  {
+    const marked = await both(routes, chats(markedJobs(drawn, number)), workers);
+
+    sections.push({ title: "a chat with edgeVersion=" + number + ", routed by the viewer", ...marked, effect: routedIn(marked), compare: compareDrawn });
+    await kept(marked, " of edgeVersion=" + number);
+  }
+
+  return sections;
+}
+
+// How many diagrams the viewer has routed
+function routedIn(section)
+{
+  return section.before.filter(function(r) { return /routed: true/.test(r.value?.note); }).length;
 }
 
 // A key the last release didn't have is no difference by itself. What the
@@ -269,9 +318,9 @@ export function comparePayloads(before, after)
  */
 export function asPage(payload)
 {
-  const page = /^\s*<mxfile[\s>]/.test(payload.xml ?? "") ? /<mxGraphModel[\s\S]*?<\/mxGraphModel>/.exec(payload.xml) : null;
+  const page = firstPage(payload.xml ?? "");
 
-  return (page != null) ? { ...payload, xml: page[0] } : payload;
+  return page?.file ? { ...payload, xml: page.xml } : payload;
 }
 
 /**
@@ -347,6 +396,49 @@ export function compareDrawn(before, after)
   return found;
 }
 
+/**
+ * The routes to make of diagrams that were sent again: with keepRoutes where
+ * the result says it. changed: those for which today's server says something
+ * else than the last release, as each side's viewer then gets its own.
+ */
+export function sentAgain(section)
+{
+  const old = [];
+  const changed = [];
+
+  section.names.forEach(function(name, i)
+  {
+    const [before, after] = [section.before[i].value, section.after[i].value];
+
+    if (typeof before?.xml !== "string")
+    {
+      return;
+    }
+
+    const job = function(payload) { return { name: name, xml: payload.xml, keep: payload.keepRoutes === true }; };
+
+    old.push(job(before));
+
+    if (typeof after?.xml === "string" && (after.xml !== before.xml || (after.keepRoutes === true) !== (before.keepRoutes === true)))
+    {
+      changed.push({ old: job(before), today: job(after) });
+    }
+  });
+
+  return { old: old, changed: changed };
+}
+
+/** A layout that ran on neither side is no result, though both are alike. */
+export function requireLayout(section)
+{
+  const checked = function(result)
+  {
+    return (result.value != null && !/laid out: true/.test(result.value.note)) ? { error: "ELK did not lay it out" } : result;
+  };
+
+  return { ...section, before: section.before.map(checked), after: section.after.map(checked) };
+}
+
 /** Chats opened in the viewer of each side, each in a page of its own. */
 async function openChats(viewers, jobs, jobsAfter, workers)
 {
@@ -419,13 +511,13 @@ function sentXml(payload)
  * diagrams sent to create_diagram again.
  *
  * @param {{before: string, after: string}} dirs - the mcp-app-server folders
- * @param {function} start - startViewers, or a test's stand-in for it
+ * @param {{before: object, after: object}} servers - what runs them: appServer or workerServer
+ * @param {function} openViewers - startViewers, or what a test has in its place
  */
-export async function appServerSections(root, dirs, diagrams, workers, start = startViewers)
+export async function appServerSections(root, dirs, diagrams, workers, servers, openViewers = startViewers)
 {
   const drawn = diagrams.filter(function(d) { return d.xml != null; });
   const texts = diagrams.filter(function(d) { return d.source != null; });
-  const servers = { before: appServer(dirs.before), after: appServer(dirs.after) };
   const xmlOf = function(payload) { return payload.xml; };
   const plain = await outputs(servers.before, jobsOf(drawn, {}), workers);
   const routed = await outputs(servers.before, jobsOf(drawn, { routing: "libavoid" }), workers);
@@ -448,7 +540,8 @@ export async function appServerSections(root, dirs, diagrams, workers, start = s
   }
 
   const sections = [...resent];
-  const viewers = await start(root, dirs);
+  // The page that the server serves, not one built here
+  const viewers = await openViewers(root, dirs, { before: await servers.before.page(), after: await servers.after.page() });
 
   try
   {
@@ -456,20 +549,31 @@ export async function appServerSections(root, dirs, diagrams, workers, start = s
     const first = await both(routes, madeOf(plain, xmlOf, { keep: false }), workers);
 
     sections.push({ title: "an old chat, routed", ...first, compare: compareDrawn,
-      effect: first.before.filter(function(r) { return /routed: true/.test(r.value?.note); }).length });
+      effect: routedIn(first) });
 
-    // The result of a routed diagram that was sent again says keepRoutes
-    sections.push({ title: "an old chat with routes, routed", compare: compareDrawn,
-      ...await both(routes, madeOf({ names: first.names, made: first.before }, xmlOf, { keep: true }), workers) });
+    // A routed diagram that was sent again: its result says keepRoutes, which
+    // is the server's to say, so nothing here says it instead
+    const sent = await both(servers, madeOf({ names: first.names, made: first.before }, xmlOf, { options: {} }), workers);
+    const kept = sentAgain(sent);
+
+    sections.push({ title: "the result for an old diagram with routes", ...sent, compare: comparePayloads });
+    sections.push({ title: "an old chat with routes, routed", compare: compareDrawn, ...await both(routes, kept.old, workers) });
+
+    if (kept.changed.length > 0)
+    {
+      sections.push({ title: "an old diagram with routes sent again, routed", compare: compareDrawn,
+        ...await both(routes, kept.changed.map(function(pair) { return pair.old; }), workers, kept.changed.map(function(pair) { return pair.today; })) });
+    }
 
     // The whole way of a result through the app. Another part of the set for
     // each way, so that together they open more of it.
     const wayOf = function(output, more) { return { names: output.names, before: output.made, ...more }; };
-    // Of the results sent again only the plain ones have such a part (the others
-    // are opened where they have a new key).
+    // Of the results sent again only the plain ones and those with the viewer's
+    // routes have such a part (the others are opened where they have a new key).
     const ways = [wayOf(plain, { first: 5, how: "" }), wayOf(routed, { how: " (routing)" }), wayOf(elk, { first: 10, how: " (ELK)" }),
       wayOf(text, { whole: true, how: "", argsOf: function(i) { return texts[i].source; } }),
       ...resent.map(function(section, i) { return { ...section, first: (i === 0) ? 12 : -1, how: " (" + section.title + ")" }; }),
+      { ...sent, first: 17, how: " (a diagram with routes, sent again)" },
       ...marks.map(function(marked) { return wayOf(marked, { first: 15, how: " (new edges)" }); })];
     const jobs = [];
     const again = [];
@@ -483,7 +587,13 @@ export async function appServerSections(root, dirs, diagrams, workers, start = s
       again.push(...chats.filter(function(job) { return JSON.stringify(job.payload) !== JSON.stringify(job.today); }).concat(more).map(named));
     });
 
-    sections.push({ title: "an old chat, opened", ...await openChats(viewers, jobs, jobs, workers), compare: compareDrawn });
+    // Apart from the others, or nobody sees that no layout ran on either side
+    const laidOut = jobs.filter(function(job) { return job.payload?.postLayout === "elk"; });
+    const others = jobs.filter(function(job) { return job.payload?.postLayout !== "elk"; });
+    const elkShown = await openChats(viewers, laidOut, laidOut, workers);
+
+    sections.push({ title: "an old chat, opened", ...await openChats(viewers, others, others, workers), compare: compareDrawn });
+    sections.push({ title: "an old chat, laid out and opened (ELK)", ...requireLayout(elkShown), compare: compareDrawn });
 
     // A result sent again: as today's result, where that has more in it than
     // the last release's

@@ -6,11 +6,11 @@ Has the last release generate a fixed set of diagrams, opens what came out with 
 node release-check/check.mjs tool-server   # @drawio/mcp on npm against this checkout, one to two minutes
 node release-check/check.mjs app-server    # the commit mcp.draw.io runs against this checkout, five to eight minutes
 node release-check/check.mjs image         # the same against the commit of jgraph/drawio-mcp:latest
-node release-check/check.mjs core <file>   # draw.io's current libavoid-routing.js against another one
+node release-check/check.mjs core <file>   # draw.io's current libavoid-routing.js against another one, in both servers
 cd release-check && npm test               # the tests of the check itself
 ```
 
-`app-server` and `image` need `npm ci` in `mcp-app-server/`, the whole git history, and Chrome, Edge or Chromium (`CHROME_PATH`). All need the network.
+`app-server`, `image` and `core` need `npm ci` in `mcp-app-server/`, the whole git history, and Chrome, Edge or Chromium (`CHROME_PATH`). All need the network.
 
 Exit code 0: every output was drawn by both and is alike. 1: some differ, or one side couldn't draw them. 2: it could not be checked (no browser, no network, no history). Only 0 lets a release go on.
 
@@ -36,17 +36,17 @@ Exit code 0: every output was drawn by both and is alike. 1: some differ, or one
 Each section of the report is one way a diagram comes through (`lib/sections.js`):
 
 - **Tool server:** the files that the last release saved, plain, routed, laid out with ELK and drawn with a released `edgeVersion`, each opened and saved again with nothing asked for; its routed files and those drawn with a released `edgeVersion` routed again, with draw.io's core and with the one in the package (the fallback without the CDN), where every shape and each line that the last release leaves as it is has to stay, also beside a line it draws anew (for that one the caller asked for a new route, and which one may change, but not its label, look, ends, parent or place in the order).
-- **App server:** the results of `create_diagram` of the last release as an old chat has them: routed by the viewer, without and with their routes, and with edges that have a released `edgeVersion`; chats opened, each in a page of its own as the hosted server ships it: of each kind of result (plain, with `routing`, with `postLayout: "elk"`, sent again, with `edgeVersion`) every 20th, another part of the set for each, and all recorded and text ones. And the results sent to `create_diagram` again with nothing asked for: plain, routed, laid out with ELK, converted from text, and drawn with a released `edgeVersion` (sent without it, as the viewer hands them on). A diagram in an `<mxfile>` is opened as its first page, since the viewer takes only an `<mxGraphModel>`.
+- **App server:** `app-server` runs the Worker of each side (`src/worker.js`, built as for a deploy) in Cloudflare's runtime on this machine, each with the `wrangler` of its own lockfile, which bundles it, and opens the page that its `create_diagram` names; `image` runs the Node server, as the image does. The results of `create_diagram` of the last release as an old chat has them: routed by the viewer, and with edges that have a released `edgeVersion`; the diagram with its routes sent to `create_diagram` again and routed as its result says (`keepRoutes`); chats opened, each in a page of its own as the hosted server ships it: of each kind of result (plain, with `routing`, with `postLayout: "elk"`, sent again, with the viewer's routes sent again, with `edgeVersion`) every 20th, another part of the set for each, and all recorded and text ones. Those with ELK have a section of their own, and each has to be laid out: one that ELK does on neither side is no result. And the results sent to `create_diagram` again with nothing asked for: plain, routed, laid out with ELK, converted from text, and drawn with a released `edgeVersion` (sent without it, as the viewer hands them on). A diagram in an `<mxfile>` is opened and routed as its first page, cut out as it is written, since the viewer takes only an `<mxGraphModel>`.
 
 A change to how diagrams are generated passes, then, as long as it leaves alone what comes in as output. Code that the viewer shares with the servers draws old chats too, so a change there still needs a new `edgeVersion`.
 
-`core` is stricter: it routes the set itself with both cores and counts every route, since the viewer routes the chats of all releases with draw.io's core.
+`core` is stricter: it routes the set itself with both cores, in the tool server and in the viewer that the hosted Workers serve, for edges without an `edgeVersion` and with each released one, and in the viewer once more with the routes they got (`keepRoutes`), and counts every route, since the viewer routes the chats of all releases with draw.io's core.
 
-What counts is every cell with its box, points, style, label, parent and order (`lib/compare.js`) and, in the viewer, where each cell is painted. How the XML is written doesn't count: the order of attributes and style keys, `1.0` or `1`, white space between tags. The order of a style does where it decides (a named style after a key, a `;` at the start), and so does XML that only one side writes well-formed. A key of a result that the last release didn't have is no difference by itself, but a result sent again is then opened with today's as well, also outside the part above (up to 40 of each kind, from all over the set).
+What counts is every cell with its box, points, style, label, parent and order (`lib/compare.js`) and, in the viewer, where each cell is painted, to the last digit, and the SVG or HTML that paints it, with the gradients and clips it refers to and the styles it gets from the page (`own` and `around` in `lib/viewer.js`), also from the elements around it. How the XML is written doesn't count: the order of attributes and style keys, `1.0` or `1`, white space between tags. The order of a style does where it decides (a named style after a key, a `;` at the start), and so does XML that only one side writes well-formed. A key of a result that the last release didn't have is no difference by itself, but a result sent again is then opened with today's as well, also outside the part above (up to 40 of each kind, from all over the set).
 
-There is no tolerance, not even a pixel: a line that moves a little here moves a lot in another diagram. A diagram that the last release can't generate or one side can't draw, an empty section and an option that does nothing fail the check too, and so does a server that gives up the routing or the layout it was asked for.
+There is no tolerance, not even a pixel: a line that moves a little here moves a lot in another diagram. A diagram that the last release can't generate or one side can't draw, an empty section and an option that does nothing fail the check too, and so does a server that gives up the routing or the layout it was asked for. Another page id alone doesn't count as something done.
 
-Both sides get the same files of draw.io, the same fonts (web fonts are blocked) and a slowed clock, since a time limit in `shared/route-choice.js` would otherwise decide by the load of the machine. When the same code still comes out differently, find what else depends on time or order; don't add a tolerance.
+Both sides get the same files of draw.io, the same fonts (web fonts are blocked) and a slowed clock, since a time limit in `shared/route-choice.js` would otherwise decide by the load of the machine. In the viewer, frames come at a steady pace and `Math.random` gives each diagram the same numbers (`steadyFrames` in `lib/viewer.js`), and a chat is read only once its cells have faded in, with every animation at its end, or at its start where it has none (`rest`). When the same code still comes out differently, find what else depends on time or order; don't add a tolerance.
 
 ## The set
 
@@ -74,7 +74,7 @@ Both sides get the same files of draw.io, the same fonts (web fonts are blocked)
 { "tool-server": { "1.15.4": { "compareWith": "1.15.3", "why": "1.15.4 routed 409 routed files differently when they were routed again" } } }
 ```
 
-The key is the release that is live (a version, or a commit for `app-server` and `image`), so the entry has no effect any more once the repair is out. The hosted server names a commit with `-dirty` when it was deployed from a tree with uncommitted changes; the entry then says which commit to compare with.
+The key is the release that is live (a version, or a commit for `app-server` and `image`), so the entry has no effect any more once the repair is out. The hosted server names a commit with `-dirty` when it was deployed from a tree with uncommitted changes. What was in it no commit says, so the key is then the whole build with its time, as the check names it (`8b2ee2c-dirty@2026-12-18T10:00:00.000Z`), for that one deployment only, and the entry says which commit to compare with.
 
 The second is a hosted server that doesn't answer, so nobody knows by asking which commit it runs, and the release that repairs it would be stopped. The key is then `"unreachable"` under `app-server`, `compareWith` the last commit deployed, `why` what is down. It has no effect while the server answers; take it out once it does.
 
@@ -83,5 +83,6 @@ The second is a hosted server that doesn't answer, so nobody knows by asking whi
 - **What a new diagram looks like.** A release that generates worse diagrams passes; the tests of both servers, `bench/` and the final review are for that.
 - **draw.io's own releases.** Both servers load the routing core, ELK and the viewer from draw.io's CDN, so a draw.io release changes them without a release here, and here both sides get the new files. `core <file>` compares a new routing core before that; it belongs before the draw.io release that ships it.
 - **What isn't in the sections above:** `create_semantic_diagram`, the `open_drawio_*` tools (they open the editor, which draws the diagram itself), `set_page`, and the viewer's own buttons, such as its layout toggle. The tests of both servers cover those.
+- What the page lays over a diagram, or shows around it.
 - Diagrams unlike those in the set. When a report of a changed diagram comes in that the check let through, add that diagram.
 - `npm publish --ignore-scripts` and edits of `wrangler.toml` on the machine that deploys. Neither is a way to release.

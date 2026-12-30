@@ -16,7 +16,7 @@ import { CDN, MERMAID_FILE, VIEWER_FILE, startMirror } from "../test-support/vie
 // scripts/mermaid-to-drawio.js loads both from the CDN, as the app server's
 // viewer does. Converted through a local mirror of viewer.diagrams.net/js/
 // (test-support/viewer-mirror.js), which logs what the script loads and can
-// leave libavoid out or send it late:
+// leave libavoid out or hold it back:
 // then the diagram converts as before, its edges as the layout drew them, and
 // a late libavoid never runs in the page.
 //
@@ -24,6 +24,12 @@ import { CDN, MERMAID_FILE, VIEWER_FILE, startMirror } from "../test-support/vie
 // MERMAID_PATH=<built bundle> serves that one in place of the CDN's, as the
 // Node server's MERMAID_PATH inlines it. With a build without the routing the
 // routing checks are skipped and loading libavoid must change nothing.
+//
+// On a busy computer Chrome's network process can end while a page loads its
+// scripts ("Network service crashed or was terminated"): the page then stays
+// without them, for good. So a page that didn't get its files is opened again
+// in a new browser (ATTEMPTS in all, the last one counts as it is), and what
+// has to come too late is held back until the page gave up, not for a time.
 //
 // Needs a browser and the network, like test/mermaid-types.test.js: skipped
 // without them or with DRAWIO_TEST_BROWSER=off. Run it through browser-slot
@@ -38,9 +44,14 @@ const ROUTER_FILES = LIBAVOID_FILES.map(function(file)
   return "libavoid-js/" + file;
 });
 
+// A font of the computer: the default one is a web font from Google, and where
+// one of the compared conversions doesn't get it, its labels and shapes have
+// other sizes
+const LOCAL_FONT = "%%{init: {\"themeVariables\": {\"fontFamily\": \"Arial\"}}}%%\n";
+
 // The swimlane example of Mermaid's documentation. As the layout draws it,
 // the line from Pay to Raise invoice runs through Pick items.
-const SWIMLANE = "swimlane-beta LR\n" +
+const SWIMLANE = LOCAL_FONT + "swimlane-beta LR\n" +
   "  subgraph Customer\n" +
   "    Browse[Browse catalogue]\n" +
   "    Pay[Pay]\n" +
@@ -58,7 +69,7 @@ const SWIMLANE = "swimlane-beta LR\n" +
   "  Pay --> Invoice";
 
 // A diagram drawio-mermaid doesn't route: a run with it alone loads no libavoid
-const FLOWCHART = "flowchart LR\n" +
+const FLOWCHART = LOCAL_FONT + "flowchart LR\n" +
   "  A[Order] --> B[Pay]\n" +
   "  B --> C[Ship]";
 
@@ -108,6 +119,55 @@ function loadScript(src)
   });
 }
 
+const ATTEMPTS = 3;
+
+// Runs step(n) for n = 1, 2, … until it doesn't throw and complete(result) is
+// true, ATTEMPTS times at most; the last attempt's result or error stands
+async function attempt(step, complete)
+{
+  for (var n = 1; ; n++)
+  {
+    try
+    {
+      var result = await step(n);
+
+      if (n >= ATTEMPTS || complete(result))
+      {
+        return result;
+      }
+    }
+    catch (e)
+    {
+      if (n >= ATTEMPTS)
+      {
+        throw e;
+      }
+    }
+  }
+}
+
+// Holds libavoid back in the mirror; returns the function that lets it go. A
+// page gets it HOLD_MS after it asked anyway, so one that never gives up on it
+// fails the test.
+const HOLD_MS = 20000;
+
+function holdRouter(mirror)
+{
+  var release;
+  var released = new Promise(function(resolve) { release = resolve; });
+
+  mirror.routerGate = function()
+  {
+    return Promise.race([released, new Promise(function(resolve) { setTimeout(resolve, HOLD_MS).unref(); })]);
+  };
+
+  return function()
+  {
+    mirror.routerGate = null;
+    release();
+  };
+}
+
 // Waits up to 30 s for done()
 async function until(done)
 {
@@ -126,37 +186,88 @@ function hasRouter()
 }
 
 // The plugins' loader of the optional scripts in a blank page: libavoid sent
-// later than its timeout never runs, not even once it has arrived, and
+// only after its timeout never runs, not even once it has arrived, and
 // libavoid in time runs
 async function loadRouter(browser, mirror)
 {
   var page = await openPage(browser);
+  var release = holdRouter(mirror);
 
   try
   {
     var files = converter.ROUTER_BUNDLES;
     var late = {};
 
-    // Once what the last conversion asked for has been answered
-    await until(function() { return mirror.pending === 0; });
-    mirror.routerDelay = 2000;
-    mirror.sent = [];
-    late.loaded = await page.evaluate(converter.loadOptional, mirror.base, files, 300);
-    await until(function() { return mirror.sent.length >= files.length; });
+    // Again with more time where the page gave up before it had asked for both
+    for (var timeout = 300; timeout <= 3000; timeout *= 10)
+    {
+      mirror.log = [];
+      late.loaded = await page.evaluate(converter.loadOptional, mirror.base, files, timeout);
 
-    late.sent = mirror.sent.slice();
+      if (late.loaded || mirror.log.length >= files.length)
+      {
+        break;
+      }
+    }
+
+    mirror.sent = [];
+    release();
+    await until(function() { return mirror.sent.length >= files.length && mirror.pending === 0; });
+
+    late.sent = Array.from(new Set(mirror.sent));
     await new Promise(function(resolve) { setTimeout(resolve, 1000); });
     late.router = await page.evaluate(hasRouter);
-    mirror.routerDelay = 0;
 
     return { late: late, loaded: await page.evaluate(converter.loadOptional, mirror.base, files, 60000),
       router: await page.evaluate(hasRouter) };
   }
   finally
   {
-    mirror.routerDelay = 0;
+    release();
     await page.cdp.close();
   }
+}
+
+// Runs in the app's page: whether it has loaded and, if so, all its files too
+function appPageState()
+{
+  if (location.protocol !== "file:" || document.readyState !== "complete")
+  {
+    return "loading";
+  }
+
+  return (typeof Graph !== "undefined" && typeof convertMermaidToXml === "function" &&
+    typeof mxMermaidToDrawio !== "undefined" && typeof Avoid !== "undefined" &&
+    typeof AvoidRouting !== "undefined") ? "complete" : "incomplete";
+}
+
+// Opens the app's page and waits until it has loaded, at most timeout ms.
+// complete says whether it got all its files.
+async function openApp(browser, url, timeout)
+{
+  var page = await openPage(browser, url);
+  var start = Date.now();
+  var state;
+
+  try
+  {
+    while ((state = await page.evaluate(appPageState).catch(function() { return "loading"; })) === "loading")
+    {
+      if (Date.now() - start > timeout)
+      {
+        throw new Error("The app's page did not load");
+      }
+
+      await new Promise(function(resolve) { setTimeout(resolve, 100); });
+    }
+  }
+  catch (e)
+  {
+    await page.cdp.close();
+    throw e;
+  }
+
+  return { cdp: page.cdp, evaluate: page.evaluate, complete: state === "complete" };
 }
 
 // Runs in the app's page: the viewer's conversion, as a chat shows it
@@ -339,6 +450,11 @@ function outline(drawn)
   };
 }
 
+function always()
+{
+  return true;
+}
+
 async function convertAll()
 {
   if (/^(off|0|false|none)$/i.test(process.env.DRAWIO_TEST_BROWSER || ""))
@@ -376,27 +492,64 @@ async function convertAll()
       // All files are there before a page asks for them
       html = await mirror.localize(buildHtml(APP_STUB, "", mermaidJs, {}));
 
+      mirror.withoutRouter = true;
+      unrouted = (await attempt(function()
+      {
+        return converter.convertMermaid([SWIMLANE], { browser: browser, bundleBase: mirror.base });
+      }, always))[0];
+      mirror.withoutRouter = false;
+
       // The swimlane diagram after one that doesn't use libavoid: the run
-      // loads it all the same
-      routed = (await converter.convertMermaid([FLOWCHART, SWIMLANE],
-        { browser: browser, bundleBase: mirror.base }))[1];
+      // loads it all the same. The same result as without libavoid means that
+      // the page didn't get it.
+      routed = (await attempt(function()
+      {
+        mirror.log = [];
+
+        return converter.convertMermaid([FLOWCHART, SWIMLANE], { browser: browser, bundleBase: mirror.base });
+      }, function(result) { return result[1].xml !== unrouted.xml; }))[1];
       routedLog = mirror.log.slice();
       routedStatus = Object.assign({}, mirror.status);
 
-      // A run without a swimlane diagram
-      plain = (await converter.convertMermaid([FLOWCHART], { browser: browser, bundleBase: mirror.base }))[0];
-      plainLog = mirror.log.slice(routedLog.length);
+      // The CDN busy or out of order, also after the mirror's attempts; a file
+      // that is gone (404) fails the test
+      ROUTER_FILES.forEach(function(file)
+      {
+        if (routedStatus[file] >= 500 || routedStatus[file] === 429)
+        {
+          throw new Error(CDN + file + " was answered with " + routedStatus[file]);
+        }
+      });
 
-      mirror.withoutRouter = true;
-      unrouted = (await converter.convertMermaid([SWIMLANE], { browser: browser, bundleBase: mirror.base }))[0];
-      mirror.withoutRouter = false;
+      // A run without a swimlane diagram
+      plain = (await attempt(function()
+      {
+        mirror.log = [];
+
+        return converter.convertMermaid([FLOWCHART], { browser: browser, bundleBase: mirror.base });
+      }, always))[0];
+      plainLog = mirror.log.slice();
 
       // libavoid later than the converter waits for it
-      mirror.routerDelay = 3000;
-      late = (await converter.convertMermaid([SWIMLANE], { browser: browser, bundleBase: mirror.base,
-        routerTimeout: 500 }))[0];
-      mirror.routerDelay = 0;
-      loader = await loadRouter(browser, mirror);
+      var release = holdRouter(mirror);
+
+      try
+      {
+        late = (await attempt(function()
+        {
+          return converter.convertMermaid([SWIMLANE], { browser: browser, bundleBase: mirror.base,
+            routerTimeout: 500 });
+        }, always))[0];
+      }
+      finally
+      {
+        release();
+      }
+
+      // Once what that conversion asked for has been answered
+      await until(function() { return mirror.pending === 0; });
+      loader = await attempt(function() { return loadRouter(browser, mirror); },
+        function(result) { return result.loaded; });
     }
     catch (e)
     {
@@ -407,25 +560,22 @@ async function convertAll()
     // same drawio-mermaid; then where draw.io draws the three results
     fs.writeFileSync(path.join(dir, "viewer.html"), html);
 
-    var page = await openPage(browser, pathToFileURL(path.join(dir, "viewer.html")).href);
+    // Each attempt waits longer, for a page that is slow and not stuck
+    var url = pathToFileURL(path.join(dir, "viewer.html")).href;
+    var page = await attempt(async function(n)
+    {
+      var opened = await openApp(browser, url, 30000 * n);
+
+      if (!opened.complete && n < ATTEMPTS)
+      {
+        await opened.cdp.close();
+      }
+
+      return opened;
+    }, function(opened) { return opened.complete; });
 
     try
     {
-      var start = Date.now();
-
-      while (!(await page.evaluate(function()
-      {
-        return location.protocol === "file:" && document.readyState === "complete";
-      }).catch(function() { return false; })))
-      {
-        if (Date.now() - start > 60000)
-        {
-          throw new Error("The app's page did not load");
-        }
-
-        await new Promise(function(resolve) { setTimeout(resolve, 100); });
-      }
-
       var viewer = await page.evaluate(viewerConvert, SWIMLANE);
       var drawn = {};
       var converted = { routed: routed, unrouted: unrouted, viewer: viewer };
