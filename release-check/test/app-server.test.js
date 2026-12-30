@@ -147,7 +147,7 @@ function server(change = function(payload) { return payload; })
 // Draws an edge that has routes to keep elsewhere when it isn't told to
 function viewers({ elk = true, core = function() { return ""; } } = {})
 {
-  const drawn = function(side, xml, note) { return { note: note, xml: xml, drawn: [["s", "10,1,80,40", "", core(side, xml)]] }; };
+  const drawn = function(side, xml, note, keep) { return { note: note, xml: xml, drawn: [["s", "10,1,80,40", "", core(side, xml, keep === true)]] }; };
 
   return {
     routes: function(side)
@@ -156,7 +156,7 @@ function viewers({ elk = true, core = function() { return ""; } } = {})
       {
         const xml = job.xml.replace('style="', 'style="libavoidRouting=1;');
 
-        return drawn(side, job.keep || !/libavoidRouting/.test(job.xml) ? xml : xml.replace("a=1", "a=2"), "routed: true");
+        return drawn(side, job.keep || !/libavoidRouting/.test(job.xml) ? xml : xml.replace("a=1", "a=2"), "routed: true", job.keep);
       } };
     },
     chats: function(side)
@@ -244,6 +244,13 @@ test("whether a routed diagram keeps its routes is what the server says of it", 
     ["an old diagram with routes sent again, routed"]);
 });
 
+test("a key that only a routed diagram gets when it is sent again is opened in the viewer", async function(t)
+{
+  const laysOut = function(payload) { return (payload.keepRoutes && payload.postLayout == null) ? { ...payload, postLayout: "elk" } : payload; };
+
+  assert.deepEqual(failing(await verdictWith(t, { before: server(), after: server(laysOut) }, viewers())), ["a result sent again, both opened"]);
+});
+
 // Runs src/worker.js of the folder it is started in, as wrangler dev does
 const WRANGLER = `import http from "node:http";
 import { pathToFileURL } from "node:url";
@@ -263,8 +270,9 @@ const WORKER = `export default function(message)
 {
   const { method, params } = message;
   if (method === "initialize") { return { protocolVersion: params.protocolVersion }; }
+  if (method === "tools/list") { return { tools: [{ name: "other", _meta: { ui: { resourceUri: "ui://b" } } }, { name: "create_diagram", _meta: TOOL }] }; }
   if (method === "resources/list") { return { resources: [{ uri: "https://a/" }, { uri: "ui://a" }] }; }
-  if (method === "resources/read") { return { contents: [{ text: "the page of " + params.uri }] }; }
+  if (method === "resources/read") { return { contents: (params.uri === "ui://a") ? [{ uri: params.uri, text: "the page of " + params.uri }] : [] }; }
   const xml = params.arguments.xml ?? "<mxGraphModel/>";
   return { content: [{ type: "text", text: JSON.stringify({ xml: CHANGE, ...(params.arguments.postLayout ? { postLayout: "elk" } : {}),
     ...(/libavoidRouting/.test(xml) ? { keepRoutes: true } : {}), _buildId: String(Math.random()) }) }] };
@@ -284,7 +292,7 @@ test("the hosted server is its Worker: one that answers differently there alone 
 
     mkdirSync(src, { recursive: true });
     writeFileSync(join(root, side, "package.json"), '{ "type": "module" }');
-    writeFileSync(join(src, "worker.js"), WORKER.replace("CHANGE", change));
+    writeFileSync(join(src, "worker.js"), WORKER.replace("CHANGE", change).replace("TOOL", '{ ui: { resourceUri: "ui://a" } }'));
     servers[side] = await workerServer(join(root, side), wrangler, join(root, "state-" + side));
     t.after(servers[side].close);
   }
@@ -292,6 +300,42 @@ test("the hosted server is its Worker: one that answers differently there alone 
   assert.equal(await servers.after.page(), "the page of ui://a");
   assert.deepEqual(failing(await verdictWith(t, { before: servers.before, after: servers.after }, viewers())), []);
   assert.ok(failing(await verdictWith(t, { before: servers.before, after: servers.other }, viewers())).includes("a result, sent again"));
+});
+
+test("the page is the one that create_diagram names, where a host looks for it", async function(t)
+{
+  const root = folder(t);
+  const wrangler = join(root, "wrangler.mjs");
+
+  writeFileSync(wrangler, WRANGLER);
+  mkdirSync(join(root, "src"));
+  writeFileSync(join(root, "package.json"), '{ "type": "module" }');
+
+  const pageWith = async function(meta, i)
+  {
+    writeFileSync(join(root, "src/worker.js"), WORKER.replace("CHANGE", "xml").replace("TOOL", JSON.stringify(meta)));
+
+    const server = await workerServer(root, wrangler, join(root, "state-" + i));
+
+    try
+    {
+      return await server.page();
+    }
+    finally
+    {
+      await server.close();
+    }
+  };
+
+  // The second name is the one of older hosts
+  assert.equal(await pageWith({ ui: { resourceUri: "ui://a" }, "ui/resourceUri": "ui://a" }, 0), "the page of ui://a");
+
+  // ui://a is served and listed all the same
+  for (const [i, meta] of [{ ui: { resourceUri: "ui://gone" } }, {}, { ui: { resourceUri: 1 } }, { ui: { resourceUri: "https://a/" } },
+    { ui: { resourceUri: "ui://a" }, "ui/resourceUri": "ui://gone" }].entries())
+  {
+    await assert.rejects(pageWith(meta, i + 1), /page of its viewer/, JSON.stringify(meta));
+  }
 });
 
 test("a Worker that doesn't start ends the check", async function(t)
@@ -326,7 +370,7 @@ test("a core that changes only the edges of one released edgeVersion doesn't pas
   const dir = join(root, "tool");
   const shown = function(wrong)
   {
-    return { edgeVersions: [1], routes: viewers({ core: function(side, xml) { return (wrong && side === "after" && /edgeVersion=1/.test(xml)) ? "moved" : ""; } }).routes };
+    return { edgeVersions: [1], routes: viewers({ core: function(side, xml, keep) { return (side === "after" && wrong?.(xml, keep)) ? "moved" : ""; } }).routes };
   };
 
   mkdirSync(join(dir, "src"), { recursive: true });
@@ -354,14 +398,17 @@ test("a core that changes only the edges of one released edgeVersion doesn't pas
     return failing(judge(await coreSections(dir, { routing: "/now.js", elk: "/elk.js" }, core, CHATS, 4, join(root, "cache"), shown(wrongInViewer))));
   };
 
-  assert.deepEqual(await run("/next.js", false), []);
-  assert.deepEqual(await run("/wrong.js", false), ["new edges (edgeVersion=1), routed"]);
-  assert.deepEqual(await run("/next.js", true), ["a chat with edgeVersion=1, routed by the viewer"]);
+  assert.deepEqual(await run("/next.js"), []);
+  assert.deepEqual(await run("/wrong.js"), ["new edges (edgeVersion=1), routed"]);
+  assert.deepEqual(await run("/next.js", function(xml, keep) { return !keep && /edgeVersion=1/.test(xml); }), ["a chat with edgeVersion=1, routed by the viewer"]);
+  // Routes that a chat already has, which its result says to keep
+  assert.deepEqual(await run("/next.js", function(xml, keep) { return keep; }), ["a chat with routes, kept by the viewer", "a chat with routes of edgeVersion=1, kept by the viewer"]);
 });
 
 test("what is painted counts to the last digit, and its colors too", function()
 {
-  const names = ["window", "document", "location"];
+  const names = ["window", "document", "location", "getComputedStyle"];
+  const element = function(html) { return { outerHTML: html, querySelectorAll: function() { return []; }, parentElement: null }; };
   const defs = { "gap-1": "<path d='M 0 0'/>", "gap-7": "<path d='M 0 0'/>", "gap-8": "<path d='M 1 0'/>" };
   const real = names.map(function(name) { return Object.getOwnPropertyDescriptor(globalThis, name); });
 
@@ -372,15 +419,16 @@ test("what is painted counts to the last digit, and its colors too", function()
       Object.defineProperty(globalThis, name, { configurable: true, writable: true,
         value: [globalThis, { readyState: "loading", getElementById: function(id)
         {
-          return defs[id] && { outerHTML: '<clipPath id="' + id + '">' + defs[id] + "</clipPath>" };
-        } }, { href: "http://127.0.0.1:1/after.html#a" }][i] });
+          return defs[id] && element('<clipPath id="' + id + '">' + defs[id] + "</clipPath>");
+        } }, { href: "http://127.0.0.1:1/after.html#a" },
+          function() { return { getPropertyValue: function() { return ""; } }; }][i] });
     });
     ready();
 
     const drawn = function({ x = 120, end = 7, label = 3, html = '<rect fill="#fff"/>' })
     {
-      const state = { cell: { id: "a" }, x: x, y: 0, width: 10, height: 10, absolutePoints: [{ x: end, y: 1 }, null], shape: { node: { outerHTML: html } },
-        text: { boundingBox: { x: label, y: 0, width: 1, height: 1 }, node: { outerHTML: "<text/>" } } };
+      const state = { cell: { id: "a" }, x: x, y: 0, width: 10, height: 10, absolutePoints: [{ x: end, y: 1 }, null], shape: { node: element(html) },
+        text: { boundingBox: { x: label, y: 0, width: 1, height: 1 }, node: element("<text/>") } };
 
       return JSON.stringify(globalThis.releaseCheckDrawn({ view: { states: { visit: function(visit) { visit("a", state); } } } }));
     };

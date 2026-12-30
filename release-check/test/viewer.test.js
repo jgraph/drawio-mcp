@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { createRequire } from "node:module";
 import { asPage, chatsOf } from "../lib/sections.js";
-import { painted, show, startBrowser } from "../lib/viewer.js";
+import { painted, ready, routeIn, show, startBrowser } from "../lib/viewer.js";
 
+const browserTools = createRequire(import.meta.url)("../../plugins/claude-code/skills/drawio/scripts/mermaid-to-drawio.js");
 const PAGE = '<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="a" vertex="1" parent="1"/></root></mxGraphModel>';
 const LAYERS = [["0", "0,0,0,0", "", ""], ["1", "0,0,0,0", "", ""]];
 
@@ -44,6 +46,43 @@ test("a chat in a file is opened as its first page, any other as it is", functio
   }
 
   assert.deepEqual(asPage({ xml: file.replace("<diagram", "<!-- <mxGraphModel></mxGraphModel> --><diagram") }), { xml: PAGE }, "a comment is no page");
+});
+
+const OTHER = PAGE.replace('"a"', '"other"');
+const LITERAL = PAGE.replace('vertex="1" parent="1"/>', 'vertex="1" parent="1"><note><![CDATA[a <!-- b --> <?c d?> </mxGraphModel> e]]></note></mxCell>');
+
+test("the page of a file is its own XML to the byte, also what only looks like a comment or a page", function()
+{
+  const file = function(inner) { return '<mxfile note="</diagram> > <mxGraphModel>"><!-- ' + OTHER + " --><diagram>" + inner + "</diagram><diagram>" + OTHER + "</diagram></mxfile>"; };
+
+  assert.equal(asPage({ xml: file(LITERAL) }).xml, LITERAL);
+  assert.equal(asPage({ xml: file("<mxGraphModel/>") }).xml, "<mxGraphModel/>");
+  assert.equal(asPage({ xml: file("<![CDATA[" + OTHER + "]]>" + PAGE) }).xml, PAGE);
+});
+
+test("the router gets the same page of a diagram as an opened chat", async function()
+{
+  let read = null;
+  const page = { run: async function(fn, job) { return fn(job); } };
+  const stubs = { window: globalThis, releaseCheckSeed: function() {}, __libavoidReady: Promise.resolve({}), document: { createElement: function() { return { style: {}, remove: function() {} }; }, body: { appendChild: function() {} } },
+    Graph: function() { Object.assign(this, { view: { validate: function() {} }, getModel: function() {}, destroy: function() {} }); },
+    mxUtils: { parseXml: function(xml) { read = xml; return { documentElement: {} }; }, getXml: function() { return ""; } }, mxCodec: function() { this.decode = this.encode = function() {}; },
+    edgesCrossShapes: function() {}, routeWithLibavoid: function() {}, releaseCheckDrawn: function() { return [["a", "0,0,1,1", "", ""]]; } };
+
+  try
+  {
+    Object.assign(globalThis, stubs);
+
+    for (const [xml, expected] of [["<!-- " + OTHER + " -->" + PAGE, PAGE], ["<mxfile><!-- " + OTHER + " --><diagram>" + LITERAL + "</diagram></mxfile>", LITERAL], [LITERAL, LITERAL], ["<root/>", "<root/>"]])
+    {
+      await routeIn(page, { xml: xml, keep: false });
+      assert.equal(read, expected);
+    }
+  }
+  finally
+  {
+    Object.keys(stubs).forEach(function(key) { delete globalThis[key]; });
+  }
 });
 
 // Results of n diagrams, where change makes the new release's from the last one's
@@ -154,5 +193,45 @@ test("a chat is at rest once its layout and its conversion are done, however lon
   finally
   {
     Object.keys(page).concat("window").forEach(function(key) { delete globalThis[key]; });
+  }
+});
+
+test("what the page's own styles do to a cell counts too, wherever they are set", { skip: browserTools.findBrowser() == null && "no Chrome, Edge or Chromium found (set CHROME_PATH)" }, async function(t)
+{
+  const cdp = await startBrowser(function(more) { return browserTools.launch(browserTools.findBrowser(), more); }, function(b) { return b.send("Target.getTargets", {}); });
+
+  t.after(function() { return cdp.close(); });
+
+  const { targetId } = await cdp.send("Target.createTarget", { url: "about:blank" });
+  const { sessionId } = await cdp.send("Target.attachToTarget", { targetId: targetId, flatten: true });
+  const drawnWith = async function(css)
+  {
+    const draw = function(style)
+    {
+      document.documentElement.innerHTML = "<head><style>" + style + '</style></head><body><p class="bar">b</p><div class="chat"><div class="graph"><svg width="90" height="90">' +
+        '<defs><linearGradient id="g"><stop offset="0" stop-color="#fff"/></linearGradient></defs><g id="shape"><rect width="9" height="9" fill="url(#g)"/></g>' +
+        '<g id="text"><foreignObject width="9" height="9"><div>label</div></foreignObject></g></svg></div></div></body>';
+
+      const node = function(id) { return { node: document.getElementById(id), boundingBox: null }; };
+      const state = { cell: { id: "a" }, x: 0, y: 0, width: 9, height: 9, shape: node("shape"), text: node("text") };
+
+      return JSON.stringify(window.releaseCheckDrawn({ view: { states: { visit: function(visit) { visit("a", state); } } } }));
+    };
+    const res = await cdp.send("Runtime.evaluate", { expression: "(" + ready.toString() + ")();(" + draw.toString() + ")(" + JSON.stringify(css) + ")", returnByValue: true }, sessionId);
+
+    assert.equal(res.exceptionDetails, undefined, res.exceptionDetails?.exception?.description);
+
+    return res.result.value;
+  };
+  const plain = await drawnWith("");
+
+  assert.equal(await drawnWith(""), plain);
+  // What is around the diagram may change
+  assert.equal(await drawnWith(".bar { opacity: 0; color: red; } .chat { padding: 3px; }"), plain);
+
+  for (const css of [".graph { opacity: 0; }", ".chat { visibility: hidden; }", "body { display: none; }", ".chat { filter: invert(1); }", ".graph { transform: scale(0); }",
+    ".graph { height: 0; overflow: hidden; }", "rect { fill: red; }", "#shape { opacity: 0.5; }", "foreignObject div { color: red; }", "stop { stop-color: red; }", "svg { font-size: 30px; }"])
+  {
+    assert.notEqual(await drawnWith(css), plain, css);
   }
 });

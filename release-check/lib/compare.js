@@ -70,6 +70,42 @@ function* tokensOf(xml)
   }
 }
 
+/**
+ * The first <mxGraphModel> of a diagram, as it is written: nothing in it is
+ * taken out, and one in a comment, a CDATA section or an attribute is none.
+ *
+ * @param {string} xml
+ * @returns {?{file: boolean, xml: string}} file: it is a page of an <mxfile>; null where there is none that ends
+ */
+export function firstPage(xml)
+{
+  let root = null;
+  let start = -1;
+  let depth = 0;
+
+  for (const m of tokensOf(xml))
+  {
+    root = root ?? m.name;
+
+    if (m.name === "mxGraphModel")
+    {
+      start = (start < 0) ? m.index : start;
+      depth += m.empty ? 0 : 1;
+    }
+    else if (m.end === "mxGraphModel" && start >= 0)
+    {
+      depth--;
+    }
+
+    if (start >= 0 && depth === 0)
+    {
+      return { file: root === "mxfile", xml: xml.slice(start, m.index + m.all.length) };
+    }
+  }
+
+  return null;
+}
+
 function decode(text)
 {
   return text.replace(REFERENCE, function(all, dec, hex, name)

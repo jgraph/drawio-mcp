@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { firstPage } from "./compare.js";
 import { slowClock } from "./server.js";
 
 // The app server's viewer in a headless Chrome, Edge or Chromium: the HTML of
@@ -54,19 +55,67 @@ export function steadyFrames()
 // also adds what the functions below share.
 export function ready()
 {
-  // The SVG or HTML that paints a shape or a label, as a number: that of a
+  // What paints a shape or a label, its SVG or HTML with the styles it gets, as a number: that of a
   // whole diagram is too long to hand over. The address of the page, another
   // one for each side, is in references to gradients and clips, and their ids
   // are numbered by what the page has drawn before: what counts is the gradient
   // or the clip itself.
-  function look(shape)
+  // Markup alone doesn't say how it is painted: the page's own styles count as
+  // well, on the elements themselves and, for what hides, moves or recolors all
+  // that is in it, on those around them. Of these the size doesn't count, only
+  // that one cuts off everything: the page may change beside the diagram.
+  const around = ["display", "visibility", "content-visibility", "opacity", "filter", "clip-path", "mask-image", "mix-blend-mode", "transform", "translate",
+    "rotate", "scale", "zoom", "perspective"];
+  const own = around.concat(["color", "fill", "fill-opacity", "fill-rule", "stroke", "stroke-width", "stroke-opacity", "stroke-dasharray", "stroke-dashoffset",
+    "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "paint-order", "vector-effect", "marker-start", "marker-mid", "marker-end", "stop-color", "stop-opacity",
+    "flood-color", "flood-opacity", "clip-rule", "transform-origin", "x", "y", "width", "height", "cx", "cy", "r", "rx", "ry", "d", "font-family", "font-size", "font-style", "font-weight",
+    "font-stretch", "font-variant", "letter-spacing", "word-spacing", "line-height", "text-align", "text-anchor", "dominant-baseline", "text-decoration", "text-transform",
+    "text-indent", "text-shadow", "text-overflow", "vertical-align", "direction", "writing-mode", "white-space", "word-break", "overflow-wrap", "overflow-x", "overflow-y",
+    "position", "top", "left", "margin", "padding", "border", "border-radius", "outline", "box-shadow", "box-sizing", "background-color", "background-image",
+    "background-size", "background-position", "background-repeat", "object-fit", "image-rendering", "list-style", "z-index"]);
+
+  function styles(element, names)
+  {
+    const style = getComputedStyle(element);
+
+    return names.map(function(name) { return style.getPropertyValue(name); }).join(";");
+  }
+
+  function painting(node)
+  {
+    return node.outerHTML + [node, ...node.querySelectorAll("*")].map(function(element) { return styles(element, own); }).join("\n");
+  }
+
+  // seen: what was found of an element for the cells before, which share them
+  function surroundings(element, seen)
+  {
+    if (element == null)
+    {
+      return "";
+    }
+
+    if (!seen.has(element))
+    {
+      const { overflowX, overflowY } = getComputedStyle(element);
+      const box = element.getBoundingClientRect();
+      const cut = (overflowX !== "visible" && box.width === 0) || (overflowY !== "visible" && box.height === 0);
+
+      seen.set(element, styles(element, around) + (cut ? ";cut off" : "") + "\n" + surroundings(element.parentElement, seen));
+    }
+
+    return seen.get(element);
+  }
+
+  function look(shape, seen)
   {
     const defs = [];
-    const text = (shape?.node?.outerHTML?.split(location.href.replace(/#.*/, "")).join("") ?? "").replace(/url\((?:&quot;|["'])?#([^)"'&]+)(?:&quot;|["'])?\)/g, function(all, id)
+    const node = shape?.node;
+    const all = (node?.outerHTML == null) ? "" : painting(node) + surroundings(node.parentElement, seen);
+    const text = all.split(location.href.replace(/#.*/, "")).join("").replace(/url\((?:&quot;|["'])?#([^)"'&]+)(?:&quot;|["'])?\)/g, function(all, id)
     {
       const def = document.getElementById(id);
 
-      defs.push((def == null) ? "missing" : def.outerHTML.split(id).join(""));
+      defs.push((def == null) ? "missing" : painting(def).split(id).join(""));
 
       return "url(#)";
     }) + defs.join("");
@@ -87,13 +136,14 @@ export function ready()
   {
     const box = function(b) { return (b == null) ? "" : [b.x, b.y, b.width, b.height].join(","); };
     const drawn = [];
+    const seen = new Map();
 
     graph.view.states.visit(function(key, state)
     {
       drawn.push([state.cell.id, box(state), (state.absolutePoints || []).map(function(p)
       {
         return (p == null) ? "-" : p.x + "," + p.y;
-      }).join(" "), (state.text != null) ? box(state.text.boundingBox) : "", "painted " + look(state.shape) + " " + look(state.text)]);
+      }).join(" "), (state.text != null) ? box(state.text.boundingBox) : "", "painted " + look(state.shape, seen) + " " + look(state.text, seen)]);
     });
 
     return drawn.sort(function(a, b) { return (a[0] < b[0]) ? -1 : 1; });
@@ -106,7 +156,7 @@ export function ready()
 // Runs in the page: a diagram in a graph of its own, routed as the app does
 // where libavoid is asked for or a line runs through a shape. keep: the
 // result said keepRoutes.
-function route(job)
+export function route(job)
 {
   window.releaseCheckSeed();
 
@@ -127,8 +177,7 @@ function route(job)
     {
       // Before 27 December 2026 there was no edgeVersion to take out
       const taken = (typeof createEdgeVersions === "function") ? createEdgeVersions().take(job.xml) : { xml: job.xml, versions: {} };
-      const model = /<mxGraphModel[\s\S]*?<\/mxGraphModel>/.exec(taken.xml);
-      const node = mxUtils.parseXml((model != null) ? model[0] : taken.xml).documentElement;
+      const node = mxUtils.parseXml(taken.xml).documentElement;
 
       new mxCodec(node.ownerDocument).decode(node, graph.getModel());
       graph.view.validate();
@@ -243,6 +292,12 @@ export function painted(value, xml)
   }
 
   return value;
+}
+
+/** The first page of a diagram, as an opened chat has it too (asPage), routed in an opened page of the viewer. */
+export async function routeIn(page, job)
+{
+  return painted(await page.run(route, { ...job, xml: firstPage(job.xml)?.xml ?? job.xml }), job.xml);
 }
 
 /**
@@ -431,7 +486,7 @@ export async function startViewers(root, apps, pages, cores = null)
     // For runAll: all routes in one page each worker, each chat in its own
     routes: function(side)
     {
-      return { open: function() { return openPage(side); }, run: async function(page, job) { return painted(await page.run(route, job), job.xml); } };
+      return { open: function() { return openPage(side); }, run: routeIn };
     },
     chats: function(side)
     {

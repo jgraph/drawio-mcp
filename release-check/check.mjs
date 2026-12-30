@@ -105,6 +105,12 @@ async function requireResult(live, env)
   }
 }
 
+/** The app server in a folder as its users run it: the image has the Node server, mcp.draw.io (and so the core's viewer) the Worker. */
+export async function startAppServer(kind, app, state)
+{
+  return (kind === "image") ? appServer(app) : workerServer(app, wranglerOf(app), state);
+}
+
 /**
  * The comparisons to make, as { about, sections }, where sections() draws: one,
  * or one for each release that is live. None where there is no release yet.
@@ -120,15 +126,26 @@ async function comparisons(options, live, temp)
     const version = await liveToolServer(ROOT);
     const commits = (await liveAppServers(ROOT)).map(function(commit) { return baselineFor("app-server", commit, readExceptions()).release; });
     const [files, dir, ...apps] = await Promise.all([drawioFiles(join(temp, "drawio")), installToolServer("@drawio/mcp@" + version, join(temp, "before")),
-      ...[...new Set(commits)].map(function(commit, i) { return checkoutAppServer(ROOT, commit, join(temp, "app-" + i)); })]);
+      ...[...new Set(commits)].map(function(commit, i) { return checkoutAppServer(ROOT, commit, join(temp, "app-" + i), { dev: true }); })]);
     const core = resolve(options.core);
 
-    return apps.map(function(app)
+    return apps.map(function(app, i)
     {
       return { about: { what: "the routing core", before: "draw.io's current core, in @drawio/mcp " + version + " and the hosted app server", after: options.core },
         sections: async function()
         {
-          const page = await appServer(app).page();
+          const server = await startAppServer(kind, app, join(temp, "worker-" + i));
+          let page;
+
+          try
+          {
+            page = await server.page();
+          }
+          finally
+          {
+            await server.close();
+          }
+
           const viewers = await startViewers(ROOT, { before: app, after: app }, { before: page, after: page }, { before: files.routing, after: core });
 
           try
@@ -175,8 +192,8 @@ async function comparisons(options, live, temp)
     } }];
   }
 
-  const [after, ...befores] = await Promise.all([(options.after != null) ? checkoutAppServer(ROOT, options.after, join(temp, "after")) : ownAppServer(ROOT, join(temp, "after"))]
-    .concat(abouts.map(function(about, i) { return checkoutAppServer(ROOT, about.before, join(temp, "before-" + i)); })));
+  const [after, ...befores] = await Promise.all([(options.after != null) ? checkoutAppServer(ROOT, options.after, join(temp, "after"), { dev: kind === "app-server" }) : ownAppServer(ROOT, join(temp, "after"))]
+    .concat(abouts.map(function(about, i) { return checkoutAppServer(ROOT, about.before, join(temp, "before-" + i), { dev: kind === "app-server" }); })));
 
   return abouts.map(function(about, i)
   {
@@ -184,19 +201,13 @@ async function comparisons(options, live, temp)
     {
       const dirs = { before: befores[i], after: after };
 
-      // The image runs the Node server, mcp.draw.io the Worker
-      if (kind === "image")
-      {
-        return appServerSections(ROOT, dirs, diagrams, workers, { before: appServer(dirs.before), after: appServer(dirs.after) });
-      }
-
       const servers = {};
 
       try
       {
         for (const side of ["before", "after"])
         {
-          servers[side] = await workerServer(dirs[side], wranglerOf(ROOT), join(temp, "worker-" + i + "-" + side));
+          servers[side] = await startAppServer(kind, dirs[side], join(temp, "worker-" + i + "-" + side));
         }
 
         return await appServerSections(ROOT, dirs, diagrams, workers, servers);

@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { compareXml, redrawnLines } from "./compare.js";
+import { compareXml, firstPage, redrawnLines } from "./compare.js";
 import { runAll, toolServer } from "./server.js";
 import { startViewers } from "./viewer.js";
 import { kindOf } from "./diagrams.js";
@@ -217,7 +217,8 @@ export async function toolServerSections(dirs, files, diagrams, workers, cache)
 /**
  * Two routing cores in the same release: draw.io's current one and the next,
  * in the tool server and in the viewer, with edges that have no edgeVersion and
- * with each released one, as saved chats have them.
+ * with each released one, as saved chats have them. In the viewer also those
+ * that have their routes already.
  *
  * @param {string} dir - the installed @drawio/mcp
  * @param {{routes: function, edgeVersions: number[]}} viewers - startViewers with the core of each side, and the numbers
@@ -240,15 +241,27 @@ export async function coreSections(dir, files, core, diagrams, workers, cache, v
 
   const routes = { before: viewers.routes("before"), after: viewers.routes("after") };
   const chats = function(jobs) { return jobs.map(function(job) { return { name: job.name, xml: job.xml, keep: false }; }); };
+  // What the viewer made of a chat, sent again: its result says keepRoutes, and
+  // the core decides about the lines that don't stay
+  const kept = async function(routed, of)
+  {
+    const jobs = madeOf({ names: routed.names, made: routed.before }, function(value) { return value.xml; }, { keep: true });
+    const again = await both(routes, jobs, workers);
+
+    sections.push({ title: "a chat with routes" + of + ", kept by the viewer", ...again, compare: compareDrawn,
+      effect: again.before.filter(function(r, i) { return r.value != null && redrawnLines(jobs[i].xml, r.value.xml).left > 0; }).length });
+  };
   const old = await both(routes, chats(drawn), workers);
 
   sections.push({ title: "a chat, routed by the viewer", ...old, effect: routedIn(old), compare: compareDrawn });
+  await kept(old, "");
 
   for (const number of viewers.edgeVersions)
   {
     const marked = await both(routes, chats(markedJobs(drawn, number)), workers);
 
     sections.push({ title: "a chat with edgeVersion=" + number + ", routed by the viewer", ...marked, effect: routedIn(marked), compare: compareDrawn });
+    await kept(marked, " of edgeVersion=" + number);
   }
 
   return sections;
@@ -287,11 +300,9 @@ export function comparePayloads(before, after)
  */
 export function asPage(payload)
 {
-  // What may stand before the file, and in it, but is no part of a page
-  const xml = (payload.xml ?? "").replace(/<!--[\s\S]*?-->|<\?[\s\S]*?\?>/g, "");
-  const page = /^\s*<mxfile[\s>]/.test(xml) ? /<mxGraphModel[\s\S]*?<\/mxGraphModel>/.exec(xml) : null;
+  const page = firstPage(payload.xml ?? "");
 
-  return (page != null) ? { ...payload, xml: page[0] } : payload;
+  return page?.file ? { ...payload, xml: page.xml } : payload;
 }
 
 /**
@@ -539,11 +550,12 @@ export async function appServerSections(root, dirs, diagrams, workers, servers, 
     // The whole way of a result through the app. Another part of the set for
     // each way, so that together they open more of it.
     const wayOf = function(output, more) { return { names: output.names, before: output.made, ...more }; };
-    // Of the results sent again only the plain ones have such a part (the others
-    // are opened where they have a new key).
+    // Of the results sent again only the plain ones and those with the viewer's
+    // routes have such a part (the others are opened where they have a new key).
     const ways = [wayOf(plain, { first: 5, how: "" }), wayOf(routed, { how: " (routing)" }), wayOf(elk, { first: 10, how: " (ELK)" }),
       wayOf(text, { whole: true, how: "", argsOf: function(i) { return texts[i].source; } }),
       ...resent.map(function(section, i) { return { ...section, first: (i === 0) ? 12 : -1, how: " (" + section.title + ")" }; }),
+      { ...sent, first: 17, how: " (a diagram with routes, sent again)" },
       ...marks.map(function(marked) { return wayOf(marked, { first: 15, how: " (new edges)" }); })];
     const jobs = [];
     const again = [];

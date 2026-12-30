@@ -105,10 +105,15 @@ export async function liveToolServer(root)
   return npm(["view", PACKAGE, "version", "--prefer-online"], root);
 }
 
-/** Whether this is what liveAppServers and the option --live name: a commit, or a server that says none. */
+/**
+ * Whether this is what liveAppServers and the option --live name: a commit, a
+ * server that says none, or a build with uncommitted changes. That one is named
+ * in whole, with its time: its commit doesn't say what was in it, and two such
+ * builds of one commit are two releases.
+ */
 export function isAppServerRelease(name)
 {
-  return name === UNREACHABLE || /^[0-9a-f]{7,40}(-dirty)?$/.test(name);
+  return name === UNREACHABLE || /^[0-9a-f]{7,40}(-dirty@[\w:.\-]+)?$/.test(name);
 }
 
 /**
@@ -218,7 +223,7 @@ async function liveAppServer(root, ask)
     return UNREACHABLE;
   }
 
-  const commit = build.split("@")[0];
+  const commit = /^[^@]*-dirty@/.test(build) ? build : build.split("@")[0];
 
   if (commit === UNREACHABLE || !isAppServerRelease(commit))
   {
@@ -234,13 +239,13 @@ function askAppServer(root, version)
     "--build"), root);
 }
 
-// Whether two names are one build of one commit, of which either may be written
-// short. A build with uncommitted changes (-dirty) is another than the clean one.
+// Whether two names are one commit, of which either may be written short. A
+// build with uncommitted changes is only ever itself.
 function sameCommit(a, b)
 {
-  const [one, other] = [a, b].map(function(name) { return /^([0-9a-f]{7,40})(-dirty)?$/.exec(name); });
+  const [one, other] = [a, b].map(function(name) { return /^[0-9a-f]{7,40}$/.test(name) ? name : null; });
 
-  return one != null && other != null && one[2] === other[2] && (one[1].startsWith(other[1]) || other[1].startsWith(one[1]));
+  return a === b || (one != null && other != null && (one.startsWith(other) || other.startsWith(one)));
 }
 
 /** Those of the live commits that are not among the compared ones, of which either may be written short. */
@@ -248,10 +253,7 @@ export function notCompared(live, compared)
 {
   return live.filter(function(a)
   {
-    return !compared.some(function(b)
-    {
-      return a === b || (!a.endsWith("-dirty") && sameCommit(a, b));
-    });
+    return !compared.some(function(b) { return sameCommit(a, b); });
   });
 }
 
@@ -372,12 +374,15 @@ export async function packToolServer(root, dir)
   return installToolServer(join(dir, tarball), join(dir, "installed"));
 }
 
-/** The app server of a commit, from this repository's history, with its dependencies. */
-export async function checkoutAppServer(root, commit, dir)
+/**
+ * The app server of a commit, from this repository's history, with its
+ * dependencies. dev: with those that build its Worker too, as for a deploy.
+ */
+export async function checkoutAppServer(root, commit, dir, { dev = false } = {})
 {
-  if (commit.endsWith("-dirty"))
+  if (commit.includes("-dirty"))
   {
-    throw new Error("the last release was built from " + commit.slice(0, -6) + " with changes that are in no commit: say in baseline.json which commit " +
+    throw new Error("the last release was built from " + commit.split("-dirty")[0] + " with changes that are in no commit: say in baseline.json which commit " +
       "to compare with for " + commit);
   }
 
@@ -396,7 +401,7 @@ export async function checkoutAppServer(root, commit, dir)
 
   await run("git", ["archive", "--format=tar", "--output=" + tar, commit], root);
   await run("tar", ["-xf", tar, "-C", dir], dir);
-  await npm(["ci", "--ignore-scripts", "--no-audit", "--no-fund", "--omit=dev"], join(dir, "mcp-app-server"));
+  await npm(["ci", "--ignore-scripts", "--no-audit", "--no-fund"].concat(dev ? ["--include=dev"] : ["--omit=dev"]), join(dir, "mcp-app-server"));
 
   return join(dir, "mcp-app-server");
 }
@@ -428,14 +433,17 @@ export async function ownAppServer(root, dir)
   return join(dir, "mcp-app-server");
 }
 
-/** The wrangler of this checkout, which runs the Workers of both sides. */
-export function wranglerOf(root)
+/**
+ * The wrangler in a mcp-app-server folder: each release's own bundles its
+ * Worker, since another one can build another page from the same source.
+ */
+export function wranglerOf(app)
 {
-  const script = join(root, "mcp-app-server/node_modules/wrangler/bin/wrangler.js");
+  const script = join(app, "node_modules/wrangler/bin/wrangler.js");
 
   if (!existsSync(script))
   {
-    throw new Error("mcp-app-server has no wrangler, which runs the hosted server: run npm ci there first");
+    throw new Error(app + " has no wrangler, which builds and runs the hosted server: it needs npm ci");
   }
 
   return script;

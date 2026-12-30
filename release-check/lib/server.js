@@ -27,15 +27,18 @@ function textOf(message)
   return text;
 }
 
-// The page that shows a chat: the one ui:// resource of the app server
+// The page that shows a chat: the one create_diagram names, where a host looks
+// for it. Older hosts read the second name.
 async function pageFrom(request)
 {
-  const found = (await request("resources/list", {})).result?.resources?.filter(function(r) { return /^ui:\/\//.test(r.uri); }) ?? [];
-  const page = (found.length === 1) ? (await request("resources/read", { uri: found[0].uri })).result?.contents?.[0]?.text : null;
+  const tool = (await request("tools/list", {})).result?.tools?.find(function(t) { return t.name === "create_diagram"; });
+  const named = [...new Set([tool?._meta?.ui?.resourceUri, tool?._meta?.["ui/resourceUri"]].filter(function(uri) { return uri != null; }))];
+  const uri = (named.length === 1 && /^ui:\/\//.test(named[0])) ? named[0] : null;
+  const page = (uri != null) ? (await request("resources/read", { uri: uri })).result?.contents?.find(function(c) { return c.uri === uri; })?.text : null;
 
   if (typeof page !== "string" || page === "")
   {
-    throw new Error("the app server serves no page of its viewer");
+    throw new Error("the app server serves no page of its viewer where create_diagram names it (" + (named.join(" and ") || "nowhere") + ")");
   }
 
   return page;
@@ -300,7 +303,7 @@ export function appServer(dir)
  * its wrangler.toml, in Cloudflare's runtime on this machine, asked over HTTP.
  *
  * @param {string} dir - mcp-app-server in a folder of the check, as the build writes into it
- * @param {string} wrangler - wrangler's script
+ * @param {string} wrangler - the script of the wrangler that builds it
  * @param {string} state - a folder for what the Worker stores
  */
 export async function workerServer(dir, wrangler, state)
