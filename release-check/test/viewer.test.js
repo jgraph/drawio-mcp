@@ -204,9 +204,9 @@ test("what the page's own styles do to a cell counts too, wherever they are set"
 
   const { targetId } = await cdp.send("Target.createTarget", { url: "about:blank" });
   const { sessionId } = await cdp.send("Target.attachToTarget", { targetId: targetId, flatten: true });
-  const drawnWith = async function(css)
+  const drawnWith = async function(css, before)
   {
-    const draw = function(style)
+    const draw = function(style, prepare)
     {
       document.documentElement.innerHTML = "<head><style>" + style + '</style></head><body><p class="bar">b</p><div class="chat"><div class="graph"><svg width="90" height="90">' +
         '<defs><linearGradient id="g"><stop offset="0" stop-color="#fff"/></linearGradient></defs><g id="shape"><rect width="9" height="9" fill="url(#g)"/></g>' +
@@ -215,9 +215,11 @@ test("what the page's own styles do to a cell counts too, wherever they are set"
       const node = function(id) { return { node: document.getElementById(id), boundingBox: null }; };
       const state = { cell: { id: "a" }, x: 0, y: 0, width: 9, height: 9, shape: node("shape"), text: node("text") };
 
+      prepare(document.getElementById("shape"));
+
       return JSON.stringify(window.releaseCheckDrawn({ view: { states: { visit: function(visit) { visit("a", state); } } } }));
     };
-    const res = await cdp.send("Runtime.evaluate", { expression: "(" + ready.toString() + ")();(" + draw.toString() + ")(" + JSON.stringify(css) + ")", returnByValue: true }, sessionId);
+    const res = await cdp.send("Runtime.evaluate", { expression: "(" + ready.toString() + ")();(" + draw.toString() + ")(" + JSON.stringify(css) + "," + (before ?? function() {}).toString() + ")", returnByValue: true }, sessionId);
 
     assert.equal(res.exceptionDetails, undefined, res.exceptionDetails?.exception?.description);
 
@@ -234,4 +236,22 @@ test("what the page's own styles do to a cell counts too, wherever they are set"
   {
     assert.notEqual(await drawnWith(css), plain, css);
   }
+
+  // The app ends a fade by clearing the transition, which Chrome still runs to
+  // its end, and in a page that isn't in front its clock may stand still
+  assert.equal(await drawnWith("", function(shape)
+  {
+    shape.style.opacity = "0";
+    getComputedStyle(shape).opacity;
+    shape.style.transition = "opacity 9s";
+    shape.style.opacity = "1";
+    getComputedStyle(shape).opacity;
+    shape.style.transition = "";
+    shape.style.opacity = "";
+  }), await drawnWith("", function(shape) { shape.setAttribute("style", ""); }), "a cell that is still fading in is read as it is at rest");
+
+  // One without an end is read at its start, whenever that is
+  const flow = "@keyframes flow { to { stroke-dashoffset: 90px; } } rect { animation: flow 1s linear infinite; }";
+
+  assert.equal(await drawnWith(flow, function() { document.getAnimations()[0].currentTime = 700; }), await drawnWith(flow), "an endless animation is read at its start");
 });

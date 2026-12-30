@@ -130,6 +130,26 @@ export function ready()
     return (text === "") ? "" : (a >>> 0).toString(16) + (b >>> 0).toString(16);
   }
 
+  // Computed styles are those of the moment. The app ends a fade by clearing its
+  // transition, which the browser still runs to the end, and the clock of a page
+  // that isn't in front may stand still: so all are read as they are at rest, and
+  // an animation without an end at its start.
+  function rest()
+  {
+    for (const animation of document.getAnimations?.() ?? [])
+    {
+      if (animation.effect?.getComputedTiming().endTime === Infinity)
+      {
+        animation.pause();
+        animation.currentTime = 0;
+      }
+      else
+      {
+        animation.finish();
+      }
+    }
+  }
+
   // How each cell is drawn: its box, the points of its line, its label, and
   // what paints the shape and the label. To the last digit, nothing is rounded.
   window.releaseCheckDrawn = function(graph)
@@ -138,6 +158,7 @@ export function ready()
     const drawn = [];
     const seen = new Map();
 
+    rest();
     graph.view.states.visit(function(key, state)
     {
       drawn.push([state.cell.id, box(state), (state.absolutePoints || []).map(function(p)

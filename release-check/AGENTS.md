@@ -46,7 +46,7 @@ What counts is every cell with its box, points, style, label, parent and order (
 
 There is no tolerance, not even a pixel: a line that moves a little here moves a lot in another diagram. A diagram that the last release can't generate or one side can't draw, an empty section and an option that does nothing fail the check too, and so does a server that gives up the routing or the layout it was asked for. Another page id alone doesn't count as something done.
 
-Both sides get the same files of draw.io, the same fonts (web fonts are blocked) and a slowed clock, since a time limit in `shared/route-choice.js` would otherwise decide by the load of the machine. In the viewer, frames come at a steady pace and `Math.random` gives each diagram the same numbers (`steadyFrames` in `lib/viewer.js`), and a chat is read only once its cells have faded in. When the same code still comes out differently, find what else depends on time or order; don't add a tolerance.
+Both sides get the same files of draw.io, the same fonts (web fonts are blocked) and a slowed clock, since a time limit in `shared/route-choice.js` would otherwise decide by the load of the machine. In the viewer, frames come at a steady pace and `Math.random` gives each diagram the same numbers (`steadyFrames` in `lib/viewer.js`), and a chat is read only once its cells have faded in, with every animation at its end, or at its start where it has none (`rest`). When the same code still comes out differently, find what else depends on time or order; don't add a tolerance.
 
 ## The set
 
