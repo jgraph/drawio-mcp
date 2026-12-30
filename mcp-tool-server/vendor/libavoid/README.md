@@ -79,7 +79,7 @@ LIBAVOID_PATH=<drawio-dev>/src/main/webapp/js/libavoid-js \
 ```
 
 The recorded diagrams are few, so also compare the core that is on the CDN now
-with the new one over the 1,299 diagrams of the fixed set, 579 of them real:
+with the new one over the 1,300 diagrams of the fixed set, 579 of them real:
 
 ```sh
 # in the repository's root, after npm ci in mcp-app-server/, with the whole git
@@ -100,8 +100,12 @@ Up to then the copy was the one `@drawio/mcp` 1.15.3 shipped, which routes a pag
 with more than 50 lines in another way (`maxUnifyingEdges`): where the CDN can't
 be reached, such a page now gets the routes that everybody else already got (17
 of the 1,299 differ, all draw.io templates and examples). That is for diagrams
-routed for the first time only. Files that were output stay as they are with
-either copy, also when they are routed again.
+routed for the first time only. In a file that was output, a line that runs
+through a shape stays by comparison with its new route
+(`shared/kept-routes.js`), and without the limit that is another one. So where
+such a line would move, `src/libavoid-pass.js` routes the page once more with
+this copy and without the limit, and the line stays if it does by either
+(`test/packaged-core.test.js`).
 
 The checks for numbers that aren't finite or are out of range are in
 `src/libavoid-pass.js`, the time limit in `src/libavoid-time-limit.js`, so that

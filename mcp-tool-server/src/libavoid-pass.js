@@ -39,6 +39,9 @@ import { loadCachedSource, ROUTING_CORE } from "./cdn-cache.js";
 
 let routingPromise = null;
 
+// The core in the package, once it is the one in use
+let packagedRouting = null;
+
 // Indirect eval runs in global scope, where the script's IIFE assigns
 // globalThis.AvoidRouting — the same effect as a side-effect import. Throws
 // on unusable source, so loadCoreSource never caches or returns one. The
@@ -81,7 +84,12 @@ function getRouting()
       // A script without import/export is valid ESM; import it for its
       // side effect and read the global.
       return import("../vendor/libavoid/libavoid-routing.js")
-        .then(function() { return globalThis.AvoidRouting; });
+        .then(function()
+        {
+          packagedRouting = globalThis.AvoidRouting;
+
+          return packagedRouting;
+        });
     });
   }
 
@@ -441,6 +449,36 @@ function routeGraph(graph, Routing, Avoid, shared)
 
   if (edges.every(function(e) { return kept[e.id]; })) return;
 
+  // The lines that stay beside these new routes. One that runs through a shape
+  // stays by comparison with its new route, and the core in the package had no
+  // limit of lines for its last step up to 1.15.5 (maxUnifyingEdges), so on a
+  // page above it that route was another one: there a line stays by either. The
+  // step can take long, so it runs only where a line would move, and never for
+  // draw.io's current core, which had the limit before.
+  function keptBeside(solve, routes)
+  {
+    var stays = shared.kept.keep(asDrawn.vertices, asDrawn.edges, routes);
+    var limit = Routing.maxUnifyingEdges;
+
+    if (Routing === packagedRouting && edges.length > limit &&
+      edges.some(function(e) { return e.line != null && !stays[e.id]; }))
+    {
+      Routing.maxUnifyingEdges = Infinity;
+
+      try
+      {
+        Object.assign(stays, shared.kept.keep(asDrawn.vertices, asDrawn.edges,
+          Routing.computeRoutes(Avoid, vertices, solve)));
+      }
+      finally
+      {
+        Routing.maxUnifyingEdges = limit;
+      }
+    }
+
+    return stays;
+  }
+
   // A page with an edge that was there before the rules below were made
   // (shared/edge-version.js) is routed once, as it always was.
   // With version 2 that goes for one that isn't routed (straight, loose) too.
@@ -521,7 +559,7 @@ function routeGraph(graph, Routing, Avoid, shared)
 
     // Before that the kept lines take the place of their routes, and the
     // others move off them
-    kept = shared.kept.keep(asDrawn.vertices, asDrawn.edges, routes);
+    kept = keptBeside(solve, routes);
     routes = shared.kept.apart(drawnAs.vertices, drawnAs.edges, routes, kept);
     routes = shared.endRoom.widenRoutes(drawnAs.vertices, drawnAs.edges, routes, second);
 
