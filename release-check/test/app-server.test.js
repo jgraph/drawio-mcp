@@ -65,7 +65,7 @@ function page(style)
 const DIAGRAMS = Array.from({ length: 12 }, function(_, i) { return i + 1; }).map(function(i) { return { name: "written:" + i, xml: page("a=1;n=" + i) }; }).concat([
   { name: "text:flowchart", source: { mermaid: "flowchart" } }, { name: "text:gantt", source: { mermaid: "gantt" } }]);
 
-async function verdictOf(t, change, { diagrams = DIAGRAMS, before = "return payload;" } = {})
+async function verdictOf(t, change, { diagrams = DIAGRAMS, before = "return payload;", converts = true, version = "1.16.3" } = {})
 {
   const root = mkdtempSync(join(tmpdir(), "release-check-test-"));
   const opened = [];
@@ -79,8 +79,15 @@ async function verdictOf(t, change, { diagrams = DIAGRAMS, before = "return payl
     mkdirSync(join(dir, "src"), { recursive: true });
     mkdirSync(join(root, name, "shared"));
     writeFileSync(join(root, name, "package.json"), '{ "type": "module" }');
-    writeFileSync(join(dir, "package.json"), '{ "type": "module" }');
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "@drawio/mcp-app", version: version, type: "module" }));
     writeFileSync(join(root, name, "shared/edge-version.js"), EDGE_VERSION);
+
+    if (converts)
+    {
+      mkdirSync(join(root, name, "shared/convert"));
+      writeFileSync(join(root, name, "shared/convert/index.js"), "");
+    }
+
     writeFileSync(join(dir, "src/index.js"), SERVER.replace("CONVERTED", function() { return JSON.stringify(page("converted=1")); }).replace("CHANGE", function() { return code; }));
 
     return dir;
@@ -117,7 +124,7 @@ function folder(t)
 
   t.after(function() { rmSync(root, { recursive: true, force: true }); });
 
-  for (const dir of ["app/src", "shared"])
+  for (const dir of ["app/src", "shared/convert"])
   {
     mkdirSync(join(root, dir), { recursive: true });
   }
@@ -125,6 +132,7 @@ function folder(t)
   writeFileSync(join(root, "app/package.json"), '{ "name": "@drawio/mcp-app", "version": "1.16.3", "type": "module" }');
   writeFileSync(join(root, "shared/package.json"), '{ "type": "module" }');
   writeFileSync(join(root, "shared/edge-version.js"), EDGE_VERSION);
+  writeFileSync(join(root, "shared/convert/index.js"), "");
 
   return root;
 }
@@ -487,17 +495,40 @@ test("a label that looks like edgeVersion is sent again as it is", async functio
   }
 });
 
-test("texts that no server converts are no section of their own, one that can't be converted fails", async function(t)
+// Every text is left to the viewer
+const LEFT = `return (args.mermaid != null) ? { mermaid: args.mermaid } : payload;`;
+const FROM_TEXT = "a result converted from text, sent again";
+
+test("texts are no section of their own where the last release has no converters", async function(t)
 {
-  // As with DRAWIO_CONVERT=off: every text is left to the viewer
-  const off = `return (args.mermaid != null) ? { mermaid: args.mermaid } : payload;`;
-  const verdict = await verdictOf(t, off, { before: off });
+  const verdict = await verdictOf(t, LEFT, { before: LEFT, converts: false, version: "1.10.0" });
 
   assert.deepEqual(failing(verdict), []);
-  assert.ok(!verdict.sections.some(function(s) { return s.title.includes("converted from text"); }));
+  assert.ok(!verdict.sections.some(function(s) { return s.title === FROM_TEXT; }));
   assert.ok(verdict.opened.some(function(job) { return job.name.startsWith("text:flowchart"); }), "the viewer still opens them");
+});
 
+test("a last release that can convert texts and converted none fails, as nothing was compared", async function(t)
+{
+  // As with DRAWIO_CONVERT=off, or when its converters give up on every text
+  const verdict = await verdictOf(t, LEFT, { before: LEFT });
+
+  assert.deepEqual(failing(verdict), [FROM_TEXT]);
+  assert.equal(verdict.passed, false);
+  assert.equal(verdict.sections.find(function(s) { return s.title === FROM_TEXT; }).problem, "nothing was compared");
+});
+
+test("a release with converters that lie elsewhere stops the check", async function(t)
+{
+  for (const version of ["1.11.0", "2.0.0", "next"])
+  {
+    await assert.rejects(verdictOf(t, LEFT, { before: LEFT, converts: false, version: version }), /does @drawio\/mcp-app .* convert texts\?/);
+  }
+});
+
+test("a text that the last release can't convert fails", async function(t)
+{
   const broken = `if (args.mermaid === "flowchart") { throw new Error("no conversion"); } return payload;`;
 
-  assert.ok(failing(await verdictOf(t, "return payload;", { before: broken })).includes("a result converted from text, sent again"));
+  assert.ok(failing(await verdictOf(t, "return payload;", { before: broken })).includes(FROM_TEXT));
 });
