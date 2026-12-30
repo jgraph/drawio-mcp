@@ -194,10 +194,17 @@ export async function toolServerSections(dirs, files, diagrams, workers, cache)
   const routed = await outputs(sides.before, jobsOf(drawn, { routing: "libavoid" }), workers);
   const elk = await outputs(sides.before, jobsOf(drawn, { postLayout: "elk" }), workers);
 
-  // Files that are routed again, with the core that routed them: draw.io's or the package's
+  // Files that are routed again: with the core that routed them, draw.io's or
+  // the package's, and those of draw.io's core with the package's, as for a
+  // user who is offline later
   async function again(what, jobs, output)
   {
-    const ways = [[sides, output, ""], [packaged, await outputs(packaged.before, jobs, workers), " with the core in the package"]];
+    const ways =
+    [
+      [sides, output, ""],
+      [packaged, output, " with the core in the package"],
+      [packaged, await outputs(packaged.before, jobs, workers), ", both times with the core in the package"]
+    ];
     const found = [];
 
     for (const [used, made, core] of ways)
