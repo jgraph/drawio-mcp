@@ -205,10 +205,10 @@ test("only the production job deploys to production, in the environment producti
 
   assert.match(production, /needs: \[check, staging\]\n {4}if: inputs\.production\n/);
   assert.match(production, /environment:\n {6}name: production\n/);
-  assert.match(production, /wrangler deploy --env ""\n/);
+  assert.match(production, /wrangler deploy --env "" --tag /);
   assert.match(readJob(DEPLOY, "staging"), /environment:\n {6}name: staging\n/);
   assert.match(readJob(DEPLOY, "staging"), /needs: check\n/);
-  assert.deepEqual(DEPLOY.match(/wrangler deploy .*/g), ["wrangler deploy --env staging", "wrangler deploy --env \"\""]);
+  assert.deepEqual(DEPLOY.match(/wrangler deploy .*/g), ["wrangler deploy --env staging", "wrangler deploy --env \"\" --tag \"run-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT\""]);
   assert.doesNotMatch(readJob(DEPLOY, "check"), /secrets\./);
 });
 
@@ -378,8 +378,7 @@ test("a production deploy that fails its smoke test is taken back", function()
   assert.equal(again.status, 0, again.output);
   assert.match(again.outputs, /^previous=old@100$/m);
 
-  assert.match(restore.text, new RegExp("if: failure\\(\\) && \\(steps\\.smoke\\.outcome == 'failure' \\|\\| " +
-    "\\(steps\\.deploy\\.outcome == 'failure' && steps\\.deploy\\.outputs\\.previous != ''\\)\\)\\n"));
+  assert.match(restore.text, /\n {8}if: failure\(\) && steps\.deploy\.outputs\.started == 'true' && \(steps\.smoke\.outcome == 'failure' \|\| steps\.deploy\.outcome == 'failure'\)\n/);
   assert.match(readStep(production, "Smoke test").text, /id: smoke\n/);
 
   function takeBack(active, previous, id)
@@ -407,12 +406,13 @@ test("a production deploy that fails its smoke test is taken back", function()
   assert.doesNotMatch(other.calls, /rollback/);
 
   // nothing to go back to
-  for (const [active, previous, id] of [[["new"], ""], [["new"], "new@100"]])
+  for (const [previous, said] of [["", /::error::Production failed its smoke test, live as version new: there was none before it to go back to/],
+    ["new@100", /::error::.*by hand/]])
   {
-    const result = takeBack(active, previous, id);
+    const result = takeBack(["new"], previous);
 
     assert.notEqual(result.status, 0);
-    assert.match(result.output, /::error::.*by hand/);
+    assert.match(result.output, said);
     assert.doesNotMatch(result.calls, /rollback/);
   }
 
@@ -428,80 +428,95 @@ test("a production deploy that fails its smoke test is taken back", function()
   }
 });
 
-test("a production deploy that fails with its version live already is taken back", function()
+// The step that takes a deploy back whose command failed, with a wrangler that
+// says what `live` has for each time it is asked (the last one from then on):
+// version ids with their shares, or null where it has no answer; `tags` are
+// those Cloudflare has for a version, in the same way
+function takeBackFailedDeploy(live, previous, tags, env)
 {
-  const production = readJob(DEPLOY, "production");
-  const deploy = readStep(production, "Deploy to production");
-  const restore = readStep(production, "Restore the previous version");
-
-  // wrangler as it is when the routes fail: the version is live, no word of it;
-  // `unread`: how many times it can't say what is live before it can
-  function npx(active, unread)
+  function pick(answers, count)
   {
-    return "echo \"$*\" >> \"$RUNNER_TEMP/calls\"\n" +
-      "[ \"$(grep -c 'deployments status' \"$RUNNER_TEMP/calls\")\" -gt " + (unread || 0) + " ] || exit 1\n" +
-      "case \"$*\" in\n" +
-      "  *'deployments status'*) " + ((active == null) ? "exit 1" : "echo '" + JSON.stringify({ versions: active.map(function(id)
-      {
-        return { version_id: id, percentage: 100 / active.length };
-      }) }) + "'") + ";;\n" +
-      "  *'wrangler deploy '*) echo '{\"type\":\"command-failed\"}' > \"$WRANGLER_OUTPUT_FILE_PATH\"; exit 1;;\n" +
-      "esac";
+    return "n=$(grep -c '" + count + "' \"$RUNNER_TEMP/calls\"); case $n in\n" + answers.map(function(answer, i)
+    {
+      return ((i === answers.length - 1) ? "*" : i + 1) + ") " + ((answer == null) ? "exit 1" : (typeof answer === "string") ? "echo '" + answer + "' >&2; exit 1" :
+        "echo '" + JSON.stringify(answer) + "'") + ";;\n";
+    }).join("") + "esac";
   }
 
-  const failed = runScript(deploy.script, { npx: npx(["old"]) }, { CLOUDFLARE_API_TOKEN: "t", CLOUDFLARE_ACCOUNT_ID: "a" });
+  const deployments = live.map(function(versions)
+  {
+    return (!Array.isArray(versions)) ? versions : { versions: versions.map(function(v)
+    {
+      return { version_id: v.split("@")[0], percentage: Number(v.split("@")[1] ?? 100) };
+    }) };
+  });
+  const versions = tags.map(function(tag) { return (tag == null) ? null : { id: "new", annotations: (tag === "") ? undefined : { "workers/tag": tag } }; });
+  const npx = "echo \"$*\" >> \"$RUNNER_TEMP/calls\"\n" +
+    "case \"$*\" in\n" +
+    "  *'deployments status'*) " + pick(deployments, "deployments status") + ";;\n" +
+    "  *'versions view new '*) " + pick(versions, "versions view") + ";;\n" +
+    "esac";
+  // The public endpoint has no answer: the failed version is broken
+  const node = "case \"$*\" in\n" +
+    "  *smoke-app-server.mjs*) echo \"node $*\" >> \"$RUNNER_TEMP/calls\"; exit 1;;\n" +
+    "  *) exec '" + process.execPath + "' \"$@\";;\n" +
+    "esac";
+
+  return runScript(readStep(readJob(DEPLOY, "production"), "Restore the previous version").script, { npx: npx, node: node, sleep: "" },
+    Object.assign({ DEPLOY: "failure", PREVIOUS: previous, DEPLOYED: "", GITHUB_SHA: COMMIT, GITHUB_RUN_ID: "77", GITHUB_RUN_ATTEMPT: "2",
+      PRODUCTION_URL: "https://example.com/mcp", CLOUDFLARE_API_TOKEN: "t", CLOUDFLARE_ACCOUNT_ID: "a" }, env));
+}
+
+const OURS = "run-77-2";
+
+test("a production deploy that fails with its version live already is taken back, also one that doesn't answer", function()
+{
+  const deploy = readStep(readJob(DEPLOY, "production"), "Deploy to production");
+
+  // wrangler as it is when the routes fail: the version is live, no word of it
+  const failed = runScript(deploy.script, { npx: "echo \"$*\" >> \"$RUNNER_TEMP/calls\"\n" +
+    "case \"$*\" in\n" +
+    "  *'deployments status'*) echo '" + JSON.stringify({ versions: [{ version_id: "old", percentage: 100 }] }) + "';;\n" +
+    "  *'wrangler deploy '*) echo '{\"type\":\"command-failed\"}' > \"$WRANGLER_OUTPUT_FILE_PATH\"; exit 1;;\n" +
+    "esac" }, { CLOUDFLARE_API_TOKEN: "t", CLOUDFLARE_ACCOUNT_ID: "a", GITHUB_RUN_ID: "77", GITHUB_RUN_ATTEMPT: "2" });
 
   assert.notEqual(failed.status, 0);
   assert.match(failed.outputs, /^previous=old@100$/m);
   assert.doesNotMatch(failed.outputs, /^deployed=/m);
 
-  // `builds`: what production says it is, asked again and again
-  function takeBack(active, previous, builds, unread)
+  // Cloudflare keeps the run with the version
+  assert.match(failed.calls, new RegExp("wrangler deploy --env {2}--tag " + OURS + "( |\\n)"));
+
+  // at once, and where Cloudflare doesn't answer at first
+  for (const tags of [[OURS], [null, null, OURS]])
   {
-    const node = "case \"$*\" in\n" +
-      "  *smoke-app-server.mjs*) echo \"node $*\" >> \"$RUNNER_TEMP/calls\"\n" +
-      "    n=$(grep -c smoke-app-server \"$RUNNER_TEMP/calls\"); set -- " + builds.join(" ") + "\n" +
-      "    [ \"$n\" -le \"$#\" ] || n=$#; [ \"$n\" = 0 ] || echo \"${!n}\";;\n" +
-      "  *) exec '" + process.execPath + "' \"$@\";;\n" +
-      "esac";
-
-    return runScript(restore.script, { npx: npx(active, unread), node: node, sleep: "" }, { DEPLOY: "failure", PREVIOUS: previous, DEPLOYED: "",
-      GITHUB_SHA: COMMIT, PRODUCTION_URL: "https://example.com/mcp", CLOUDFLARE_API_TOKEN: "t", CLOUDFLARE_ACCOUNT_ID: "a" });
-  }
-
-  const ours = "0123456@2026-01-01T00:00:00.000Z";
-  const other = "89abcde@2026-01-01T00:00:00.000Z";
-
-  // at once, and where the old build answers for a while
-  for (const builds of [[ours], [other, other, ours]])
-  {
-    const back = takeBack(["new"], "old@100", builds);
+    const back = takeBackFailedDeploy([["new"]], "old@100", tags);
 
     assert.equal(back.status, 0, back.output);
-    assert.match(back.calls, /smoke-app-server\.mjs https:\/\/example\.com\/mcp --worker-version new --build/);
     assert.match(back.calls, /wrangler rollback old --env {2}--yes --message 0123456 failed its deploy/);
     assert.match(back.summary, /new failed its deploy/);
+    assert.doesNotMatch(back.calls, /smoke-app-server/);
   }
 
-  const split = takeBack(["new"], "old@90 older@10", [ours]);
+  const split = takeBackFailedDeploy([["new"]], "old@90 older@10", [OURS]);
 
   assert.equal(split.status, 0, split.output);
   assert.match(split.calls, /wrangler versions deploy old@90 older@10 --env {2}--yes/);
 
   // it failed before its version was live
-  for (const [active, previous] of [[["old"], "old@100"], [["old", "older"], "old@90 older@10"], [["older"], "old@90 older@10"]])
+  for (const [active, previous] of [[["old"], "old@100"], [["old@50", "older@50"], "old@90 older@10"], [["older"], "old@90 older@10"]])
   {
-    const result = takeBack(active, previous, [other]);
+    const result = takeBackFailedDeploy([active], previous, [OURS]);
 
     assert.equal(result.status, 0, result.output);
     assert.match(result.output, /::notice::.*nothing to restore/);
-    assert.doesNotMatch(result.calls, /rollback|versions deploy|smoke-app-server/);
+    assert.doesNotMatch(result.calls, /rollback|versions deploy|versions view/);
   }
 
-  // somebody else's version, one that can't be told, or no answer from wrangler
-  for (const [active, builds] of [[["new"], [other]], [["new"], ["unknown@x"]], [["new"], ["0123456-dirty@x"]], [["new"], []], [null, [ours]]])
+  // somebody else's version, another run's or attempt's, one that can't be told, or no answer from wrangler
+  for (const [active, tags] of [[["new"], [""]], [["new"], ["run-76-1"]], [["new"], ["run-77-1"]], [["new"], ["run-77-22"]], [["new"], [null]], [null, [OURS]]])
   {
-    const result = takeBack(active, "old@100", builds);
+    const result = takeBackFailedDeploy([active], "old@100", tags);
 
     assert.notEqual(result.status, 0, result.output);
     assert.match(result.output, /::error::Production failed its deploy, live version unknown: check it before any rollback\..* Live before this run: old@100\./);
@@ -513,13 +528,74 @@ test("a production deploy that fails with its version live already is taken back
   // wrangler has no answer at first: nothing went live, or this run's version did
   for (const [active, rolledBack] of [["old", false], ["new", true]])
   {
-    const result = takeBack([active], "old@100", [ours], 4);
+    const result = takeBackFailedDeploy([null, null, null, null, [active]], "old@100", [OURS]);
 
     assert.equal(result.status, 0, result.output);
-    assert.equal(result.calls.match(/deployments status/g).length, 5);
     assert.equal(/wrangler rollback old /.test(result.calls), rolledBack, result.calls);
     assert.equal(/::notice::.*nothing to restore/.test(result.output), !rolledBack, result.output);
   }
+});
+
+test("what went live while the step looked is not replaced by the version before", function()
+{
+  for (const env of [{}, { DEPLOY: "success", DEPLOYED: "new" }])
+  {
+    for (const later of [["newer"], ["new@50", "newer@50"]])
+    {
+      const result = takeBackFailedDeploy([["new"], later], "old@100", [OURS], env);
+
+      assert.equal(result.status, 0, result.output);
+      assert.match(result.output, /::notice::Production serves new.*nothing to restore/);
+      assert.doesNotMatch(result.calls, /wrangler rollback|versions deploy/);
+    }
+
+    const unread = takeBackFailedDeploy([["new"], null], "old@100", [OURS], env);
+
+    assert.notEqual(unread.status, 0, unread.output);
+    assert.match(unread.output, /::error::.*live version unknown: check it before any rollback/);
+    assert.doesNotMatch(unread.calls, /wrangler rollback|versions deploy/);
+  }
+});
+
+test("a first production deploy that fails says what is live", function()
+{
+  const deploy = readStep(readJob(DEPLOY, "production"), "Deploy to production");
+  const secrets = { CLOUDFLARE_API_TOKEN: "t", CLOUDFLARE_ACCOUNT_ID: "a" };
+  const npx = function(status)
+  {
+    return { sleep: "", npx: "case \"$*\" in *'deployments status'*) " + status + ";; esac; exit 1" };
+  };
+
+  // the step runs once wrangler was asked to deploy, whatever was live before
+  const first = runScript(deploy.script, npx("echo 'The Worker drawio-mcp-app has no deployments.'"), secrets);
+
+  assert.notEqual(first.status, 0);
+  assert.match(first.outputs, /^previous=$/m);
+  assert.match(first.outputs, /^started=true$/m);
+  assert.doesNotMatch(runScript(deploy.script, npx("echo 'fetch failed'"), secrets).outputs, /started/);
+
+  const live = takeBackFailedDeploy([["new"]], "", [OURS]);
+
+  assert.notEqual(live.status, 0);
+  assert.match(live.output, /::error::Production failed its deploy, live as version new: there was none before it to go back to/);
+
+  const none = takeBackFailedDeploy(["This Worker does not exist on your account. [code: 10007]"], "", [OURS]);
+
+  assert.equal(none.status, 0, none.output);
+  assert.match(none.output, /::notice::.*nothing is live, as before/);
+
+  for (const result of [live, none, takeBackFailedDeploy([null], "", [OURS]), takeBackFailedDeploy([["new"]], "", [""])])
+  {
+    assert.doesNotMatch(result.calls, /wrangler rollback|versions deploy/);
+  }
+});
+
+test("the workflow says how to go back by hand, to one version and to a split", function()
+{
+  const header = DEPLOY.slice(0, DEPLOY.indexOf("\non:\n")).replace(/\n# ?/g, " ");
+
+  assert.match(header, /npx wrangler rollback <version> --env ""/);
+  assert.match(header, /npx wrangler versions deploy <version>@<percent> <version>@<percent> --env ""/);
 });
 
 test("nothing is deployed to production with a token that can't read the routes", function()
@@ -528,7 +604,7 @@ test("nothing is deployed to production with a token that can't read the routes"
   const check = readStep(production, "Check that the token can read the routes");
   const zones = { success: true, result: [{ id: "z1", name: "draw.io" }] };
   const routes = { success: true, result: [{ id: "r1", pattern: "mcp.draw.io/mcp*", script: "drawio-mcp-app" }] };
-  const refused = { success: false, errors: [{ code: 10000, message: "Authentication error" }], result: null };
+  const refused = [403, { success: false, errors: [{ code: 10000, message: "Authentication error" }], result: null }];
 
   // before the deploy, and about the zone the routes are in
   assert.ok(production.indexOf("- name: Check that the token can read the routes\n") < production.indexOf("- name: Deploy to production\n"));
@@ -538,13 +614,23 @@ test("nothing is deployed to production with a token that can't read the routes"
 
   function ask(zones, routes, env)
   {
+    // As curl: with -o the body goes to that file, which each retry starts
+    // anew, and without it one body after the other to its output. An answer
+    // is the body, [status, body], or a list of those with a retry after each.
     function answer(value)
     {
-      return (value == null) ? "exit 28" : "echo '" + ((typeof value === "string") ? value : JSON.stringify(value)) + "'";
+      const tries = (value?.tries ?? [value]).map(function(one) { return Array.isArray(one) ? one : [200, one]; });
+
+      return tries.map(function([status, body])
+      {
+        return (body == null) ? "exit 28" : "if [ -n \"$out\" ]; then : > \"$out\"; fi; echo '" + ((typeof body === "string") ? body : JSON.stringify(body)) +
+          "' >> \"${out:-/dev/stdout}\"; status=" + status;
+      }).join("; ") + "; case \"$*\" in *'%{http_code}'*) printf %s \"$status\";; esac";
     }
 
     return runScript(check.script, { curl: "echo \"$*\" >> \"$RUNNER_TEMP/calls\"\n" +
       "[ \"$(cat)\" = 'Authorization: Bearer secret-token' ] || exit 1\n" +
+      "out=''; before=''; for arg in \"$@\"; do [ \"$before\" != -o ] || out=\"$arg\"; before=\"$arg\"; done\n" +
       "case \"$*\" in\n" +
       "  *'/client/v4/zones?name=draw.io&account.id=a1') " + answer(zones) + ";;\n" +
       "  *'/client/v4/zones/z1/workers/routes') " + answer(routes) + ";;\n" +
@@ -563,7 +649,7 @@ test("nothing is deployed to production with a token that can't read the routes"
   assert.doesNotMatch(passed.calls, /-X|--request|--data|--json|-d |-T|--upload-file/);
 
   // Cloudflare lists no zone for a token without the right, or refuses it
-  for (const answer of [{ success: true, result: [] }, refused, "<html>", null])
+  for (const answer of [{ success: true, result: [] }, refused])
   {
     const result = ask(answer, routes);
 
@@ -572,14 +658,32 @@ test("nothing is deployed to production with a token that can't read the routes"
     assert.doesNotMatch(result.calls, /workers\/routes/);
   }
 
-  for (const answer of [refused, "<html>", null])
-  {
-    const result = ask(zones, answer);
+  const unread = ask(zones, refused);
 
-    assert.equal(result.status, 1, result.output);
-    assert.match(result.output, /::error::.*can't read the routes.*neither Zone > Workers Routes > Read nor Write.*deploy needs Write/);
-    assert.doesNotMatch(result.output, /not checked here/);
+  assert.equal(unread.status, 1, unread.output);
+  assert.match(unread.output, /::error::.*can't read the routes.*neither Zone > Workers Routes > Read nor Write.*deploy needs Write/);
+  assert.match(unread.output, /Authentication error/);
+  assert.doesNotMatch(unread.output, /not checked here/);
+
+  // no answer, or none about the token: that says nothing about its rights
+  const down = { success: false, errors: [{ code: 10001, message: "Service unavailable" }], result: null };
+
+  for (const answer of [null, "<html>", "", "null", { success: true, result: null }, [503, down], [429, down], [502, "<html>"]])
+  {
+    for (const result of [ask(answer, routes), ask(zones, answer)])
+    {
+      assert.equal(result.status, 1, result.output);
+      assert.match(result.output, /::error::Cloudflare could not be asked .*Nothing was deployed\. Run this workflow again\./);
+      assert.doesNotMatch(result.output, /it needs Zone|neither Zone|not checked here/);
+    }
   }
+
+  // one that curl asks again is read by its last answer
+  const retried = ask({ tries: [[503, down], zones] }, { tries: [[502, "<html>"], routes] });
+
+  assert.equal(retried.status, 0, retried.output);
+  assert.match(retried.output, /^Routes on draw\.io: 1$/m);
+  assert.doesNotMatch(retried.calls + retried.output, /secret-token/);
 
   for (const env of [{ CLOUDFLARE_API_TOKEN: "" }, { CLOUDFLARE_ACCOUNT_ID: "" }])
   {
