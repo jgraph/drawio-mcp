@@ -716,7 +716,8 @@ test("nothing is deployed to production with a token that can't read the routes"
   assert.match(ask(zones, forbidden).output, /::error::.*neither Zone/);
 
   // an error about something else is told as what it is
-  for (const [status, code, message] of [[400, 7003, "Could not route to the zone"], [404, 1001, "zone\n::warning::gone"], [422, 1004, "50% invalid"]])
+  for (const [status, code, message] of [[400, 7003, "Could not route to the zone"], [404, 1001, "zone\n::warning::gone"], [422, 1004, "50% invalid"],
+    [400, 1004, "50%0A::warning::gone"]])
   {
     const other = [status, { success: false, errors: [{ code: code, message: message }], result: null }];
 
@@ -724,6 +725,13 @@ test("nothing is deployed to production with a token that can't read the routes"
     {
       assert.equal(result.status, 1, result.output);
       assert.match(result.output, new RegExp("^::error::Cloudflare refused .*Nothing was deployed.*" + status + ".*" + code + ".*" + message.slice(-4), "m"));
+
+      // GitHub decodes %0A and the like in a message, so its own % is escaped
+      if (message.includes("%"))
+      {
+        assert.ok(result.output.includes(message.replaceAll("%", "%25")), result.output);
+      }
+
       assert.doesNotMatch(result.output, /it needs Zone|neither Zone|not checked here|Run this workflow again|^::warning/m);
     }
   }
