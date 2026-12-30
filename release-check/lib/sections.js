@@ -17,6 +17,8 @@ import { kindOf } from "./diagrams.js";
 
 // The first releases that know edgeVersion
 const FIRST_MARKED = new Map([["@drawio/mcp", [1, 15, 5]], ["@drawio/mcp-app", [1, 16, 3]]]);
+// The first release whose server converts texts
+const FIRST_CONVERTING = new Map([["@drawio/mcp-app", [1, 11, 0]]]);
 const CHAT_EVERY = 20;
 const CHATS_MORE = 40;
 const CHAT_QUIET = 500;
@@ -100,6 +102,28 @@ export function withEdgeVersion(xml, number)
 }
 
 /**
+ * Throws unless the version of a release that lacks a file is from before the
+ * first one that has it, so that a file that only moved is noticed.
+ *
+ * @param {Map<string, number[]>} firsts - the first version of each package
+ * @param {string} about - the package.json of the release
+ * @param {string} missing - the file it doesn't have
+ * @param {function(string): string} question - what is unknown then, of "<name> <version>"
+ */
+function requireBefore(firsts, about, missing, question)
+{
+  const { name, version } = JSON.parse(readFileSync(about, "utf-8"));
+  const first = firsts.get(name);
+  const parts = /^(\d+)\.(\d+)\.(\d+)$/.exec(version ?? "")?.slice(1).map(Number);
+  const at = parts?.findIndex(function(part, i) { return part !== first?.[i]; });
+
+  if (first == null || parts == null || at < 0 || parts[at] > first[at])
+  {
+    throw new Error("no " + missing + ": " + question(name + " " + version));
+  }
+}
+
+/**
  * The numbers of edgeVersion a release knows.
  *
  * @param {string} file - its edge-version.js
@@ -109,15 +133,7 @@ export async function edgeVersionsOf(file, about)
 {
   if (!existsSync(file))
   {
-    const { name, version } = JSON.parse(readFileSync(about, "utf-8"));
-    const first = FIRST_MARKED.get(name);
-    const parts = /^(\d+)\.(\d+)\.(\d+)$/.exec(version ?? "")?.slice(1).map(Number);
-    const at = parts?.findIndex(function(part, i) { return part !== first?.[i]; });
-
-    if (first == null || parts == null || at < 0 || parts[at] > first[at])
-    {
-      throw new Error("no " + file + ": which numbers of edgeVersion does " + name + " " + version + " know?");
-    }
+    requireBefore(FIRST_MARKED, about, file, function(release) { return "which numbers of edgeVersion does " + release + " know?"; });
 
     return [];
   }
@@ -380,6 +396,25 @@ async function openChats(viewers, jobs, jobsAfter, workers)
   return shown;
 }
 
+/**
+ * Whether the server of a release can convert texts: by its code, never by what
+ * came out, so that a release that converted none by mistake is noticed.
+ *
+ * @param {string} file - its shared/convert/index.js
+ * @param {string} about - its package.json: only a release from before the first converters has no such file
+ */
+function convertsTexts(file, about)
+{
+  if (!existsSync(file))
+  {
+    requireBefore(FIRST_CONVERTING, about, file, function(release) { return "does " + release + " convert texts?"; });
+
+    return false;
+  }
+
+  return true;
+}
+
 // Of the results of a text, those the server converted. The others hold the
 // text, which the viewer converts, so there is no XML to send again.
 function converted(output)
@@ -444,11 +479,12 @@ export async function appServerSections(root, dirs, diagrams, workers, start = s
   {
     return { title: title + ", sent again", ...await both(servers, madeOf(output, xmlOfResult, { options: {} }), workers), compare: comparePayloads };
   };
-  // None where the last release leaves every text to the viewer. One it failed to convert is among them.
-  const fromText = converted(text);
+  // Left out only where the last release has no converters. One that has them and converted nothing fails as empty.
+  const fromText = convertsTexts(join(dirs.before, "../shared/convert/index.js"), join(dirs.before, "package.json")) ?
+    [["a result converted from text", converted(text)]] : [];
 
   for (const [title, output] of [["a result", plain], ["a routed result", routed], ["a result laid out with ELK", elk],
-    ...((fromText.names.length > 0) ? [["a result converted from text", fromText]] : []),
+    ...fromText,
     ...marks.map(function(marked, i) { return ["a result drawn with edgeVersion=" + (i + 1), marked]; })])
   {
     resent.push(await sendAgain(title, output, sentXml));
