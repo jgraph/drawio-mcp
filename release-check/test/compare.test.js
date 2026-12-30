@@ -96,6 +96,18 @@ test("of a line that is drawn anew only the route may differ", function()
   assert.deepEqual(whatOf(XML, styled(before, "exitX=1;exitY=0.5;"), before), [], "a point that only the last release chose");
   assert.deepEqual(whatOf(open(6), open(7), open(8)), ["line e"], "an end at no shape");
 
+  // An end that is at no shape any more, or at one that isn't there, is drawn at its point
+  const gone = XML.replace('target="b"', 'target="gone"');
+  const at = function(xml, x) { return xml.replace('x="200" y="30"', 'x="210" y="30"').replace("</Array>", '</Array><mxPoint x="' + x + '" y="9" as="targetPoint"/>'); };
+
+  for (const [given, end] of [[gone, ""], [gone, ' target="gone"'], [XML, ""]])
+  {
+    const made = given.replace(/ target="\w+"/, end);
+
+    assert.deepEqual(whatOf(given, at(made, 7), at(made, 8)), ["line e"], "an end at no shape in what was made");
+    assert.deepEqual(whatOf(given, at(made, 7), at(made, 7).replace('x="210"', 'x="220"')), [], "and another route to the same point");
+  }
+
   // A name after a key, where the order counts
   assert.deepEqual(whatAnew(styled(before, "jettySize=30;named;"), styled(before, "jettySize=auto;named;")), []);
   assert.deepEqual(whatAnew(styled(before, "named;jettySize=30;a=1;"), styled(before, "a=1;named;")), ["style e"]);
@@ -111,6 +123,9 @@ test("the order of a style decides nothing where only an entry of the route stoo
   assert.deepEqual(whatAnew(style(before, "named;jettySize=30;a=1;"), style(before, "jettySize=30;named;a=1;")), []);
   assert.deepEqual(whatAnew(style(before, "named;b=1;a=1;"), style(before, "jettySize=30;named;a=1;b=1;")), []);
   assert.deepEqual(whatAnew(style(before, "named;a=1;"), style(before, ";jettySize=30;named;a=1;")), ["style e"], "without the default style");
+  // A stylesheet can have a style by the name of a key: written over the keys before it, as any name
+  assert.deepEqual(whatAnew(style(before, "strokeColor=red;jettySize;"), style(before, "jettySize;strokeColor=red;")), ["style e"]);
+  assert.deepEqual(whatAnew(style(before, "strokeColor=red;exitX;"), style(before, "exitX;strokeColor=red;")), ["style e"]);
   assert.deepEqual(whatAnew(style(before, ""), style(before, ";")), ["style e"], "without the default style, and nothing else");
   assert.deepEqual(whatAnew(style(before, ";"), style(before, ";jettySize=30;")), []);
 });

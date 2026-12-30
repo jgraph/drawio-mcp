@@ -460,18 +460,29 @@ function isRoute(key, line)
 /**
  * The facts of a line without its route, as isRoute has it for `line`: the one
  * that was given. The order of its style is a fact of what is left only: an
- * entry of the route that stood before a name decided nothing else.
+ * entry of the route that stood before a name decided nothing else. The point
+ * of an end is drawn where that end is at no shape of the page, whatever it was
+ * at in the XML that was given, so it is no route there.
+ *
+ * @param {Map<string, string>} facts
+ * @param {Map<string, string>} line - its facts as it was given
+ * @param {Map<string, Map<string, string>>} cells - the cells of the page that `facts` is from
  */
-function withoutRoute(facts, line)
+function withoutRoute(facts, line, cells)
 {
-  const rest = new Map(Array.from(facts).filter(function([key]) { return !isRoute(key, line); }));
+  const loose = ["source", "target"].filter(function(end) { return !cells.has(facts.get(end)); });
+  const rest = new Map(Array.from(facts).filter(function([key])
+  {
+    return !isRoute(key, line) || loose.some(function(end) { return (key + " ").startsWith("geometry " + end + "Point "); });
+  }));
 
   if (rest.has("style as written"))
   {
     const written = rest.get("style as written");
     const entries = written.split(";").filter(function(entry)
     {
-      return !isRoute("style " + entry.split("=")[0].trim(), line);
+      // Only a key: a name can be the same word, as a style of the stylesheet
+      return entry.trim().indexOf("=") <= 0 || !isRoute("style " + entry.split("=")[0].trim(), line);
     });
 
     // Empty: a style of semicolons only, which has no default style either
@@ -584,7 +595,7 @@ export function compareXml(before, after, anew = new Map())
 
       if (given != null)
       {
-        [from, to] = [withoutRoute(from, given), withoutRoute(to, given)];
+        [from, to] = [withoutRoute(from, given, a[i].cells), withoutRoute(to, given, b[i].cells)];
       }
 
       const keys = differing(from, to);
