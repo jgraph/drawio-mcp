@@ -305,8 +305,11 @@ jobs:
           # ask <path> <what to print of its result, a list>; the token goes in
           # by stdin, as arguments show in the list of processes. The answer goes
           # to a file, which curl starts anew when it asks again. Fails with 1
-          # where Cloudflare refuses, with 2 where it gave no answer about the
-          # token: no connection, a limit, an error of its own.
+          # where the token lacks the right (403), with 4 where Cloudflare doesn't
+          # accept the token at all (401, or one of its codes for that with 400 or
+          # 403; 9109 stands for both, told apart by its message), with 3 where it
+          # refuses the question for another reason, with 2 where it gave no answer
+          # about any of this: no connection, a limit, an error of its own.
           ask() {
             local body="$RUNNER_TEMP/cloudflare-answer" status
 
@@ -318,8 +321,14 @@ jobs:
               try { answer = JSON.parse(fs.readFileSync(file, "utf8")); } catch (e) {}
               const { success, errors, result } = answer ?? {};
               if (status !== "200" || success !== true || !Array.isArray(result)) {
-                console.error("Cloudflare answers " + status + ": " + JSON.stringify(errors ?? "nothing that can be read"));
-                process.exit((success === false && /^4/.test(status) && !/^4(08|29)$/.test(status)) ? 1 : 2);
+                const told = "Cloudflare answers " + status + ": " + JSON.stringify(errors ?? "nothing that can be read");
+                const has = (codes) => Array.isArray(errors) && errors.some((e) => codes.includes(e?.code) &&
+                  !(e.code === 9109 && /^unauthorized to access/i.test(e.message)));
+                console.error(told);
+                fs.writeFileSync(file + "-told", told.replaceAll("%", "%25"));
+                if (success !== false || !/^4/.test(status) || /^4(08|29)$/.test(status)) process.exit(2);
+                if (status === "401" || (/^40[03]$/.test(status) && has([6003, 9106, 9109])) || (status === "400" && has([10000]))) process.exit(4);
+                process.exit((status === "403") ? 1 : 3);
               }
               console.log('"$2"');' "$body" "$status"
           }
@@ -328,6 +337,10 @@ jobs:
           refused() {
             if [ "$failed" = 2 ]; then
               echo "::error::Cloudflare could not be asked what the token of the environment 'production' can read, which says nothing about its rights. Nothing was deployed. Run this workflow again."
+            elif [ "$failed" = 3 ]; then
+              echo "::error::Cloudflare refused to say what the token of the environment 'production' can read, for another reason than its rights. Nothing was deployed. $(cat "$RUNNER_TEMP/cloudflare-answer-told")"
+            elif [ "$failed" = 4 ]; then
+              echo "::error::Cloudflare does not accept the token of the environment 'production', which says nothing about its rights: check the secret CLOUDFLARE_API_TOKEN there, and that its token is complete, active, not expired and not limited to other IP addresses. Nothing was deployed. $(cat "$RUNNER_TEMP/cloudflare-answer-told")"
             else
               echo "::error::The token of the environment 'production' $1 Nothing was deployed."
             fi
