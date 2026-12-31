@@ -5,6 +5,7 @@
 - Newly drawn edges are marked `edgeVersion=2`: where a line turns back at its shape and the line next to it can't make way, its lane still runs out as far as it can, and it keeps clear of straight lines without an edge style. A labeled edge of a single point no longer keeps the other lines from the better of two routings. Existing diagrams, with or without `edgeVersion=1`, keep their lines ([#225](https://github.com/jgraph/drawio-mcp/pull/225)).
 - `edgeVersion` is also read where it is written with character references, and no longer from cells in comments or CDATA sections ([#225](https://github.com/jgraph/drawio-mcp/pull/225)).
 - PlantUML: a title may start with an arrow and a colon (`title -x : draft`) ([#225](https://github.com/jgraph/drawio-mcp/pull/225)).
+- The XML reference describes `pinX` and `pinY`, which set how a shape follows its container when that is resized ([#235](https://github.com/jgraph/drawio-mcp/pull/235)).
 - The MCP Registry entry (`io.draw/mcp`) lists the tool server `@drawio/mcp` 1.15.6.
 
 ## @drawio/mcp 1.15.6 (31 December 2026)
@@ -13,6 +14,7 @@
 - `routing: "libavoid"` without access to draw.io's CDN routes new pages with more than 50 lines much faster, with the same routes as with the CDN. Lines that were routed before stay where they are ([#238](https://github.com/jgraph/drawio-mcp/pull/238), [#244](https://github.com/jgraph/drawio-mcp/pull/244)).
 - `edgeVersion` is also read where it is written with character references, and no longer from cells in comments or CDATA sections ([#225](https://github.com/jgraph/drawio-mcp/pull/225)).
 - A compressed page that is cut off is named as such with pako 2.2 too ([#233](https://github.com/jgraph/drawio-mcp/pull/233)).
+- The XML reference describes `pinX` and `pinY`, which set how a shape follows its container when that is resized ([#235](https://github.com/jgraph/drawio-mcp/pull/235)).
 
 ## MCP App Server 1.16.3 (28 December 2026)
 
