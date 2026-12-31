@@ -76,7 +76,7 @@ async function opened(content)
 // Edges as a model writes them today
 function marked(xml)
 {
-  return xml.replace(/edgeStyle=orthogonalEdgeStyle;/g, "edgeStyle=orthogonalEdgeStyle;edgeVersion=3;");
+  return xml.replace(/edgeStyle=orthogonalEdgeStyle;/g, "edgeStyle=orthogonalEdgeStyle;edgeVersion=v3;");
 }
 
 SAVED.forEach(function(d)
@@ -120,7 +120,7 @@ test("the same diagrams drawn today get room for their labels", async function()
 test("a new edge on a saved page leaves the page as it is", async function()
 {
   const d = SAVED[0];
-  const edge = '<mxCell id="new" value="' + LONG + '" style="edgeStyle=orthogonalEdgeStyle;html=1;edgeVersion=3;" edge="1" ' +
+  const edge = '<mxCell id="new" value="' + LONG + '" style="edgeStyle=orthogonalEdgeStyle;html=1;edgeVersion=v3;" edge="1" ' +
     'parent="1" source="b" target="c"><mxGeometry relative="1" as="geometry"/></mxCell>';
   const after = geometries(await saved(d.xml.replace("</root>", edge + "</root>")));
 

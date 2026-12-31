@@ -9,7 +9,7 @@ import { drawn } from "./fixtures/drawn.js";
 // draw.io's own `jettySize` puts a line further out where it turns back at its
 // shape. Where it can do the job, it is all the servers write (the first
 // test); the other tests hold the places where it can't, so that the room there
-// comes from moved waypoints and routes and is asked for with edgeVersion=3.
+// comes from moved waypoints and routes and is asked for with edgeVersion=v3.
 // draw.io's own router is measured in mcp-app-server/test/jetty-size-browser.test.js.
 
 const versions = createEdgeVersions();
@@ -65,10 +65,10 @@ async function routed(style, points, others)
 
 test("a loop from fixed points gets draw.io's own jettySize and nothing else", async function()
 {
-  const before = loop(FIXED + "edgeVersion=3;");
+  const before = loop(FIXED + "edgeVersion=v3;");
   const after = makeRoomForArrows(before).xml;
 
-  assert.equal(after, before.replace("edgeVersion=3;", "edgeVersion=3;jettySize=24;"));
+  assert.equal(after, before.replace("edgeVersion=v3;", "edgeVersion=v3;jettySize=24;"));
 
   // which does it alone from there on: in libavoid too, and in the file
   const file = versions.take(after).xml;
@@ -89,7 +89,7 @@ test("the arrows' room brings no key of our own into a style", function()
 
   for (const d of fixture.diagrams)
   {
-    const before = d.xml.replace(ORTHOGONAL, "$&edgeVersion=3;");
+    const before = d.xml.replace(ORTHOGONAL, "$&edgeVersion=v3;");
     const styles = Array.from(before.matchAll(/ style="([^"]*)"/g), function(m) { return names(m[1]); });
 
     Array.from(makeRoomForArrows(before).xml.matchAll(/ style="([^"]*)"/g)).forEach(function(m, i)
@@ -110,7 +110,7 @@ test("libavoid doesn't read a jettySize at an open end, so the room there needs 
 
   assert.ok(today < 24, today + " px");
   assert.equal(await routed("jettySize=24;"), today, "a jettySize changes nothing");
-  assert.equal(await routed("edgeVersion=3;"), 24);
+  assert.equal(await routed("edgeVersion=v3;"), 24);
 });
 
 test("a jettySize doesn't move waypoints, so the room there needs the version", function()
@@ -118,14 +118,14 @@ test("a jettySize doesn't move waypoints, so the room there needs the version", 
   const points = [[82, 445], [82, 150]];
 
   assert.equal(out(makeRoomForArrows(loop(FIXED + "jettySize=24;", points)).xml), 18);
-  assert.equal(out(makeRoomForArrows(loop(FIXED + "edgeVersion=3;", points)).xml), 24);
+  assert.equal(out(makeRoomForArrows(loop(FIXED + "edgeVersion=v3;", points)).xml), 24);
 });
 
 test("one jettySize for all is wrong in a narrow gap and for a large arrowhead", function()
 {
   function written(style, others)
   {
-    return jettyOf(makeRoomForArrows(loop(FIXED + "edgeVersion=3;" + style, null, others)).xml);
+    return jettyOf(makeRoomForArrows(loop(FIXED + "edgeVersion=v3;" + style, null, others)).xml);
   }
 
   // The gap to the shape on the left: 24 px out would be on it or at its side

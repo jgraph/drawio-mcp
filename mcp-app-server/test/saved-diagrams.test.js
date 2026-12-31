@@ -48,7 +48,7 @@ async function sent(args)
 // Edges as a model writes them today
 function marked(xml)
 {
-  return xml.replace(/edgeStyle=orthogonalEdgeStyle;/g, "edgeStyle=orthogonalEdgeStyle;edgeVersion=3;");
+  return xml.replace(/edgeStyle=orthogonalEdgeStyle;/g, "edgeStyle=orthogonalEdgeStyle;edgeVersion=v3;");
 }
 
 SAVED.forEach(function(d)
@@ -89,7 +89,7 @@ test("a longer label moves nothing in a diagram made before", async function()
   for (const d of fixture.diagrams)
   {
     // As draw.io saves what the viewer shows, without the mark of new edges
-    const made = (await sent({ xml: marked(d.xml) })).viewer.replace(/edgeVersion=3;/g, "");
+    const made = (await sent({ xml: marked(d.xml) })).viewer.replace(/edgeVersion=v3;/g, "");
     const xml = relabeled(made, label);
 
     assert.ok(xml.includes(label));

@@ -36,7 +36,7 @@ function flowchart(points)
   return '<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>' + vertex("Choose an apple", 120, 60, "rounded=1;") +
     vertex("Put it in the basket", 260, 60, "rounded=1;") + vertex("Basket full?", 400, 90, "rhombus;") +
     '<mxCell id="no" value="No" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=classic;exitX=0;exitY=0.5;' +
-    'exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;edgeVersion=3;" edge="1" parent="1" source="Basket full?" ' +
+    'exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;edgeVersion=v3;" edge="1" parent="1" source="Basket full?" ' +
     'target="Choose an apple"><mxGeometry relative="1" as="geometry">' + points + "</mxGeometry></mxCell></root></mxGraphModel>";
 }
 
@@ -104,6 +104,12 @@ test("lanes that were output with edgeVersion=2 stay when the result is sent aga
 
   assert.deepEqual(await lanes(output), [79, 65, 10]);
 
+  // That release read a higher number as 2, so a result that has one stays too
+  for (const number of ["3", "4", "03", "99"])
+  {
+    assert.deepEqual(await lanes(output.replaceAll("edgeVersion=2;", "edgeVersion=" + number + ";")), [79, 65, 10], "edgeVersion=" + number);
+  }
+
   // Drawn today, the inner one finds its way
-  assert.deepEqual(await lanes(output.replaceAll("edgeVersion=2;", "edgeVersion=3;")), [38, 24, 10]);
+  assert.deepEqual(await lanes(output.replaceAll("edgeVersion=2;", "edgeVersion=v3;")), [38, 24, 10]);
 });

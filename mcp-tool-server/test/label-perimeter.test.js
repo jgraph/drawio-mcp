@@ -209,7 +209,7 @@ function geometryOf(xml, id)
 // whose edges all are (shared/edge-version.js).
 function newEdge(id, value, style, source, target, geometry)
 {
-  return edge(id, value, style + "edgeVersion=3;", source, target, geometry);
+  return edge(id, value, style + "edgeVersion=v3;", source, target, geometry);
 }
 
 // The flowchart of the report: a decision 160x90 between two steps 140x60 in
@@ -288,7 +288,7 @@ test("containers across the gap grow, shapes and waypoints beyond it move", func
     at("icon", 150, 200, 48, 48, "shape=image;aspect=fixed;", "pool") +
     at("outside", 600, 40, 100, 60) +
     newEdge("e", "Bestellung", "html=1;", "a", "b") +
-    '<mxCell id="w" value="" style="html=1;edgeVersion=3;" edge="1" parent="pool" source="left" target="c">' +
+    '<mxCell id="w" value="" style="html=1;edgeVersion=v3;" edge="1" parent="pool" source="left" target="c">' +
     '<mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="100" y="280"/><mxPoint x="400" y="280"/></Array>' +
     "</mxGeometry></mxCell>");
   var r = makeRoomForEdgeLabels(xml);

@@ -67,7 +67,7 @@ vendor/libavoid/`).
 `AGENTS.md`, "Diagrams that were output keep their drawing"): the app server's
 viewer routes old chats with this core each time they are opened. What is new in the core has to be
 behind an option of `computeRoutes` that is off by default; the passes here
-switch it on only for edges with a new number of `edgeVersion`. So before the
+switch it on only for edges with a new mark of `edgeVersion`. So before the
 copy is committed, run with the new core:
 
 ```sh

@@ -234,7 +234,7 @@ export function createEndRoom()
    * @param {Array} boxes - every shape, absolute: { x, y, w, h }
    * @param {boolean} [second] - whether the page has what edgeVersion=2 has:
    *   a lane goes as far as it can without pushing the next one onto a shape
-   * @param {boolean} [every] - whether the page has what edgeVersion=3 has:
+   * @param {boolean} [every] - whether the page has what edgeVersion=v3 has:
    *   the shorter ways are tried one by one where the search may have missed
    *   one. On the servers only: in the viewer a lane goes as far as the search
    *   takes it

@@ -275,7 +275,7 @@ function named(name)
 // Edges as a model writes them today, or wrote them with an earlier version
 function marked(xml, version)
 {
-  return xml.replace(/edgeStyle=orthogonalEdgeStyle;/g, "edgeStyle=orthogonalEdgeStyle;edgeVersion=" + (version || 3) + ";");
+  return xml.replace(/edgeStyle=orthogonalEdgeStyle;/g, "edgeStyle=orthogonalEdgeStyle;edgeVersion=" + (version || "v3") + ";");
 }
 
 DIAGRAMS.forEach(function(d)

@@ -12,7 +12,7 @@ Look for it in routing, waypoints, connection points, spacing, layout (ELK, grid
 
 In code that also meets diagrams that were output, new behaviour is allowed only where
 
-- it depends on an `edgeVersion` that no release has had yet, or on an option the caller has to set, or
+- it depends on an `edgeVersion` that no release has had yet, nor read as an older one, or on an option the caller has to set, or
 - it takes back a release that broke this rule, with an entry in `release-check/baseline.json` that names that release.
 
 Report as **Important** too:

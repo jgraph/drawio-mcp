@@ -39,7 +39,7 @@ test("the XML reference has the model mark the edges it draws, and only those", 
 {
   const xml = readReference(sharedDir, "xml-reference.md", "chat-view-xml.md");
 
-  assert.ok(xml.includes("put `edgeVersion=3` in the style of every edge you draw"));
+  assert.ok(xml.includes("put `edgeVersion=v3` in the style of every edge you draw"));
   assert.ok(xml.includes("Never add it to an existing edge, so its line doesn't move."));
 
   // The edges of the XML it sent last were drawn with the mark: without it their
