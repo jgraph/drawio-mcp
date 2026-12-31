@@ -709,7 +709,7 @@ test("nothing is deployed to production with a token that can't read the routes"
   assert.match(passed.output, /Workers Routes > Write\), is not checked here/);
 
   // only where an argument starts: the random name of the folder in -o can hold a -X or -T
-  assert.doesNotMatch(passed.calls, /(^|\s)(-[XTd]|--request|--data|--json|--upload-file)/);
+  assert.doesNotMatch(passed.calls, /(^|\s)(-[A-Za-z]*[XTdF]|--request|--data|--json|--upload-file|--form)/);
 
   // Cloudflare lists no zone for a token without the right, or refuses it
   for (const answer of [{ success: true, result: [] }, refused])
