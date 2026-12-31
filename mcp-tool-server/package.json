@@ -1,6 +1,6 @@
 {
   "name": "@drawio/mcp",
-  "version": "1.15.5",
+  "version": "1.15.6",
   "mcpName": "io.draw/mcp",
   "description": "Official draw.io MCP server for LLMs - Open diagrams in draw.io editor",
   "type": "module",
