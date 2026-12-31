@@ -196,6 +196,40 @@ test("a chat is at rest once its layout and its conversion are done, however lon
   }
 });
 
+test("a transition that a label only declares keeps no chat from its rest, one of the app's does", { skip: browserTools.findBrowser() == null && "no Chrome, Edge or Chromium found (set CHROME_PATH)" }, async function(t)
+{
+  const cdp = await startBrowser(function(more) { return browserTools.launch(browserTools.findBrowser(), more); }, function(b) { return b.send("Target.getTargets", {}); });
+
+  t.after(function() { return cdp.close(); });
+
+  const { targetId } = await cdp.send("Target.createTarget", { url: "about:blank" });
+  const { sessionId } = await cdp.send("Target.attachToTarget", { targetId: targetId, flatten: true });
+  const drawnWith = async function(label)
+  {
+    // The app's global scope as far as show() uses it; the edge is drawn for 700 ms
+    const page = function(html)
+    {
+      document.body.innerHTML = '<div><svg><g id="edge" style="transition: opacity 0.3s ease-out;"></g><g><foreignObject>' + html + "</foreignObject></g></svg></div>";
+      Object.assign(window, { streamGraph: { container: document.body.firstChild, xml: "fading" }, routingApplied: false, sourceRender: null, pendingAnimCellIds: [],
+        animDebounceTimer: null, serializeGraphXml: function(graph) { return graph.xml; }, releaseCheckDrawn: function() { return []; },
+        app: { ontoolinput: function() {}, ontoolresult: function() {} } });
+      setTimeout(function() { document.getElementById("edge").style.transition = ""; streamGraph.xml = "at rest"; }, 700);
+    };
+    const res = await cdp.send("Runtime.evaluate", { expression: "(" + page.toString() + ")(" + JSON.stringify(label) + "); Promise.race([(" + show.toString() +
+      ')({ args: {}, payload: {}, quiet: 200 }), new Promise(function(resolve) { setTimeout(resolve, 5000, { xml: "still busy" }); })])', awaitPromise: true, returnByValue: true }, sessionId);
+
+    assert.equal(res.exceptionDetails, undefined, res.exceptionDetails?.exception?.description);
+
+    return res.result.value.xml;
+  };
+
+  for (const label of ["<div>label</div>", '<div style="transition: none;">label</div>', '<b style="transition: color 1s;">label</b>',
+    '<div><svg><g style="transition: opacity 1s;"></g></svg></div>'])
+  {
+    assert.equal(await drawnWith(label), "at rest", label);
+  }
+});
+
 test("what the page's own styles do to a cell counts too, wherever they are set", { skip: browserTools.findBrowser() == null && "no Chrome, Edge or Chromium found (set CHROME_PATH)" }, async function(t)
 {
   const cdp = await startBrowser(function(more) { return browserTools.launch(browserTools.findBrowser(), more); }, function(b) { return b.send("Target.getTargets", {}); });

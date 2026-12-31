@@ -227,7 +227,7 @@ test("a result that the last release can't make is a failure, with ELK too, not 
   const verdict = await verdictOf(t, "return payload;", { before: `if (args.postLayout != null && args.xml.includes("n=3")) { throw new Error("no"); } return payload;` });
 
   assert.deepEqual(failing(verdict), ["a result laid out with ELK, sent again", "an old chat, opened",
-    "a result as its opened chat has it, sent again"]);
+    "an old chat, laid out and opened (ELK)", "a result as its opened chat has it, sent again"]);
 });
 
 test("an app server that answers as the last one passes", async function(t)
@@ -238,6 +238,18 @@ test("an app server that answers as the last one passes", async function(t)
 test("a layout that runs on neither side doesn't pass, though both draw alike", async function(t)
 {
   assert.deepEqual(failing(await verdictWith(t, { before: server(), after: server() }, viewers({ elk: false }))), ["an old chat, laid out and opened (ELK)"]);
+});
+
+test("a result that was asked for with ELK and doesn't say so is one that no layout ran for", async function(t)
+{
+  // one of them, which the others can't stand in for (recorded:10 is in the part that is opened)
+  const forgets = function({ postLayout, ...payload })
+  {
+    return (postLayout == null || payload.xml.includes(' y="10"')) ? payload : { ...payload, postLayout: postLayout };
+  };
+  const verdict = await verdictWith(t, { before: server(forgets), after: server() }, viewers());
+
+  assert.deepEqual(failing(verdict), ["an old chat, laid out and opened (ELK)"]);
 });
 
 test("whether a routed diagram keeps its routes is what the server says of it", async function(t)
@@ -351,6 +363,39 @@ test("a Worker that doesn't start ends the check", async function(t)
 
   writeFileSync(join(root, "wrangler.mjs"), 'console.error("no such binding"); process.exit(3);');
   await assert.rejects(workerServer(root, join(root, "wrangler.mjs"), join(root, "state")), /ended with 3: no such binding/);
+});
+
+test("the port of a Worker is read once its line is complete, whatever comes between", async function(t)
+{
+  const root = folder(t);
+
+  // the line in two parts, with a word of the other stream in between
+  writeFileSync(join(root, "wrangler.mjs"), `import http from "node:http";
+    const server = http.createServer(function(req, res) { res.setHeader("content-type", "application/json"); req.on("data", function(data)
+    {
+      const { id, method } = JSON.parse(data);
+      res.end(JSON.stringify({ jsonrpc: "2.0", id: id, result: (method === "tools/call") ? { content: [{ type: "text", text: '{"xml":"<a/>"}' }] } : {} }));
+    }); });
+    server.listen(0, "127.0.0.1", function()
+    {
+      const port = String(server.address().port);
+      process.stdout.write("Ready on http://127.0.0.1:" + port.slice(0, 2));
+      setTimeout(function() { process.stderr.write("a warning\\n"); }, 200);
+      setTimeout(function() { process.stdout.write(port.slice(2) + "\\n"); }, 400);
+    });`);
+
+  const worker = await workerServer(root, join(root, "wrangler.mjs"), join(root, "state"));
+
+  try
+  {
+    const session = await worker.open();
+
+    assert.match(JSON.stringify(await session.call("create_diagram", {})), /<a\/>/);
+  }
+  finally
+  {
+    await worker.close();
+  }
 });
 
 test("the page that is opened is the served one, without its host and with the core it is given", async function(t)

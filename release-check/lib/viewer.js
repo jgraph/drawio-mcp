@@ -251,11 +251,20 @@ export function show(job)
     }
 
     // A cell that fades in or an edge that is being drawn has a transition
-    // until the app tidies up after it, which can take longer than `quiet`
+    // until the app tidies up after it, which can take longer than `quiet`. It
+    // sets them on the SVG of the cells: one that a label's own HTML declares
+    // stays there for good.
+    function moving()
+    {
+      return [...streamGraph?.container?.querySelectorAll("svg [style*='transition:']") ?? []].some(function(element)
+      {
+        return element.closest("foreignObject") == null && element.style.transitionProperty !== "none";
+      });
+    }
+
     function busy()
     {
-      return running > 0 || window.sourceRender != null || window.pendingAnimCellIds?.length > 0 || window.animDebounceTimer != null ||
-        streamGraph?.container?.querySelector("svg [style*='transition:']") != null;
+      return running > 0 || window.sourceRender != null || window.pendingAnimCellIds?.length > 0 || window.animDebounceTimer != null || moving();
     }
 
     app.ontoolinput({ arguments: job.args });

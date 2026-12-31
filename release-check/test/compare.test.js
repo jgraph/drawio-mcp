@@ -214,6 +214,20 @@ test("XML that a browser no longer reads is a difference, whatever is left of it
   assert.deepEqual(what(XML.replace('value="A"', 'value="A&#x1F600;"'), XML.replace('value="A"', 'value="A\u{1F600}"')), []);
 });
 
+test("a byte order mark before the XML is no part of it", function()
+{
+  const xml = '<?xml version="1.0" encoding="UTF-8"?><mxGraphModel><root><mxCell id="0"/></root></mxGraphModel>';
+
+  assert.deepEqual(compareXml(xml, "\ufeff" + xml), []);
+  assert.deepEqual(compareXml("\ufeff" + xml, "\ufeff" + xml), []);
+
+  // only one, and only there
+  for (const other of ["\ufeff\ufeff" + xml, " \ufeff" + xml, "\ufeff " + xml])
+  {
+    assert.notDeepEqual(compareXml(xml, other), [], JSON.stringify(other.slice(0, 5)));
+  }
+});
+
 test("the difference says what it was and what it is", function()
 {
   assert.deepEqual(compareXml(XML, XML.replace('x="40"', 'x="41"')), [{ cell: "a", what: "shape", before: 'geometry x: "40"', after: 'geometry x: "41"' }]);

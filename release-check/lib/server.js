@@ -336,21 +336,30 @@ export async function workerServer(dir, wrangler, state)
     url = await new Promise(function(resolve, reject)
     {
       const timer = setTimeout(function() { reject(new Error("it didn't start in " + START_TIMEOUT / 1000 + " s: " + output.slice(-600))); }, START_TIMEOUT);
-      const read = function(data)
+      // Each stream by itself: a line can come in parts, with the other's between
+      // them, and a port at the end of one may lack its last digits
+      const read = function(stream)
       {
-        output = (output + data).slice(-4000);
+        let text = "";
 
-        const at = /Ready on (http:\/\/127\.0\.0\.1:\d+)/.exec(output);
-
-        if (at != null)
+        stream.setEncoding("utf8");
+        stream.on("data", function(data)
         {
-          clearTimeout(timer);
-          resolve(at[1] + "/mcp");
-        }
+          output = (output + data).slice(-4000);
+          text = (text + data).slice(-4000);
+
+          const at = /Ready on (http:\/\/127\.0\.0\.1:\d+)(?!\d|$)/.exec(text);
+
+          if (at != null)
+          {
+            clearTimeout(timer);
+            resolve(at[1] + "/mcp");
+          }
+        });
       };
 
-      child.stdout.on("data", read);
-      child.stderr.on("data", read);
+      read(child.stdout);
+      read(child.stderr);
       child.on("error", reject);
       closed.then(function(code)
       {

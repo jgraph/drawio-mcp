@@ -634,12 +634,13 @@ export async function appServerSections(root, dirs, diagrams, workers, servers, 
     const wayOf = function(output, more) { return { names: output.names, before: output.made, ...more }; };
     // Of the results sent again only the plain ones and those with the viewer's
     // routes have such a part (the others are opened where they have a new key).
-    const ways = [wayOf(plain, { first: 5, how: "" }), wayOf(routed, { how: " (routing)" }), wayOf(elk, { first: 10, how: " (ELK)" }),
+    const ways = [wayOf(plain, { first: 5, how: "" }), wayOf(routed, { how: " (routing)" }), wayOf(elk, { first: 10, how: " (ELK)", elk: true }),
       wayOf(text, { whole: true, how: "", argsOf: function(i) { return texts[i].source; } }),
       ...resent.map(function(section, i) { return { ...section, first: (i === 0) ? 12 : -1, how: " (" + section.title + ")" }; }),
       { ...sent, first: 17, how: " (a diagram with routes, sent again)" },
       ...marks.map(function(marked) { return wayOf(marked, { first: 15, how: " (new edges)" }); })];
-    const jobs = [];
+    const others = [];
+    const laidOut = [];
     const again = [];
 
     ways.forEach(function(way)
@@ -647,13 +648,17 @@ export async function appServerSections(root, dirs, diagrams, workers, servers, 
       const named = function(job) { return { ...job, name: job.name + way.how }; };
       const { chats, more } = chatsOf(way);
 
-      jobs.push(...chats.map(named));
+      // Those asked for with ELK are apart from the others, or nobody sees that
+      // no layout ran on either side: by what was asked for, as a result that
+      // lost its postLayout has none
+      for (const job of chats)
+      {
+        (way.elk || job.payload?.postLayout === "elk" ? laidOut : others).push(named(job));
+      }
+
       again.push(...chats.filter(function(job) { return JSON.stringify(job.payload) !== JSON.stringify(job.today); }).concat(more).map(named));
     });
 
-    // Apart from the others, or nobody sees that no layout ran on either side
-    const laidOut = jobs.filter(function(job) { return job.payload?.postLayout === "elk"; });
-    const others = jobs.filter(function(job) { return job.payload?.postLayout !== "elk"; });
     const opened = await openChats(viewers, others, others, workers);
     const elkShown = await openChats(viewers, laidOut, laidOut, workers);
 
