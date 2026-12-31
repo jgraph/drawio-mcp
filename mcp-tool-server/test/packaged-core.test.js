@@ -1,7 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { routeXml } from "../src/libavoid-pass.js";
 import { ROUTING_CORE } from "../src/cdn-cache.js";
 import { ROUTING_LIMIT, routeXmlInTime } from "../src/libavoid-time-limit.js";
@@ -142,12 +146,14 @@ test("a large page that was routed before and edited is routed, also where the s
   const result = await routeInShortTime(await editedPage());
 
   assert.equal(result.failed, null);
+  assert.equal(result.partial, "it took longer than 5 s");
   assert.match(lineOf(result.xml, "new"), /libavoidRouting=1;.*<mxPoint/);
 
   // The next one has a new thread
   const next = await routeInShortTime(FILE);
 
   assert.equal(next.failed, null);
+  assert.equal(next.partial, null);
   assert.equal(next.xml, FILE);
 });
 
@@ -184,4 +190,81 @@ test("where the time is up before it is known whether a saved line stays, it sta
   });
 
   assert.deepEqual(changed, ["new", "beside"]);
+});
+
+// Whether a line of editedPage() from one column to the other runs through its
+// wall (box("wall", 280, 300, 60, 80))
+function throughWall(xml, id)
+{
+  const points = [...lineOf(xml, id).matchAll(/<mxPoint x="([^"]+)" y="([^"]+)"/g)].map(function(m)
+  {
+    return { x: Number(m[1]), y: Number(m[2]) };
+  });
+
+  if (points.length === 0) return false;
+
+  points.unshift({ x: 100, y: points[0].y });
+  points.push({ x: 600, y: points[points.length - 1].y });
+
+  return points.slice(1).some(function(b, i)
+  {
+    const a = points[i];
+
+    return Math.max(a.x, b.x) > 280 && Math.min(a.x, b.x) < 340 && Math.max(a.y, b.y) > 300 && Math.min(a.y, b.y) < 380;
+  });
+}
+
+test("the answer says that saved lines may run through a shape where the time is up before the step that tells", async function(t)
+{
+  const dir = mkdtempSync(join(tmpdir(), "drawio-packaged-core-"));
+  const setup = "import { ROUTING_CORE } from " + JSON.stringify(new URL("../src/cdn-cache.js", import.meta.url).href) + ";" +
+    "import { ROUTING_LIMIT } from " + JSON.stringify(new URL("../src/libavoid-time-limit.js", import.meta.url).href) + ";" +
+    "ROUTING_CORE.url = " + JSON.stringify(ROUTING_CORE.url) + "; ROUTING_LIMIT.ms = 5000;";
+  const client = new Client({ name: "packaged-core-test", version: "0.0.0" });
+
+  t.after(async function()
+  {
+    await client.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  await client.connect(new StdioClientTransport(
+  {
+    command: process.execPath,
+    args: ["--import", "data:text/javascript," + encodeURIComponent(setup), fileURLToPath(new URL("../src/index.js", import.meta.url))],
+    env: Object.assign({}, process.env, { DRAWIO_BROWSER: "off" }),
+    stderr: "pipe",
+  }));
+
+  async function save(name, content)
+  {
+    const path = join(dir, name);
+    const result = await client.callTool({ name: "create_drawio_file",
+      arguments: { path: path, content: content, routing: "libavoid" } }, undefined, { timeout: 30000 });
+
+    assert.ok(!result.isError, JSON.stringify(result.content));
+
+    return { said: JSON.stringify(result.content), xml: readFileSync(path, "utf-8") };
+  }
+
+  const NOTE = /NOTE: the last step of the libavoid routing did not finish \(it took longer than 5 s\)/;
+  const edited = await editedPage();
+  const first = await save("edited.drawio", edited);
+  const through = Array.from({ length: 100 }, function(_, i) { return "e" + i; }).filter(function(id)
+  {
+    return throughWall(first.xml, id);
+  });
+
+  assert.ok(through.length > 0, "saved lines stay where the new shape is");
+  assert.match(first.said, NOTE);
+
+  // Without the mark of a routed line, as the note says, such a line is routed
+  // around the shape
+  const line = lineOf(edited, through[0]);
+  const second = await save("again.drawio", edited.replace(line, line.replace("libavoidRouting=1;", "")));
+
+  assert.equal(throughWall(second.xml, through[0]), false, through[0]);
+  assert.match(lineOf(second.xml, through[0]), /libavoidRouting=1;.*<mxPoint/);
+
+  // Nothing to say where the step has run or isn't needed
+  assert.doesNotMatch((await save("whole.drawio", FILE)).said, /did not finish/);
 });
