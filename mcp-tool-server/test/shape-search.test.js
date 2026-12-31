@@ -68,3 +68,108 @@ test("a camelCase word is split, unless it is a tag itself", function ()
   assert.deepEqual(titles("loadBalancer"), ["Load Balancer"]);
   assert.deepEqual(titles("discInst"), ["Discrete Instrument"]);
 });
+
+// Unusual and malicious queries for the camelCase split (takes over #250).
+const CAMEL_INDEX =
+[
+  { style: "a=1;", w: 1, h: 1, title: "Load Balancer", tags: "load balancer" },
+  { style: "a=2;", w: 1, h: 1, title: "Application Load Balancer", tags: "application load balancer" },
+  { style: "a=3;", w: 1, h: 1, title: "Discrete Instrument", tags: "discinst" },
+  { style: "a=4;", w: 1, h: 1, title: "Constructor", tags: "constructor" },
+  { style: "a=5;", w: 1, h: 1, title: "Prototype", tags: "__proto__" },
+  { style: "a=6;", w: 1, h: 1, title: "Own Property", tags: "has own property" },
+  { style: "a=7;", w: 1, h: 1, title: "Misc", tags: "pid misc" },
+  { style: "a=8;", w: 1, h: 1, title: "Strasse", tags: "straße bahn" },
+];
+const CAMEL_TAG_MAP = buildTagMap(CAMEL_INDEX);
+
+function camelTitles(query)
+{
+  return searchShapes(CAMEL_INDEX, CAMEL_TAG_MAP, query, 10).map(function(shape)
+  {
+    return shape.title;
+  });
+}
+
+test("a camelCase query finds what its spaced form finds", function ()
+{
+  assert.deepEqual(camelTitles("loadBalancer"), camelTitles("load balancer"));
+  assert.deepEqual(camelTitles("applicationLoadBalancer"), ["Application Load Balancer"]);
+  assert.deepEqual(camelTitles("applicationLoadBalancer"), camelTitles("application load balancer"));
+
+  // Several words, each with its own capitals, and white space of any kind
+  assert.deepEqual(camelTitles(" \tloadBalancer\n applicationLoadBalancer "), ["Application Load Balancer"]);
+  assert.equal(searchShapesWithMeta(CAMEL_INDEX, CAMEL_TAG_MAP, "loadBalancer", 10).strong, true);
+});
+
+test("queries without a lowercase-to-uppercase step find what they found before", function ()
+{
+  assert.deepEqual(camelTitles("LOAD BALANCER"), camelTitles("load balancer"));
+  assert.deepEqual(camelTitles("Load Balancer"), camelTitles("load balancer"));
+  assert.deepEqual(camelTitles("pid2misc"), ["Misc"]);
+  assert.deepEqual(camelTitles("PID2MISC"), ["Misc"]);
+
+  // A tag in any case is the tag, not its parts
+  assert.deepEqual(camelTitles("DiscInst"), ["Discrete Instrument"]);
+  assert.deepEqual(camelTitles("DISCINST"), ["Discrete Instrument"]);
+  assert.deepEqual(camelTitles("discinst"), ["Discrete Instrument"]);
+});
+
+test("words that are properties of every object are split and found like any other", function ()
+{
+  assert.deepEqual(camelTitles("constructor"), ["Constructor"]);
+  assert.deepEqual(camelTitles("Constructor"), ["Constructor"]);
+  assert.deepEqual(camelTitles("__proto__"), ["Prototype"]);
+  assert.deepEqual(camelTitles("hasOwnProperty"), ["Own Property"]);
+  assert.deepEqual(camelTitles("toString"), []);
+  assert.deepEqual(camelTitles("valueOf"), []);
+  assert.equal(Object.prototype.loadBalancer, undefined);
+});
+
+test("letters outside ASCII and control characters in a query do not throw", function ()
+{
+  assert.deepEqual(camelTitles("straßeBahn"), ["Strasse"]);
+
+  var odd = ["İstanbulBridge", "ǅungla", "loadBalancer\u0000", "\ud83d", "\ud83d\ude00Load", "a\u200bB",
+    "<script>alert(1)</script>", "javascript:loadBalancer", "$1 $2 $&", "(?=x)[", "\\", "ªB"];
+
+  for (var i = 0; i < odd.length; i++)
+  {
+    assert.ok(Array.isArray(camelTitles(odd[i])), "no list for " + JSON.stringify(odd[i]));
+  }
+
+  // Nothing of the query reaches a result
+  assert.deepEqual(camelTitles("<script>alert(1)</script>"), []);
+});
+
+test("a query that is no string finds nothing instead of throwing", function ()
+{
+  var wrong = [5, 0, true, null, undefined, {}, [], ["loadBalancer"], { toLowerCase: 1, split: 1 },
+    function() {}, Symbol("loadBalancer"), new String("loadBalancer")];
+
+  for (var i = 0; i < wrong.length; i++)
+  {
+    assert.deepEqual(searchShapesWithMeta(CAMEL_INDEX, CAMEL_TAG_MAP, wrong[i], 10),
+      { results: [], strong: false });
+    assert.deepEqual(searchShapes(CAMEL_INDEX, CAMEL_TAG_MAP, wrong[i], 10), []);
+  }
+});
+
+test("a very long camelCase query stays within seconds", function ()
+{
+  // 200,000 humps of one word, and 50,000 different ones
+  var same = new Array(200001).join("aB");
+  var different = "";
+
+  for (var i = 0; i < 50000; i++)
+  {
+    different += "Word" + i.toString(36).replace(/\d/g, "x");
+  }
+
+  var start = Date.now();
+
+  assert.ok(Array.isArray(camelTitles(same)));
+  assert.ok(Array.isArray(camelTitles(different)));
+  assert.ok(Array.isArray(camelTitles(same + " " + different + " loadBalancer")));
+  assert.ok(Date.now() - start < 5000, "took " + (Date.now() - start) + " ms");
+});

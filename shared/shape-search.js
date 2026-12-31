@@ -230,7 +230,9 @@ function matchTerm(tagMap, term)
  */
 export function searchShapesWithMeta(shapeIndex, tagMap, query, limit)
 {
-  if (!query || !shapeIndex || shapeIndex.length === 0)
+  // A query that is no string (a number, a list, an object) finds nothing:
+  // it has no words to split.
+  if (!query || typeof query !== "string" || !shapeIndex || shapeIndex.length === 0)
   {
     return { results: [], strong: false };
   }
