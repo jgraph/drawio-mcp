@@ -63,9 +63,10 @@ function readJob(workflow, name)
 }
 
 // Runs a script as GitHub does (bash -e), with fake commands first on the PATH
-function runScript(script, fakes, env, cwd)
+// and its files in a new folder in `base`
+function runScript(script, fakes, env, cwd, base)
 {
-  const dir = mkdtempSync(path.join(tmpdir(), "release-workflow-"));
+  const dir = mkdtempSync(path.join(base ?? tmpdir(), "release-workflow-"));
 
   try
   {
@@ -595,6 +596,43 @@ test("a production deploy that fails with its version live already is taken back
     assert.equal(/wrangler rollback old /.test(result.calls), rolledBack, result.calls);
     assert.equal(/::notice::.*nothing to restore/.test(result.output), !rolledBack, result.output);
   }
+
+  // nor is it sure at first that nothing is live: the deploy can still take effect
+  const NOTHING = "The Worker drawio-mcp-app has no deployments.";
+  const late = takeBackFailedDeploy([NOTHING, NOTHING, ["new"]], "", [OURS]);
+
+  assert.notEqual(late.status, 0, late.output);
+  assert.match(late.output, /::error::Production failed its deploy, live as version new: there was none before it/);
+  assert.match(takeBackFailedDeploy([NOTHING, ["new"]], "old@100", [OURS]).calls, /wrangler rollback old /);
+
+  // where wrangler has no answer after that, it isn't known
+  assert.match(takeBackFailedDeploy([NOTHING, null], "", [OURS]).output, /::error::.*live version unknown/);
+});
+
+test("a deploy without a recorded version that fails its smoke test is taken back by its tag", function()
+{
+  const env = { DEPLOY: "success" };
+  const back = takeBackFailedDeploy([["new"]], "old@100", [null, OURS], env);
+
+  assert.equal(back.status, 0, back.output);
+  assert.match(back.calls, /wrangler rollback old --env {2}--yes --message 0123456 failed its smoke test/);
+
+  // another run's version, or one without a tag
+  for (const tag of ["run-76-1", ""])
+  {
+    const other = takeBackFailedDeploy([["new"]], "old@100", [tag], env);
+
+    assert.notEqual(other.status, 0, other.output);
+    assert.match(other.output, /::error::Production failed its smoke test, live version unknown/);
+    assert.doesNotMatch(other.calls, /wrangler rollback|versions deploy/);
+  }
+
+  // somebody went back by hand meanwhile
+  const old = takeBackFailedDeploy([["old"]], "old@100", [OURS], env);
+
+  assert.equal(old.status, 0, old.output);
+  assert.match(old.output, /::notice::Production serves old, .*nothing to restore/);
+  assert.doesNotMatch(old.calls, /wrangler rollback|versions deploy/);
 });
 
 test("what went live while the step looked is not replaced by the version before", function()
@@ -673,7 +711,8 @@ test("nothing is deployed to production with a token that can't read the routes"
   assert.deepEqual([...new Set(readFileSync(path.join(ROOT, "mcp-app-server/wrangler.toml"), "utf8").match(/zone_name = "[^"]*"/g))],
     ["zone_name = \"draw.io\""]);
 
-  function ask(zones, routes, env)
+  // `before` is what the curl runs first; `base` as in runScript
+  function ask(zones, routes, env, before, base)
   {
     // As curl: with -o the body goes to that file, which each retry starts
     // anew, and without it one body after the other to its output. An answer
@@ -689,14 +728,14 @@ test("nothing is deployed to production with a token that can't read the routes"
       }).join("; ") + "; case \"$*\" in *'%{http_code}'*) printf %s \"$status\";; esac";
     }
 
-    return runScript(check.script, { curl: "echo \"$*\" >> \"$RUNNER_TEMP/calls\"\n" +
+    return runScript(check.script, { curl: (before ?? "") + "\nprintf '%s\\0' \"$@\" >> \"$RUNNER_TEMP/calls\"\n" +
       "[ \"$(cat)\" = 'Authorization: Bearer secret-token' ] || exit 1\n" +
       "out=''; before=''; for arg in \"$@\"; do [ \"$before\" != -o ] || out=\"$arg\"; before=\"$arg\"; done\n" +
       "case \"$*\" in\n" +
       "  *'/client/v4/zones?name=draw.io&account.id=a1') " + answer(zones) + ";;\n" +
       "  *'/client/v4/zones/z1/workers/routes') " + answer(routes) + ";;\n" +
       "  *) exit 1;;\n" +
-      "esac" }, Object.assign({ CLOUDFLARE_API_TOKEN: "secret-token", CLOUDFLARE_ACCOUNT_ID: "a1" }, env));
+      "esac" }, Object.assign({ CLOUDFLARE_API_TOKEN: "secret-token", CLOUDFLARE_ACCOUNT_ID: "a1" }, env), undefined, base);
   }
 
   const passed = ask(zones, routes);
@@ -708,8 +747,31 @@ test("nothing is deployed to production with a token that can't read the routes"
   // it only reads, and says that this is no proof of the right to write
   assert.match(passed.output, /Workers Routes > Write\), is not checked here/);
 
-  // only where an argument starts: the random name of the folder in -o can hold a -X or -T
-  assert.doesNotMatch(passed.calls, /(^|\s)(-[A-Za-z]*[XTdF]|--request|--data|--json|--upload-file|--form)/);
+  // each argument by itself: the path of the folder in -o can hold a -X or " -d"
+  function writes(calls)
+  {
+    return calls.split("\0").filter(function(arg)
+    {
+      return /^(-[A-Za-z]*[XTdF]|--request|--data|--json|--upload-file|--form)/.test(arg);
+    });
+  }
+
+  assert.deepEqual(writes(passed.calls), []);
+  assert.deepEqual(writes("-sS\0-XPOST\0--data\0-o\0/tmp/ci -data/x\0"), ["-XPOST", "--data"]);
+
+  const spaced = mkdtempSync(path.join(tmpdir(), "with a -data-"));
+
+  try
+  {
+    const calls = ask(zones, routes, null, "", spaced).calls;
+
+    assert.ok(calls.includes(" -data"), calls);
+    assert.deepEqual(writes(calls), []);
+  }
+  finally
+  {
+    rmSync(spaced, { recursive: true, force: true });
+  }
 
   // Cloudflare lists no zone for a token without the right, or refuses it
   for (const answer of [{ success: true, result: [] }, refused])
@@ -756,6 +818,17 @@ test("nothing is deployed to production with a token that can't read the routes"
         status + ".*" + code + ".*" + message, "m"));
       assert.doesNotMatch(result.output, /it needs Zone|neither Zone|not checked here|Run this workflow again/);
     }
+  }
+
+  // also where the answer can't be kept for the message
+  for (const [answer, said] of [[[503, down], /::error::Cloudflare could not be asked/], [[429, down], /::error::Cloudflare could not be asked/],
+    [[401, { success: false, errors: [{ code: 1000, message: "Invalid API Token" }], result: null }], /::error::Cloudflare does not accept the token/]])
+  {
+    const result = ask(answer, routes, null, "mkdir -p \"$RUNNER_TEMP/cloudflare-answer-told\"");
+
+    assert.equal(result.status, 1, result.output);
+    assert.match(result.output, said);
+    assert.doesNotMatch(result.output, /it needs Zone/);
   }
 
   // the same code stands for a missing right too, told by its message
