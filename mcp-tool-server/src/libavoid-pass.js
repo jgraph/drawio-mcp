@@ -594,7 +594,7 @@ function routeGraph(graph, Routing, Avoid, shared, unlimited)
     // others move off them
     kept = keptBeside(solve, routes);
     routes = shared.kept.apart(drawnAs.vertices, drawnAs.edges, routes, kept);
-    routes = shared.endRoom.widenRoutes(drawnAs.vertices, drawnAs.edges, routes, second, second);
+    routes = shared.endRoom.widenRoutes(drawnAs.vertices, drawnAs.edges, routes, second, shared.versions.pageHas(3, found));
 
     // A straight line gets two waypoints, so that its floating ends meet the
     // shapes at the points they were given

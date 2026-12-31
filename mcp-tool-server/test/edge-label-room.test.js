@@ -50,7 +50,7 @@ test("open_drawio_xml leaves room for the labels between shapes the model placed
   const xml = '<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>' +
     cell("ok", "rhombus;whiteSpace=wrap;html=1;", 220, 40, 160, 90) +
     cell("cancel", "rounded=1;whiteSpace=wrap;html=1;", 400, 55, 140, 60) +
-    '<mxCell id="declined" value="Abgelehnt" style="edgeStyle=orthogonalEdgeStyle;html=1;edgeVersion=2;" edge="1" parent="1" ' +
+    '<mxCell id="declined" value="Abgelehnt" style="edgeStyle=orthogonalEdgeStyle;html=1;edgeVersion=3;" edge="1" parent="1" ' +
     'source="ok" target="cancel"><mxGeometry relative="1" as="geometry"/></mxCell></root></mxGraphModel>';
   const result = await client.callTool({ name: "open_drawio_xml", arguments: { content: xml } });
   const text = result.content[0].text;
@@ -66,7 +66,7 @@ test("open_drawio_xml leaves room for the labels between shapes the model placed
 
   // The same diagram without it is one that exists: its shapes stay.
   const existing = await client.callTool({ name: "open_drawio_xml",
-    arguments: { content: xml.replace("edgeVersion=2;", "") } });
+    arguments: { content: xml.replace("edgeVersion=3;", "") } });
 
   assert.match(openedXml(existing), /<mxCell id="cancel"[^>]*><mxGeometry x="400" /);
 });
@@ -94,7 +94,7 @@ test("with postLayout elk the shapes keep the sizes the model declared", async f
       cell("a", "rounded=1;whiteSpace=wrap;html=1;", 40, 40, 140, 60) +
       cell("b", "rounded=1;whiteSpace=wrap;html=1;", 200, 40, 140, 60) +
       cell("bar", "rounded=1;whiteSpace=wrap;html=1;", 40, 160, 300, 40) +
-      '<mxCell id="declined" value="Abgelehnt" style="html=1;edgeVersion=2;" edge="1" parent="1" ' +
+      '<mxCell id="declined" value="Abgelehnt" style="html=1;edgeVersion=3;" edge="1" parent="1" ' +
       'source="a" target="b"><mxGeometry relative="1" as="geometry"/></mxCell></root></mxGraphModel>';
     const result = await noElk.callTool({ name: "open_drawio_xml", arguments: { content: xml, postLayout: "elk" } });
 

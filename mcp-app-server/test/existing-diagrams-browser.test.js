@@ -275,7 +275,7 @@ function named(name)
 // Edges as a model writes them today, or wrote them with an earlier version
 function marked(xml, version)
 {
-  return xml.replace(/edgeStyle=orthogonalEdgeStyle;/g, "edgeStyle=orthogonalEdgeStyle;edgeVersion=" + (version || 2) + ";");
+  return xml.replace(/edgeStyle=orthogonalEdgeStyle;/g, "edgeStyle=orthogonalEdgeStyle;edgeVersion=" + (version || 3) + ";");
 }
 
 DIAGRAMS.forEach(function(d)
@@ -284,6 +284,7 @@ DIAGRAMS.forEach(function(d)
   {
     assert.deepEqual(drawn(await evaluate(route, d.xml)), d.viewer);
     assert.deepEqual(drawn(await evaluate(route, marked(d.xml, 1))), d.version1.viewer, "with edgeVersion=1");
+    assert.deepEqual(drawn(await evaluate(route, marked(d.xml, 2))), drawn(await evaluate(route, marked(d.xml))), "version 3 is only for the servers");
   });
 });
 

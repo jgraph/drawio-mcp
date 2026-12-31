@@ -200,7 +200,7 @@ test("a line added to a routed page gets its route and moves no other", async fu
 {
   const drawn = await routeXml(page(shape("a", 0, 0) + shape("b", 300, 200) + edge("e", "a", "b", "edgeStyle=orthogonalEdgeStyle;")));
   const after = await routeXml(drawn.replace("</root>", shape("c", 0, 400) +
-    edge("n", "b", "c", "edgeStyle=orthogonalEdgeStyle;edgeVersion=2;") + "</root>"));
+    edge("n", "b", "c", "edgeStyle=orthogonalEdgeStyle;edgeVersion=3;") + "</root>"));
 
   assert.equal(cell(after, "e"), cell(drawn, "e"));
   assert.match(cell(after, "n"), /libavoidRouting=1/);
@@ -220,7 +220,7 @@ test("a line added to a routed page keeps its distance to the lines that stay", 
   const drawn = await routeXml(page(shape("a", 200, 0) + shape("b", 440, 130) + shape("c", 430, 0) + shape("d", 220, 270) + shape("g", 240, 140) +
     edge("e", "b", "a", "edgeStyle=orthogonalEdgeStyle;")));
   const after = await routeXml(drawn.replace("</root>",
-    edge("n", "d", "c", "edgeStyle=orthogonalEdgeStyle;edgeVersion=2;") + "</root>"));
+    edge("n", "d", "c", "edgeStyle=orthogonalEdgeStyle;edgeVersion=3;") + "</root>"));
   const old = waypoints(after, "e"), added = waypoints(after, "n");
 
   assert.equal(cell(after, "e"), cell(drawn, "e"));

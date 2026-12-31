@@ -234,10 +234,10 @@ export function createEndRoom()
    * @param {Array} boxes - every shape, absolute: { x, y, w, h }
    * @param {boolean} [second] - whether the page has what edgeVersion=2 has:
    *   a lane goes as far as it can without pushing the next one onto a shape
-   * @param {boolean} [every] - whether the shorter ways are tried one by one
-   *   where the search may have missed one. For new diagrams on the servers
-   *   only: the viewer draws old chats with it anew, where a lane goes as far
-   *   as the search takes it
+   * @param {boolean} [every] - whether the page has what edgeVersion=3 has:
+   *   the shorter ways are tried one by one where the search may have missed
+   *   one. On the servers only: in the viewer a lane goes as far as the search
+   *   takes it
    * @returns {Object} by the id of a line the lanes that moved:
    *   [{ axis, along, from, to, lo, hi }], for moved()
    */
@@ -703,6 +703,7 @@ export function makeRoomForArrows(xml)
     var lines = [];
     var found = Object.create(null);
     var second = false;
+    var third = false;
 
     function boxOf(cell)
     {
@@ -731,6 +732,7 @@ export function makeRoomForArrows(xml)
     // The ends of an edge that is drawn straight across, by draw.io's router or
     // without one, or null. The router leaves a shape at the side of its fixed
     // point; without one the line runs from point to point, whatever the sides
+    // (up to version 2 the sides counted there too)
     function straightEnds(edge, style, routed)
     {
       var ends = [true, false].map(function(source)
@@ -806,7 +808,7 @@ export function makeRoomForArrows(xml)
       // Drawn without a router: it never moves, the lanes of the others keep off it
       if (second && (style.edgeStyle == null || style.edgeStyle === "none") && (geo.points || []).length === 0)
       {
-        var level = straightEnds(edge, style, false);
+        var level = straightEnds(edge, style, !third);
 
         if (level != null)
         {
@@ -910,13 +912,16 @@ export function makeRoomForArrows(xml)
       }
     })(model.getRoot());
 
-    second = versions.pageHas(2, edges.map(function(edge)
+    var numbers = edges.map(function(edge)
     {
       return versions.versionOf(model.getStyle(edge));
-    }));
+    });
+
+    second = versions.pageHas(2, numbers);
+    third = versions.pageHas(3, numbers);
     edges.forEach(add);
 
-    var changes = room.widen(lines, boxes, second, second);
+    var changes = room.widen(lines, boxes, second, third);
 
     Object.keys(changes).forEach(function(id)
     {

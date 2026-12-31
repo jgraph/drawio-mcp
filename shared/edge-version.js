@@ -1,4 +1,4 @@
-// The routing rules an edge was drawn for: `edgeVersion=2` in its style.
+// The routing rules an edge was drawn for: `edgeVersion=3` in its style.
 //
 // Changes to the routing must never change a diagram that was output: neither a
 // file somebody sends through a tool again, nor the diagram of an old chat,
@@ -11,7 +11,7 @@
 // they were released, so the same text gives the same diagram. An edge without
 // the key keeps the routing of 12 December 2026, and what a version does stays as it
 // is once released, as stored chats have edges with it: the next change to the
-// routing is version 3, for edges marked 3.
+// routing is version 4, for edges marked 4.
 //
 // What version 1 has:
 // - room for the arrowhead where a line turns back at its shape
@@ -32,6 +32,12 @@
 // - the key counts as XML reads it: written with character references, and not
 //   where a cell is only the text of a comment or a CDATA section (`take`).
 //
+// What version 3 has as well, on a page with such edges and none of version 1
+// or 2, on the servers only (the viewer draws it as version 2):
+// - a lane finds the longest way past several others, and keeps off a line
+//   without an edge style also between connection points on the same side
+//   (edge-end-room.js).
+//
 // The key says that an edge is new, never how large something is: what a style of
 // draw.io's own can do, such as the larger jettySize of a loop between fixed
 // connection points, is written with that style and with nothing beside it.
@@ -48,7 +54,7 @@ export function createEdgeVersions()
 {
   var KEY = "edgeVersion";
   // The newest version there is; a higher number counts as this one
-  var NEWEST = 2;
+  var NEWEST = 3;
   // What mark() writes. The result for a text, such as Mermaid, that comes again
   // stays as the last release gives it, so this doesn't follow NEWEST.
   var MARKED = 1;

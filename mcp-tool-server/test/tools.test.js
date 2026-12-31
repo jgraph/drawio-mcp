@@ -76,11 +76,11 @@ test("open_drawio_xml inlines the XML essentials", async function()
   // Without the label gap, which fitEdgeLabels adds to every edge, and with
   // the mark of an edge drawn now (edge-version.js) in its place
   assert.ok(essentials.includes("defaultLabelBackgroundColor=page;"));
-  assert.ok(xmlTool.description.includes(essentials.replace("defaultLabelBackgroundColor=page;", "edgeVersion=2;")));
+  assert.ok(xmlTool.description.includes(essentials.replace("defaultLabelBackgroundColor=page;", "edgeVersion=3;")));
   assert.ok(!xmlTool.description.includes("defaultLabelBackgroundColor"));
 });
 
-test("both XML tools say that only new edges get edgeVersion=2", async function()
+test("both XML tools say that only new edges get edgeVersion=3", async function()
 {
   const { tools } = await client.listTools();
 
@@ -89,7 +89,7 @@ test("both XML tools say that only new edges get edgeVersion=2", async function(
     const tool = tools.find(function(t) { return t.name === name; });
 
     assert.match(tool.inputSchema.properties.content.description,
-      /Edges you draw have edgeVersion=2 in their style; never add it to the edges of a diagram that existed before\./, name);
+      /Edges you draw have edgeVersion=3 in their style; never add it to the edges of a diagram that existed before\./, name);
   });
 
   // The skill and the project instructions read the shared references, and
