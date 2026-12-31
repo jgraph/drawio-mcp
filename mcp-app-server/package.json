@@ -31,5 +31,10 @@
     "@modelcontextprotocol/client": "^2.6.0",
     "undici": "^7.30.2",
     "wrangler": "4.177.0"
+  },
+  "overrides": {
+    "miniflare": {
+      "ws": "^8.23.4"
+    }
   }
 }
