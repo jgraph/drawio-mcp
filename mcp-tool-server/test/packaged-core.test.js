@@ -92,6 +92,33 @@ test("a line that a shape was put in the way of is routed anew", async function(
   assert.equal(lineOf(routed, "e0"), lineOf(FILE, "e0"));
 });
 
+test("a saved line that no routing draws doesn't have the page routed without the limit", async function()
+{
+  // Only one line of the page is a saved one: as it was, or with a waypoint
+  // more, off both axes
+  const lines = FILE.match(/<mxCell id="e\d+"[\s\S]*?<\/mxCell>/g);
+  const saved = lineOf(FILE, "e26");
+  const page = lines.reduce(function(xml, line)
+  {
+    return (line === saved) ? xml : xml.replace(line,
+      line.replace("libavoidRouting=1;", "").replace(/<Array as="points">.*?<\/Array>/, ""));
+  }, FILE);
+  const wall = '<mxCell id="wall" value="" style="html=1;" vertex="1" parent="1"><mxGeometry x="100" y="640" width="60" height="80" as="geometry"/></mxCell>';
+  const slanted = page.replace(saved, saved.replace(/<mxPoint x="([^"]*)" y="([^"]*)"\s*\/>/, function(all, x, y)
+  {
+    return all + '<mxPoint x="' + (Number(x) + 40) + '" y="' + (Number(y) + 30) + '"/>';
+  }));
+
+  assert.equal(page.match(/libavoidRouting=1/g).length, 1);
+  assert.notEqual(slanted, page);
+  assert.deepEqual(await limitsOf(function() { return routeXml(page.replace("</root>", wall + "</root>")); }), [50, Infinity], "one in the way of a shape");
+
+  let routed = null;
+
+  assert.deepEqual(await limitsOf(async function() { routed = await routeXml(slanted); }), [50]);
+  assert.notEqual(lineOf(routed, "e26"), lineOf(slanted, "e26"), "the line is routed again");
+});
+
 function box(id, x, y, width, height)
 {
   return '<mxCell id="' + id + '" value="" style="html=1;" vertex="1" parent="1"><mxGeometry x="' + x + '" y="' + y +

@@ -477,15 +477,16 @@ function routeGraph(graph, Routing, Avoid, shared, unlimited)
   // stays by comparison with its new route, and the core in the package had no
   // limit of lines for its last step up to 1.15.5 (maxUnifyingEdges), so on a
   // page above it that route was another one: there a line stays by either. The
-  // step can take long, so it runs only where a line would move, and never for
-  // draw.io's current core, which had the limit before.
+  // step can take long, so it runs only where a line of the router (at right
+  // angles) would move, and never for draw.io's current core, which had the
+  // limit before.
   function keptBeside(solve, routes)
   {
     var stays = shared.kept.keep(asDrawn.vertices, asDrawn.edges, routes);
     var limit = Routing.maxUnifyingEdges;
 
     if (Routing === packagedRouting && edges.length > limit &&
-      edges.some(function(e) { return e.line != null && !stays[e.id]; }))
+      edges.some(function(e) { return e.line != null && !stays[e.id] && shared.kept.isRouted(e.line); }))
     {
       if (!unlimited)
       {
@@ -593,7 +594,7 @@ function routeGraph(graph, Routing, Avoid, shared, unlimited)
     // others move off them
     kept = keptBeside(solve, routes);
     routes = shared.kept.apart(drawnAs.vertices, drawnAs.edges, routes, kept);
-    routes = shared.endRoom.widenRoutes(drawnAs.vertices, drawnAs.edges, routes, second);
+    routes = shared.endRoom.widenRoutes(drawnAs.vertices, drawnAs.edges, routes, second, second);
 
     // A straight line gets two waypoints, so that its floating ends meet the
     // shapes at the points they were given
