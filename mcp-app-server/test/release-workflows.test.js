@@ -392,6 +392,24 @@ test("a production deploy that fails its smoke test is taken back", function()
   assert.match(deployed.outputs, /^previous=old@100$/m);
   assert.match(deployed.outputs, /^deployed=new$/m);
 
+  // a deploy that went well and names no version leaves none, so that the step
+  // that restores the previous one goes by the tag of the run
+  for (const record of ['{"type":"deploy"}', '{"type":"deploy","version_id":null}', '{"type":"deploy","version_id":""}', '{"type":"deploy","version_id":7}',
+    '{"type":"deploy","version_id":"new\\nprevious=x"}', '{"type":"other"}', "no JSON"])
+  {
+    const unnamed = runScript(deploy.script, { npx: npx(["old"]) + "\ncase \"$*\" in *'wrangler deploy '*) echo '" + record +
+      "' > \"$WRANGLER_OUTPUT_FILE_PATH\";; esac" }, secrets);
+
+    assert.equal(unnamed.status, 0, record + unnamed.output);
+    assert.match(unnamed.outputs, /^deployed=$/m, record);
+    assert.doesNotMatch(unnamed.outputs, /previous=x/, record);
+
+    const id = unnamed.outputs.match(/^deployed=(.*)$/m)[1];
+    const back = takeBackFailedDeploy([["new"]], "old@100", [OURS], { DEPLOY: "success", DEPLOYED: id });
+
+    assert.match(back.calls, /wrangler rollback old /, record + back.output);
+  }
+
   // the first deploy, or one that finds production split between two versions
   for (const [active, previous] of [["The Worker drawio-mcp-app has no deployments.", ""],
     ["This Worker does not exist on your account. [code: 10007]", ""], [["old@90", "older@10"], "old@90 older@10"],

@@ -487,7 +487,11 @@ jobs:
           export WRANGLER_OUTPUT_FILE_PATH="$RUNNER_TEMP/wrangler-deploy.ndjson"
           npx --no-install wrangler deploy --env "" --tag "run-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
 
-          deployed=$(node -p 'fs.readFileSync(process.env.WRANGLER_OUTPUT_FILE_PATH, "utf8").trim().split("\n").map(JSON.parse).find((e) => e.type === "deploy").version_id') || deployed=""
+          # empty where wrangler names no version: the step that restores the
+          # previous one then goes by the tag
+          deployed=$(node -p '
+            const id = fs.readFileSync(process.env.WRANGLER_OUTPUT_FILE_PATH, "utf8").trim().split("\n").map(JSON.parse).find((e) => e.type === "deploy").version_id;
+            typeof id === "string" && /^\w[\w-]*$/.test(id) ? id : ""') || deployed=""
           echo "deployed=$deployed" >> "$GITHUB_OUTPUT"
 
       - name: Smoke test
