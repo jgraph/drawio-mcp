@@ -342,7 +342,8 @@ function setEdgeStyle(style)
  * @param {string} xml - mxGraphModel or mxfile XML
  * @param {function(string)} [onLimited] - called with the XML as routed without
  *   the step of keptBeside that can take minutes, before that step runs, and
- *   only where one is needed: the result for a caller that can't wait for it
+ *   only where one is needed: the result for a caller that can't wait for it.
+ *   On a page that needs the step, every line that it might let stay is as it was
  * @returns {Promise<string>}
  */
 export async function routeXml(xml, onLimited)
@@ -391,8 +392,8 @@ export async function routeXml(xml, onLimited)
 // routeWithLibavoid in the app server. The write-back picks up the edges'
 // new geometries and styles; a page that throws stays as authored
 // (transformPages' own error handling). `shared` is what loadShared returns.
-// Without `unlimited`, the long step of keptBeside is left out; returns whether
-// it was needed.
+// Without `unlimited`, the long step of keptBeside is left out, and where it was
+// needed all lines stay that it might let stay; returns whether it was.
 function routeGraph(graph, Routing, Avoid, shared, unlimited)
 {
   var skipped = false;
@@ -490,7 +491,8 @@ function routeGraph(graph, Routing, Avoid, shared, unlimited)
       {
         skipped = true;
 
-        return stays;
+        // This may be the result, and which of them stay isn't known then
+        return Object.assign(stays, shared.kept.mayStay(asDrawn.vertices, asDrawn.edges));
       }
 
       Routing.maxUnifyingEdges = Infinity;

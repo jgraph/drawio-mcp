@@ -288,6 +288,38 @@ export function createKeptRoutes()
     return kept;
   }
 
+  /**
+   * The edges whose line some new routing may let stay: those routed before
+   * that run at right angles from shape to shape, through others or not. Where
+   * the routing to compare with isn't known, these stay.
+   *
+   * @param {Array} vertices - as for keep()
+   * @param {Array} edges - as for keep()
+   * @returns {Object} true by the id of each such edge
+   */
+  function mayStay(vertices, edges)
+  {
+    var result = Object.create(null);
+    var shapes = Object.create(null);
+
+    vertices.forEach(function(v)
+    {
+      shapes[v.id] = v;
+    });
+
+    edges.forEach(function(e)
+    {
+      var source = shapes[e.source], target = shapes[e.target];
+
+      if (e.line != null && source != null && target != null && pathOf(source, target, e, e.line) != null)
+      {
+        result[e.id] = true;
+      }
+    });
+
+    return result;
+  }
+
   // The straight pieces of a line: { axis (the coordinate its points share),
   // along, at, lo, hi }
   function piecesOf(points)
@@ -609,5 +641,5 @@ export function createKeptRoutes()
     return out;
   }
 
-  return { wasRouted: wasRouted, keep: keep, apart: apart };
+  return { wasRouted: wasRouted, keep: keep, mayStay: mayStay, apart: apart };
 }

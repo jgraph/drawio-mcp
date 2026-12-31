@@ -88,15 +88,17 @@ test("a line that a shape was put in the way of is routed anew", async function(
   assert.equal(lineOf(routed, "e0"), lineOf(FILE, "e0"));
 });
 
-test("a large page that was routed before and edited is routed, also where the step without the limit takes too long", async function()
+function box(id, x, y, width, height)
 {
-  function box(id, x, y, width, height)
-  {
-    return '<mxCell id="' + id + '" value="" style="html=1;" vertex="1" parent="1"><mxGeometry x="' + x + '" y="' + y +
-      '" width="' + width + '" height="' + height + '" as="geometry"/></mxCell>';
-  }
+  return '<mxCell id="' + id + '" value="" style="html=1;" vertex="1" parent="1"><mxGeometry x="' + x + '" y="' + y +
+    '" width="' + width + '" height="' + height + '" as="geometry"/></mxCell>';
+}
 
-  // 10 x 10 shapes that are all connected: without the limit it takes minutes
+// A page of 10 x 10 shapes that are all connected, routed and then edited: a
+// shape in the way of some lines, and a new line. Without the limit it takes
+// minutes
+async function editedPage()
+{
   let cells = '<mxCell id="0"/><mxCell id="1" parent="0"/>';
 
   for (let i = 0; i < 10; i++)
@@ -114,28 +116,72 @@ test("a large page that was routed before and edited is routed, also where the s
 
   assert.equal(file.match(/libavoidRouting=1/g).length, 100);
 
-  // A shape in the way of some lines, and a new line
-  const edited = file.replace("</root>", box("wall", 280, 300, 60, 80) +
+  return file.replace("</root>", box("wall", 280, 300, 60, 80) +
     '<mxCell id="new" value="" style="html=1;" edge="1" parent="1" source="s0" target="wall"><mxGeometry relative="1" as="geometry"/></mxCell></root>');
+}
+
+// Routes with 5 s, too few for the step without the limit on that page
+async function routeInShortTime(xml)
+{
   const ms = ROUTING_LIMIT.ms;
 
   ROUTING_LIMIT.ms = 5000;
 
   try
   {
-    const result = await routeXmlInTime(edited);
-
-    assert.equal(result.failed, null);
-    assert.match(lineOf(result.xml, "new"), /libavoidRouting=1;.*<mxPoint/);
-
-    // The next one has a new thread
-    const next = await routeXmlInTime(FILE);
-
-    assert.equal(next.failed, null);
-    assert.equal(next.xml, FILE);
+    return await routeXmlInTime(xml);
   }
   finally
   {
     ROUTING_LIMIT.ms = ms;
   }
+}
+
+test("a large page that was routed before and edited is routed, also where the step without the limit takes too long", async function()
+{
+  const result = await routeInShortTime(await editedPage());
+
+  assert.equal(result.failed, null);
+  assert.match(lineOf(result.xml, "new"), /libavoidRouting=1;.*<mxPoint/);
+
+  // The next one has a new thread
+  const next = await routeInShortTime(FILE);
+
+  assert.equal(next.failed, null);
+  assert.equal(next.xml, FILE);
+});
+
+test("where the time is up before it is known whether a saved line stays, it stays, on every page", async function()
+{
+  // Beside the others a line that lies 3 px off its connection points, as where
+  // the router spread the lines that share one, and one that ends beside its
+  // shape, which no route can keep
+  function saved(id, target, y, style)
+  {
+    return '<mxCell id="' + id + '" value="" style="' + style + 'edgeStyle=orthogonalEdgeStyle;rounded=0;libavoidRouting=1;orthogonalLoop=1;jettySize=auto;html=1;" ' +
+      'edge="1" parent="1" source="a" target="' + target + '"><mxGeometry relative="1" as="geometry"><Array as="points">' +
+      '<mxPoint x="200" y="' + y + '"/><mxPoint x="400" y="' + y + '"/></Array></mxGeometry></mxCell>';
+  }
+
+  const edited = (await editedPage()).replace("</root>", box("a", 0, 1200, 100, 40) + box("b", 600, 1200, 100, 40) +
+    saved("off", "b", 1223, "exitX=1;exitY=0.5;entryX=0;entryY=0.5;") + saved("beside", "b", 1300, "") + "</root>");
+  const page = /<mxGraphModel[\s\S]*<\/mxGraphModel>/;
+  const first = page.exec(FILE)[0];
+  const file = '<mxfile><diagram id="one" name="One">' + first + '</diagram><diagram id="two" name="Two">' + edited + "</diagram></mxfile>";
+  const result = await routeInShortTime(file);
+  const pages = result.xml.split("</diagram>");
+
+  assert.equal(result.failed, null);
+  assert.equal(page.exec(pages[0])[0], first, "the page that wasn't touched");
+
+  // On the page that took too long only what can't stay is routed
+  const changed = edited.match(/<mxCell id="[^"]*"/g).map(function(start)
+  {
+    return start.slice(12, -1);
+  }).filter(function(id)
+  {
+    return lineOf(pages[1], id) !== lineOf(edited, id);
+  });
+
+  assert.deepEqual(changed, ["new", "beside"]);
 });

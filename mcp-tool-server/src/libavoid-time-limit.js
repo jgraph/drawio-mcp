@@ -5,7 +5,8 @@
 // the same code with the same order of pages. When the time is up, the
 // diagram stays as it was written, as whenever routing isn't possible, and
 // draw.io draws its lines itself. Where only the long step of keptBeside
-// (libavoid-pass.js) is left by then, it has the routes from before that step.
+// (libavoid-pass.js) is left by then, it has the routes from before that step,
+// and the lines that step is about stay as they were written.
 
 import { Worker } from "node:worker_threads";
 import { ROUTING_CORE } from "./cdn-cache.js";
