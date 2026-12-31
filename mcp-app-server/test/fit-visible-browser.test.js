@@ -5,7 +5,7 @@ import http from "node:http";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { buildHtml } from "../src/shared.js";
-import { startMirror } from "../test-support/viewer-mirror.js";
+import { downloadFailure, startMirror } from "../test-support/viewer-mirror.js";
 
 // Fit and "Zoom in from the top" (1:1) place the diagram in the part of the
 // card the user sees. In Claude.ai fullscreen is a side panel; back inline,
@@ -317,7 +317,7 @@ async function run()
   {
     await mirror.close();
 
-    return { skip: "the viewer could not be loaded: " + e.message };
+    return { skip: "the viewer could not be loaded: " + downloadFailure(e) };
   }
 
   var server = http.createServer(function(req, res)

@@ -4,7 +4,7 @@ import http from "node:http";
 import { createRequire } from "node:module";
 import { buildHtml } from "../src/shared.js";
 import { makeRoomForArrows } from "../../shared/edge-end-room.js";
-import { ROUTER_FILES, VIEWER_FILE, startMirror } from "../test-support/viewer-mirror.js";
+import { ROUTER_FILES, VIEWER_FILE, downloadFailure, startMirror } from "../test-support/viewer-mirror.js";
 import { waitForViewer } from "./viewer-ready.js";
 
 // Whether draw.io draws the room for the arrowhead that shared/edge-end-room.js
@@ -174,7 +174,7 @@ async function run()
   {
     await mirror.close();
 
-    return { skip: "the viewer could not be loaded: " + e.message };
+    return { skip: "the viewer could not be loaded: " + downloadFailure(e) };
   }
 
   const server = http.createServer(function(req, res)
