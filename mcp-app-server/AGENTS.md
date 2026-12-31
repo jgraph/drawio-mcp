@@ -371,6 +371,8 @@ npm run dev:worker     # Wrangler local dev (port 8787)
 npm run deploy         # Build + deploy to Cloudflare Workers
 ```
 
+`overrides` in `package.json` gives wrangler's local runtime (miniflare) a later `ws` than the one exact version it names; `test/dependency-floors.test.js` holds the lockfile to it. Neither the Worker nor the Docker image contains `ws`. On a wrangler update, drop the override once miniflare itself asks for that version or a later one.
+
 Every deploy to production, `npm run deploy` and `npx wrangler deploy --env ""` by hand among them, first compares existing diagrams with every version that gets traffic (in `deploy-app-server.yml` a job without secrets does, and the deploy only makes sure of it; `[build]` in `wrangler.toml` runs [`../release-check/check.mjs app-server`](../release-check/AGENTS.md)) and ends when one is drawn differently. It needs Chrome, Edge or Chromium (`CHROME_PATH`), the network, the repository's whole history and six to ten minutes. Staging deploys and `wrangler rollback` go without it.
 
 ## Docker
