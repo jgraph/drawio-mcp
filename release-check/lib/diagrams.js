@@ -7,8 +7,8 @@ import { brotliDecompressSync } from "node:zlib";
 export const SET =
 {
   file: new URL("../diagrams.json.br", import.meta.url),
-  sha256: "89e8606dc3dd384eb23aafe96827db153aa1c00e7971209286458634893aaba7",
-  counts: { diagram: 463, template: 116, written: 690, recorded: 30, text: 39 }
+  sha256: "7f71b69512902ea2e5fc264691a66a2e4e69bfe51e0fa2017789253f1eccf5a7",
+  counts: { diagram: 463, template: 116, written: 691, recorded: 30, text: 39 }
 };
 
 /** The kind of a diagram: the part of its name before the colon. */

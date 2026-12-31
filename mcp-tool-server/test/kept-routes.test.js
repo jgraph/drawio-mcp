@@ -116,6 +116,26 @@ test("a line a few pixels off its connection point stays only where a new one is
   assert.equal(keeps(at(55), pins, { e: at(37) }), false, "the shape was moved further");
 });
 
+test("a line may stay by some routing where it runs at right angles from shape to shape", function()
+{
+  const pins = { sourceConstraint: { x: 1, y: 0.5 }, targetConstraint: { x: 0, y: 0.5 } };
+
+  function may(line, more)
+  {
+    return kept.mayStay(SHAPES, [Object.assign({ id: "e", source: "a", target: "b", sourceConstraint: null,
+      targetConstraint: null, line: line }, more)]).e === true;
+  }
+
+  assert.equal(may([{ x: 50, y: 230 }]), true, "fits");
+  assert.equal(may([{ x: 350, y: 30 }]), true, "through a shape");
+  assert.equal(may([{ x: 150, y: 37 }, { x: 150, y: 230 }], pins), true, "off its connection point");
+  assert.equal(may([{ x: 150, y: 90 }, { x: 150, y: 230 }]), false, "beside its shape");
+  assert.equal(may([{ x: 150, y: 30 }, { x: 160, y: 230 }]), false, "slanted");
+  assert.equal(may([{ x: NaN, y: 230 }]), false, "no number");
+  assert.equal(may(null), false, "never routed");
+  assert.equal(may([{ x: 50, y: 230 }], { source: "gone" }), false, "no shape");
+});
+
 test("points and ids that aren't what they should be keep nothing and throw nothing", function()
 {
   for (const p of [{ x: NaN, y: 30 }, { x: Infinity, y: 30 }, { x: 50, y: -Infinity }, {}, { x: undefined, y: 230 }])

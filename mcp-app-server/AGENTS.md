@@ -371,7 +371,7 @@ npm run dev:worker     # Wrangler local dev (port 8787)
 npm run deploy         # Build + deploy to Cloudflare Workers
 ```
 
-Every deploy to production, `npm run deploy` and `npx wrangler deploy --env ""` by hand among them, first compares existing diagrams with every version that gets traffic (in `deploy-app-server.yml` a job without secrets does, and the deploy only makes sure of it; `[build]` in `wrangler.toml` runs [`../release-check/check.mjs app-server`](../release-check/AGENTS.md)) and ends when one is drawn differently. It needs Chrome, Edge or Chromium (`CHROME_PATH`), the network, the repository's whole history and five to eight minutes. Staging deploys and `wrangler rollback` go without it.
+Every deploy to production, `npm run deploy` and `npx wrangler deploy --env ""` by hand among them, first compares existing diagrams with every version that gets traffic (in `deploy-app-server.yml` a job without secrets does, and the deploy only makes sure of it; `[build]` in `wrangler.toml` runs [`../release-check/check.mjs app-server`](../release-check/AGENTS.md)) and ends when one is drawn differently. It needs Chrome, Edge or Chromium (`CHROME_PATH`), the network, the repository's whole history and six to ten minutes. Staging deploys and `wrangler rollback` go without it.
 
 ## Docker
 

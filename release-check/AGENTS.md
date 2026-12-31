@@ -50,13 +50,13 @@ Both sides get the same files of draw.io, the same fonts (web fonts are blocked)
 
 ## The set
 
-`diagrams.json.br` is Brotli-compressed JSON, 1,338 entries, `{ name, xml }` or `{ name, source }`. The kind is the part of the name before the colon:
+`diagrams.json.br` is Brotli-compressed JSON, 1,339 entries, `{ name, xml }` or `{ name, source }`. The kind is the part of the name before the colon:
 
 | Kind | Number | From |
 |---|---|---|
 | `diagram` | 463 | [jgraph/drawio-diagrams](https://github.com/jgraph/drawio-diagrams), commit `844e04e1` |
 | `template` | 116 | [jgraph/drawio](https://github.com/jgraph/drawio) v33.0.9, commit `cdf72adc`, `src/main/webapp/templates` |
-| `written` | 690 | generated from seeds: what a model writes, with labels, containers, fixed ends and waypoints |
+| `written` | 691 | generated from seeds: what a model writes, with labels, containers, fixed ends and waypoints; number 701 was added since one of its 51 lines moved with the core in the package |
 | `recorded` | 30 | `mcp-tool-server/test/fixtures/existing-diagrams.json` |
 | `text` | 39 | Mermaid (35 types), PlantUML and CSV, as a chat holds them |
 

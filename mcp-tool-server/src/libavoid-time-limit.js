@@ -4,7 +4,10 @@
 // meanwhile. The routes are those of routeXml,
 // the same code with the same order of pages. When the time is up, the
 // diagram stays as it was written, as whenever routing isn't possible, and
-// draw.io draws its lines itself.
+// draw.io draws its lines itself. Where only the long step of keptBeside
+// (libavoid-pass.js) is left by then, it has the routes from before that step,
+// and the lines that step is about stay as they were written, also through a
+// shape that was put in their way: the result says so (`partial`).
 
 import { Worker } from "node:worker_threads";
 import { ROUTING_CORE } from "./cdn-cache.js";
@@ -19,6 +22,9 @@ let queue = Promise.resolve();
 // Ends the run that is under way: finish(result, reason), reason null when the
 // pass has run, whether it changed anything or not
 let finish = null;
+
+// The XML routed without the long step, once the run under way has it
+let limited = null;
 
 function getWorker()
 {
@@ -42,7 +48,14 @@ function getWorker()
 
     created.on("message", function(routed)
     {
-      ended(routed, null);
+      if (routed.done)
+      {
+        ended(routed.xml, null);
+      }
+      else if (worker === created && finish != null)
+      {
+        limited = routed.xml;
+      }
     });
     created.on("error", function(error)
     {
@@ -64,6 +77,7 @@ function run(xml)
   {
     let timer = null;
 
+    limited = null;
     finish = function(result, reason)
     {
       const current = worker;
@@ -82,7 +96,14 @@ function run(xml)
         current.terminate();
       }
 
-      resolve({ xml: (reason == null) ? result : xml, failed: reason });
+      if (reason != null && limited != null)
+      {
+        resolve({ xml: limited, failed: null, partial: reason });
+      }
+      else
+      {
+        resolve({ xml: (reason == null) ? result : xml, failed: reason, partial: null });
+      }
     };
 
     try
@@ -108,8 +129,10 @@ function run(xml)
  * run one after the other, each with the whole time. Never rejects.
  *
  * @param {string} xml
- * @returns {Promise<{xml: string, failed: string|null}>} the routed XML, or
- *   the one given and why it isn't routed
+ * @returns {Promise<{xml: string, failed: string|null, partial: string|null}>}
+ *   the routed XML, or the one given and why it isn't routed (failed). Where
+ *   it is routed without the long step of keptBeside, partial says why: saved
+ *   lines may then run through shapes
  */
 export function routeXmlInTime(xml)
 {

@@ -690,6 +690,13 @@ async function prepareXml(content, args, notes, saved)
       notes.push("NOTE: the libavoid routing did not finish (" + routed.failed + "); the diagram " +
         shown + " with the edges as you wrote them.");
     }
+    else if (routed.partial != null)
+    {
+      notes.push("NOTE: the last step of the libavoid routing did not finish (" + routed.partial +
+        "); the diagram " + shown + " with its other edges routed, but edges that were routed before may be " +
+        "as you wrote them, also where they run through a shape. To route such an edge anew, remove " +
+        "libavoidRouting=1 from its style and send the diagram again.");
+    }
   }
 
   // The passes are done with the versions of the edges. From here on the
