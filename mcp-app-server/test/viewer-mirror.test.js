@@ -5,7 +5,7 @@ import http from "node:http";
 import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { buildHtml } from "../src/shared.js";
-import { CDN, MERMAID_FILE, ROUTER_FILES, VIEWER_FILE, startMirror } from "../test-support/viewer-mirror.js";
+import { CDN, DownloadError, MERMAID_FILE, ROUTER_FILES, VIEWER_FILE, downloadFailure, startMirror } from "../test-support/viewer-mirror.js";
 
 // The mirror that gives the browser tests draw.io's files
 // (test-support/viewer-mirror.js), against a stand-in for the CDN that fails,
@@ -133,6 +133,9 @@ for (const status of [404, 503])
         assert.ok(e.message.includes(VIEWER_FILE), e.message);
         assert.match(e.message, new RegExp("could not be downloaded: HTTP " + status));
 
+        // a file that is gone fails the browser tests, a CDN out of order skips them
+        assert.equal(e instanceof DownloadError, status === 503);
+
         return true;
       });
     });
@@ -165,6 +168,29 @@ test("a file asked for that the page doesn't load is an error", { timeout: 30000
   {
     await assert.rejects(mirror.localize("<p></p>", [VIEWER_FILE]), /viewer-static\S* is not in the page/);
   });
+});
+
+test("only a download that failed is a reason to skip, an error of the page is thrown", { timeout: 30000 }, async function()
+{
+  function failure(mirror, html, needed)
+  {
+    return mirror.localize(html, needed).then(assert.fail, downloadFailure);
+  }
+
+  const html = buildHtml("", "", null, {});
+
+  await withCdn([dropped], async function(mirror)
+  {
+    assert.match(await failure(mirror, html), /could not be downloaded: /);
+
+    // a tag that is missing or was renamed, whatever the downloads do
+    for (const page of [html.replaceAll(VIEWER_FILE, "viewer-renamed.js"), html.replaceAll(MERMAID_FILE, "mermaid.js")])
+    {
+      await assert.rejects(failure(mirror, page, [VIEWER_FILE, MERMAID_FILE]), /is not in the page/);
+    }
+  });
+
+  assert.throws(function() { downloadFailure(new TypeError("x is not a function")); }, /x is not a function/);
 });
 
 test("a download that trickles in is given up in the end", { timeout: 10000 }, async function()
@@ -243,6 +269,9 @@ test("a browser test is skipped only for a file that couldn't be downloaded", fu
 
       assert.deepEqual(before, ["try", "{"], name + ": " + line.trim());
       assert.match(after, /^\}\s*catch \(e\)/, name + ": " + line.trim());
+
+      // the reason to skip is that of a failed download, any other error is thrown
+      assert.match(after.slice(0, after.indexOf("\n\n", after.indexOf("skip"))), /skip[:=\s]+"[^"]*" \+ downloadFailure\(e\)/, name + ": " + line.trim());
       assert.doesNotMatch(line, /buildHtml|readFile|writeFile|pako/, name);
       checked++;
     }
