@@ -284,7 +284,8 @@ DIAGRAMS.forEach(function(d)
   {
     assert.deepEqual(drawn(await evaluate(route, d.xml)), d.viewer);
     assert.deepEqual(drawn(await evaluate(route, marked(d.xml, 1))), d.version1.viewer, "with edgeVersion=1");
-    assert.deepEqual(drawn(await evaluate(route, marked(d.xml, 2))), drawn(await evaluate(route, marked(d.xml))), "version 3 is only for the servers");
+    assert.deepEqual(drawn(await evaluate(route, marked(d.xml, 2))), d.version2.viewer, "with edgeVersion=2");
+    assert.deepEqual(drawn(await evaluate(route, marked(d.xml))), d.version2.viewer, "version 3 is only for the servers");
   });
 });
 
