@@ -236,18 +236,21 @@ export function searchShapesWithMeta(shapeIndex, tagMap, query, limit)
   }
 
   // Normalize: split compound tokens like "pid2misc" → ["pid", "misc"]
-  var rawTerms = query.toLowerCase().split(/\s+/).filter(function(t) { return t.length > 0; });
+  var rawTerms = query.split(/\s+/).filter(function(t) { return t.length > 0; });
   var terms = [];
   var seen = Object.create(null);
 
   for (var i = 0; i < rawTerms.length; i++)
   {
-    var subTokens = splitCompoundToken(rawTerms[i]);
+    // The camelCase split needs the original case. A word that is itself a
+    // tag, such as "discInst", is not split at its capitals.
+    var term = rawTerms[i].toLowerCase();
+    var subTokens = splitCompoundToken(tagMap[term] ? term : rawTerms[i]);
 
     // If splitting produced nothing useful, keep the original if long enough
-    if (subTokens.length === 0 && rawTerms[i].length >= 2)
+    if (subTokens.length === 0 && term.length >= 2)
     {
-      subTokens = [rawTerms[i]];
+      subTokens = [term];
     }
 
     for (var j = 0; j < subTokens.length; j++)

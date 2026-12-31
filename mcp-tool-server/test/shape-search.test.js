@@ -54,3 +54,17 @@ test("strong flag reflects exact full-term coverage", function ()
   // No match at all
   assert.equal(searchShapesWithMeta(SHAPE_INDEX, TAG_MAP, "zzzz", 5).strong, false);
 });
+
+test("a camelCase word is split, unless it is a tag itself", function ()
+{
+  const index =
+  [
+    { style: "rounded=1;", w: 1, h: 1, title: "Load Balancer", tags: "load balancer" },
+    { style: "rounded=0;", w: 1, h: 1, title: "Discrete Instrument", tags: "discinst" },
+  ];
+  const tagMap = buildTagMap(index);
+  const titles = (query) => searchShapes(index, tagMap, query, 5).map((shape) => shape.title);
+
+  assert.deepEqual(titles("loadBalancer"), ["Load Balancer"]);
+  assert.deepEqual(titles("discInst"), ["Discrete Instrument"]);
+});
