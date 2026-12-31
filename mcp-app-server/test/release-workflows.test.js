@@ -200,6 +200,18 @@ test("the docs start every release workflow with the reviewed commit", function(
   assert.ok(commands >= 4);
 });
 
+test("a release branch that got another commit leaves no pull request open once the reviewed one is on main", function()
+{
+  const steps = readFileSync(path.join(ROOT, "docs/release.md"), "utf8").split("## Bringing the version bump to `main`")[1].split("\n## ")[0];
+  const push = steps.split("\n").find(function(line) { return line.startsWith("4. "); });
+
+  // GitHub marks a pull request as merged only by the commit at its head, and
+  // an open one of a release branch holds every other merge (AGENTS.md)
+  assert.match(push, /marks the pull request as merged where `\$sha` is its head/);
+  assert.match(push, /another commit[^.]*stays open[^.]*close it[^.]*`gh pr close/);
+  assert.match(readFileSync(path.join(ROOT, "AGENTS.md"), "utf8"), /`release\/<versions>` is the sign of one/);
+});
+
 test("the README publishes to the registry after npm and the hosted server, as docs/release.md does", function()
 {
   const readme = readFileSync(path.join(ROOT, "mcp-app-server/README.md"), "utf8").replace(/\r\n/g, "\n");
