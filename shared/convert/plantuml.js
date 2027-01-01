@@ -67,6 +67,9 @@ const PARTITION_LINE = new RegExp("^partition(?=\\s)" + MARKED_LINK_NEXT, "i");
 const SETTING_LINK = new RegExp("^(?!(?:hide|show)\\s+<<[\\s-]*[^<>\\s\\[-][^<>]*>>)(?:title|caption|header|footer|legend|mainframe|scale|hide|show|newpage|skinparam|allowmixing)" +
   "[^\\s<>|*#{}+^\\\\/\\-:\"()\\[\\]]*(?![^\\s<>|*#{}+^\\\\/\\-:\"()\\[\\]])(?=" + MARKED_LINK + ")", "i");
 
+// The word of a setting alone, not a name that only starts with it (`title.Status`)
+const SETTING_WORD = /^(?:title|caption|header|footer|legend|mainframe|scale|hide|show|newpage|skinparam|allowmixing)$/i;
+
 // Lines only a sequence diagram has
 const SEQUENCE_LINE = new RegExp("^\\s*(" + PARTICIPANT_KINDS.join("|") + ")\\s+\\S|^\\s*(activate|deactivate|destroy|create|autonumber|autoactivate|" +
   "return)\\b|^\\s*(alt|opt|loop|par2?|break|critical|group)\\b|^\\s*note\\s+over\\b|^\\s*ref\\s+over\\b|^\\s*==.*==\\s*$|^\\s*\\.\\.\\.|" +
@@ -965,8 +968,10 @@ function parseSequence(lines, partial)
     const arrow = SETTING_LINK.test(s) ? ARROW.exec(s) : null;
     // one with only a cross or a circle needs no text either (`Legend -x Api`);
     // where nothing after it can be a receiver, it is the setting's text
-    // (`title -x (draft copy)`, `title -x : draft`)
-    const message = arrow != null && isMessage(arrow) && hasReceiver(arrow[2], readReceiver(arrow[3]));
+    // (`title -x (draft copy)`, `title -x : draft`), unless the name only
+    // starts with its word (`title.Status -x : draft`)
+    const message = arrow != null && isMessage(arrow) &&
+      (!SETTING_WORD.test(arrow[1]) || hasReceiver(arrow[2], readReceiver(arrow[3])));
     const skipped = message || s !== st.text ? -1 : skipSetting(lines, i, ignored);
 
     if (skipped >= 0)

@@ -320,6 +320,23 @@ export function createKeptRoutes()
     return result;
   }
 
+  /**
+   * Whether a routing can have drawn these waypoints: the router turns at right
+   * angles, so a line with a slanted piece between two of them is none of its
+   * lines, and no new routing lets it stay. The pieces at the ends don't count,
+   * as where they meet their shapes isn't written.
+   *
+   * @param {Array} line - the waypoints
+   * @returns {boolean}
+   */
+  function isRouted(line)
+  {
+    return line.every(function(p, i)
+    {
+      return isFinite(p.x + p.y) && (i === 0 || near(p.x, line[i - 1].x) || near(p.y, line[i - 1].y));
+    });
+  }
+
   // The straight pieces of a line: { axis (the coordinate its points share),
   // along, at, lo, hi }
   function piecesOf(points)
@@ -641,5 +658,5 @@ export function createKeptRoutes()
     return out;
   }
 
-  return { wasRouted: wasRouted, keep: keep, mayStay: mayStay, apart: apart };
+  return { wasRouted: wasRouted, keep: keep, mayStay: mayStay, isRouted: isRouted, apart: apart };
 }

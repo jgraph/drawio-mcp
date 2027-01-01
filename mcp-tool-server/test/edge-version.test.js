@@ -40,9 +40,22 @@ test("only a whole number is a version, and never more than the newest one", fun
     " edgeVersion = 1 ;": 1,
     "edgeVersion=01;": 1,
     "edgeVersion=2;": 2,
+    "edgeVersion=v3;": 3,
+    "edgeVersion= v3 ;": 3,
+    // The releases with version 2 read a higher number as 2, and it stays that
     "edgeVersion=3;": 2,
+    "edgeVersion=03;": 2,
+    "edgeVersion=4;": 2,
     "edgeVersion=99;": 2,
     "edgeVersion=99999999999999999999999999999999;": 2,
+    // Only what a version is written as counts
+    "edgeVersion=v1;": 0,
+    "edgeVersion=v2;": 0,
+    "edgeVersion=v4;": 0,
+    "edgeVersion=V3;": 0,
+    "edgeVersion=v3x;": 0,
+    "edgeVersion=v03;": 0,
+    "edgeVersion=constructor;": 0,
     "edgeVersion=0;": 0,
     "edgeVersion=-1;": 0,
     "edgeVersion=1.5;": 0,
@@ -306,4 +319,12 @@ test("a page has what version 2 brought where an edge asks for it and none has v
   {
     assert.equal(versions.pageHas(2, found), has, JSON.stringify(found));
   }
+
+  // The same for version 3, which is on a page with 2 as well what 2 was
+  for (const [found, has] of [[[3], true], [[3, 0], true], [[2], false], [[3, 2], false], [[3, 1], false]])
+  {
+    assert.equal(versions.pageHas(3, found), has, JSON.stringify(found));
+  }
+
+  assert.equal(versions.pageHas(2, [3, 2]), true);
 });

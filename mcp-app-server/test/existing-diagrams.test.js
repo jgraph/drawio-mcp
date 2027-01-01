@@ -48,7 +48,7 @@ async function sent(args)
 // Edges as a model writes them today, or wrote them with an earlier version
 function marked(xml, version)
 {
-  return xml.replace(/edgeStyle=orthogonalEdgeStyle;/g, "edgeStyle=orthogonalEdgeStyle;edgeVersion=" + (version || 2) + ";");
+  return xml.replace(/edgeStyle=orthogonalEdgeStyle;/g, "edgeStyle=orthogonalEdgeStyle;edgeVersion=" + (version || "v3") + ";");
 }
 
 fixture.diagrams.forEach(function(d, i)
@@ -88,7 +88,7 @@ test("the viewer gets the version of the edges, the link to draw.io doesn't", as
   const link = result.content.map(function(block) { return block.text; }).join("\n").match(/https:\/\/app\.diagrams\.net\/[^\s)]*#R([^\s)]*)/);
   const opened = decodeURIComponent(zlib.inflateRawSync(Buffer.from(decodeURIComponent(link[1]), "base64")).toString("latin1"));
 
-  assert.match(JSON.parse(result.content[0].text).xml, /edgeVersion=2;/);
+  assert.match(JSON.parse(result.content[0].text).xml, /edgeVersion=v3;/);
   assert.match(opened, /<mxCell [^>]*edge="1"/);
   assert.doesNotMatch(opened, /edgeVersion/);
 });

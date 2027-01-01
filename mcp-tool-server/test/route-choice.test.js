@@ -18,7 +18,7 @@ ROUTING_CORE.url = fileURLToPath(new URL("../vendor/libavoid/libavoid-routing.js
 const BOX = "rounded=1;whiteSpace=wrap;html=1;";
 // Edges drawn for the rules there are today (shared/edge-version.js): others
 // keep the first routing.
-const EDGE = "edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;edgeVersion=2;";
+const EDGE = "edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;edgeVersion=v3;";
 
 function vertex(id, x, y, w, h, style, label)
 {
@@ -407,7 +407,7 @@ test("one labeled edge of one point doesn't keep a page from the better routing,
 
     return ["e0", "e1", "e2"].map(function(id) { return points(routed, id); });
   };
-  const first = await lines(model(page).replaceAll("edgeVersion=2;", ""));
+  const first = await lines(model(page).replaceAll("edgeVersion=v3;", ""));
   const better = await lines(model(page));
 
   assert.notDeepEqual(better, first, "the two differ, or this shows nothing");
@@ -417,7 +417,7 @@ test("one labeled edge of one point doesn't keep a page from the better routing,
   // What edgeVersion=1 did stays: the other way round in both
   const released = function(style)
   {
-    return lines(model(page.concat(style == null ? [] : loose(style))).replaceAll("edgeVersion=2;", "edgeVersion=1;"));
+    return lines(model(page.concat(style == null ? [] : loose(style))).replaceAll("edgeVersion=v3;", "edgeVersion=1;"));
   };
 
   assert.deepEqual(await released(), better);

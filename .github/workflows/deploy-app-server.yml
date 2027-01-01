@@ -44,6 +44,9 @@ name: Deploy App Server
 # as the run names them ("Live before this run"). Or in the Cloudflare
 # dashboard (Workers > drawio-mcp-app > Deployments). A run replaces a live
 # commit it knows only with that commit or one that contains it.
+#
+# Not by hand to a version that doesn't know the newest mark of edgeVersion
+# (docs/release.md) once chats have been drawn with it: release a fix instead.
 
 on:
   workflow_dispatch:
@@ -325,7 +328,7 @@ jobs:
                 const has = (codes) => Array.isArray(errors) && errors.some((e) => codes.includes(e?.code) &&
                   !(e.code === 9109 && /^unauthorized to access/i.test(e.message)));
                 console.error(told);
-                fs.writeFileSync(file + "-told", told.replaceAll("%", "%25"));
+                try { fs.writeFileSync(file + "-told", told.replaceAll("%", "%25")); } catch (e) { console.error(e.message); }
                 if (success !== false || !/^4/.test(status) || /^4(08|29)$/.test(status)) process.exit(2);
                 if (status === "401" || (/^40[03]$/.test(status) && has([6003, 9106, 9109])) || (status === "400" && has([10000]))) process.exit(4);
                 process.exit((status === "403") ? 1 : 3);
@@ -487,7 +490,11 @@ jobs:
           export WRANGLER_OUTPUT_FILE_PATH="$RUNNER_TEMP/wrangler-deploy.ndjson"
           npx --no-install wrangler deploy --env "" --tag "run-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
 
-          deployed=$(node -p 'fs.readFileSync(process.env.WRANGLER_OUTPUT_FILE_PATH, "utf8").trim().split("\n").map(JSON.parse).find((e) => e.type === "deploy").version_id') || deployed=""
+          # empty where wrangler names no version: the step that restores the
+          # previous one then goes by the tag
+          deployed=$(node -p '
+            const id = fs.readFileSync(process.env.WRANGLER_OUTPUT_FILE_PATH, "utf8").trim().split("\n").map(JSON.parse).find((e) => e.type === "deploy").version_id;
+            typeof id === "string" && /^\w[\w-]*$/.test(id) ? id : ""') || deployed=""
           echo "deployed=$deployed" >> "$GITHUB_OUTPUT"
 
       - name: Smoke test
@@ -508,9 +515,10 @@ jobs:
           DEPLOYED: ${{ steps.deploy.outputs.deployed }}
         run: |
           # the versions that are live, "none" without any, empty where wrangler
-          # doesn't say it
+          # doesn't say it. "none" only where it is still so at the last try, as
+          # a deploy that failed can take effect a moment later.
           live() {
-            local status="$RUNNER_TEMP/wrangler-status" versions attempt
+            local status="$RUNNER_TEMP/wrangler-status" versions attempt none
 
             for attempt in 1 2 3 4 5; do
               if npx --no-install wrangler deployments status --json --env "" > "$status" 2> "$status.err" &&
@@ -519,13 +527,16 @@ jobs:
                 echo "$versions"
                 return
               elif grep -qE 'has no deployments|code: 10007' "$status" "$status.err"; then
-                echo none
-                return
+                none=none
+              else
+                none=""
               fi
 
               cat "$status.err" >&2
               [ "$attempt" = 5 ] || sleep 5
             done
+
+            echo "$none"
           }
 
           active=$(live)
@@ -542,10 +553,16 @@ jobs:
           # wrangler names its version only when all went well. It can fail with
           # it live already, at the routes: then one version has all the traffic
           # that had none before, and Cloudflare has the tag of this run for it.
-          # The version itself isn't asked, as a broken one doesn't answer.
-          if [ "$DEPLOY" = "failure" ] && [ -n "$active" ]; then
+          # The version itself isn't asked, as a broken one doesn't answer. The
+          # same goes for a deploy that went well but left no id to read.
+          if [ -z "$DEPLOYED" ] && [ -n "$active" ]; then
             if [[ "$active" == *" "* ]] || [[ " $PREVIOUS" == *" $active@"* ]]; then
-              echo "::notice::The deploy failed before its version was live (now: $active): nothing to restore."
+              if [ "$DEPLOY" = "failure" ]; then
+                echo "::notice::The deploy failed before its version was live (now: $active): nothing to restore."
+              else
+                echo "::notice::Production serves $active, no longer only the version of this run: nothing to restore."
+              fi
+
               exit 0
             fi
 

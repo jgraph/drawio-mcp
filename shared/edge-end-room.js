@@ -48,6 +48,8 @@ export function createEndRoom()
   var PAD = 8;
   // Comparisons one diagram may take: the lanes not reached keep their place
   var MAX_WORK = 20000000;
+  // How many shorter ways are tried one by one (`every` of widen)
+  var MAX_TRIES = 400;
 
   function number(value, fallback)
   {
@@ -232,10 +234,14 @@ export function createEndRoom()
    * @param {Array} boxes - every shape, absolute: { x, y, w, h }
    * @param {boolean} [second] - whether the page has what edgeVersion=2 has:
    *   a lane goes as far as it can without pushing the next one onto a shape
+   * @param {boolean} [every] - whether the page has what edgeVersion=v3 has:
+   *   the shorter ways are tried one by one where the search may have missed
+   *   one. On the servers only: in the viewer a lane goes as far as the search
+   *   takes it
    * @returns {Object} by the id of a line the lanes that moved:
    *   [{ axis, along, from, to, lo, hi }], for moved()
    */
-  function widen(lines, boxes, second)
+  function widen(lines, boxes, second, every)
   {
     var out = Object.create(null);
     var work = 0;
@@ -487,6 +493,23 @@ export function createEndRoom()
         search(true);
       }
 
+      // Each lane next to it can rule out ways of its own, so those that are
+      // left may lie between others, where halving misses them
+      if (stopped && every)
+      {
+        var found = (plan != null) ? plan[0].by : 0;
+
+        for (var by = Math.ceil(Math.min(d, lane.line.most)) - 1, tries = 0; by > found && tries < MAX_TRIES && work <= MAX_WORK; by--, tries++)
+        {
+          var longer = moves(lane, by);
+
+          if (longer != null)
+          {
+            return longer;
+          }
+        }
+      }
+
       return plan;
     }
 
@@ -555,9 +578,10 @@ export function createEndRoom()
    *   targetConstraint, room: {source, target}, fixed (its route stays as it is) }
    * @param {Object} routes - the waypoints by the id of the edge; not changed
    * @param {boolean} [second] - as for widen
+   * @param {boolean} [every] - as for widen
    * @returns {Object} the routes, with new points where a lane moved
    */
-  function widenRoutes(vertices, edges, routes, second)
+  function widenRoutes(vertices, edges, routes, second, every)
   {
     var shapes = Object.create(null);
     var result = Object.create(null);
@@ -595,7 +619,7 @@ export function createEndRoom()
       return { id: e.id, points: (from != null ? [from] : []).concat(route, to != null ? [to] : []),
         openSource: from == null, openTarget: to == null, room: (e.source === e.target) ? null : e.room,
         fixed: e.fixed };
-    }).filter(Boolean), vertices, second);
+    }).filter(Boolean), vertices, second, every);
 
     Object.keys(changes).forEach(function(id)
     {
@@ -679,6 +703,7 @@ export function makeRoomForArrows(xml)
     var lines = [];
     var found = Object.create(null);
     var second = false;
+    var third = false;
 
     function boxOf(cell)
     {
@@ -705,8 +730,10 @@ export function makeRoomForArrows(xml)
     }
 
     // The ends of an edge that is drawn straight across, by draw.io's router or
-    // without one, or null
-    function straightEnds(edge, style)
+    // without one, or null. The router leaves a shape at the side of its fixed
+    // point; without one the line runs from point to point, whatever the sides
+    // (up to version 2 the sides counted there too)
+    function straightEnds(edge, style, routed)
     {
       var ends = [true, false].map(function(source)
       {
@@ -745,7 +772,7 @@ export function makeRoomForArrows(xml)
 
       return ends.every(function(end, i)
       {
-        return end.side == null || end.side === sides[ahead ? i : 1 - i];
+        return !routed || end.side == null || end.side === sides[ahead ? i : 1 - i];
       }) ? points : null;
     }
 
@@ -781,7 +808,7 @@ export function makeRoomForArrows(xml)
       // Drawn without a router: it never moves, the lanes of the others keep off it
       if (second && (style.edgeStyle == null || style.edgeStyle === "none") && (geo.points || []).length === 0)
       {
-        var level = straightEnds(edge, style);
+        var level = straightEnds(edge, style, !third);
 
         if (level != null)
         {
@@ -811,7 +838,7 @@ export function makeRoomForArrows(xml)
       {
         if (!sameSide)
         {
-          line.points = straightEnds(edge, style);
+          line.points = straightEnds(edge, style, true);
 
           if (line.points != null)
           {
@@ -885,13 +912,16 @@ export function makeRoomForArrows(xml)
       }
     })(model.getRoot());
 
-    second = versions.pageHas(2, edges.map(function(edge)
+    var numbers = edges.map(function(edge)
     {
       return versions.versionOf(model.getStyle(edge));
-    }));
+    });
+
+    second = versions.pageHas(2, numbers);
+    third = versions.pageHas(3, numbers);
     edges.forEach(add);
 
-    var changes = room.widen(lines, boxes, second);
+    var changes = room.widen(lines, boxes, second, third);
 
     Object.keys(changes).forEach(function(id)
     {

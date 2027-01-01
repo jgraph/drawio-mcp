@@ -140,7 +140,7 @@ function box(id, x, y)
 // Edges drawn for the rules there are today (shared/edge-version.js)
 function edge(id, from, to, style)
 {
-  return '<mxCell id="' + id + '" value="" style="edgeStyle=orthogonalEdgeStyle;edgeVersion=2;' + (style || "") + '" edge="1" parent="1" source="' + from +
+  return '<mxCell id="' + id + '" value="" style="edgeStyle=orthogonalEdgeStyle;edgeVersion=v3;' + (style || "") + '" edge="1" parent="1" source="' + from +
     '" target="' + to + '"><mxGeometry relative="1" as="geometry"/></mxCell>';
 }
 
@@ -206,7 +206,7 @@ test("where a route turns back at its shape, the lane goes out until the arrowhe
 // Edges of a diagram that existed before: no edgeVersion in their style
 function existing(xml)
 {
-  return xml.replaceAll("edgeVersion=2;", "");
+  return xml.replaceAll("edgeVersion=v3;", "");
 }
 
 test("an existing diagram is routed once, and its routes stay as the router gives them", function()
@@ -296,5 +296,5 @@ test("an existing edge that isn't routed, straight, curved or loose, keeps the f
 
   assert.deepEqual(solves(""), [false], "no second routing");
   assert.deepEqual(solves("curved=1;"), [false]);
-  assert.ok(solves("edgeVersion=2;").includes(true), "a new one is no reason");
+  assert.ok(solves("edgeVersion=v3;").includes(true), "a new one is no reason");
 });

@@ -23,11 +23,11 @@ function vertex(id, x, y, w, h, style, parent)
     '" height="' + h + '" as="geometry"/></mxCell>';
 }
 
-// Edges as a model writes them today: edgeVersion=2 asks for the room
+// Edges as a model writes them today: edgeVersion=v3 asks for the room
 // (shared/edge-version.js).
 function edge(id, source, target, style, points, parent)
 {
-  return '<mxCell id="' + id + '" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;edgeVersion=2;' + (style || "") +
+  return '<mxCell id="' + id + '" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;edgeVersion=v3;' + (style || "") +
     '" edge="1" parent="' + (parent || "1") + '" source="' + source + '" target="' + target +
     '"><mxGeometry relative="1" as="geometry">' + (points == null ? "" : '<Array as="points">' +
     points.map(function(p) { return '<mxPoint x="' + p[0] + '" y="' + p[1] + '"/>'; }).join("") + "</Array>") +
@@ -629,6 +629,51 @@ test("a lane that would push the next one onto a shape still moves as far as it 
   assert.ok(far.outer[0].to <= 27);
 });
 
+test("a lane finds the longest way between two that would push the next lanes onto shapes", function()
+{
+  function loop(id, x, room, over)
+  {
+    return { id: id, points: [{ x: 100, y: 0 }, { x: x, y: 0 }, { x: x, y: over }, { x: 100, y: over }],
+      room: { source: room, target: room } };
+  }
+
+  // Each outer lane is beside the inner one and runs on over a shape of its own
+  const lines = [loop("inner", 90, 81, 200), loop("middle", 65, 24, 230), loop("outer", 10, 24, 260)];
+  const boxes = [{ x: 35, y: 210, w: 35, h: 10 }, { x: -30, y: 240, w: 45, h: 10 }];
+
+  function longest(every)
+  {
+    const moved = createEndRoom().widen(lines, boxes, true, every).inner;
+
+    return (moved == null) ? 0 : 90 - moved[0].to;
+  }
+
+  // The most that is allowed, asked for on its own
+  let most = 0;
+
+  for (let d = 1; d <= 71; d++)
+  {
+    const own = createEndRoom().widen([{ ...lines[0], most: d }, lines[1], lines[2]].map(function(line, i)
+    {
+      return (i === 0) ? { ...line, room: { source: 10 + d, target: 10 + d } } : line;
+    }), boxes, true, true).inner;
+
+    most = (own != null && 90 - own[0].to === d) ? d : most;
+  }
+
+  assert.ok(most > 40, "there is a long way: " + most);
+  assert.equal(longest(true), most);
+
+  // What the app server's viewer draws again in old chats stays as it was
+  assert.equal(longest(false), 11);
+
+  // A huge room isn't tried pixel by pixel
+  const start = Date.now();
+
+  createEndRoom().widen([loop("inner", 90, 1e12, 200), lines[1], lines[2]], boxes, true, true);
+  assert.ok(Date.now() - start < 5000);
+});
+
 test("a lane stays off lines without an edge style too, where they are drawn straight across", function()
 {
   const small = vertex("up", 60, 60, 20, 20) + vertex("down", 60, 680, 20, 20);
@@ -646,6 +691,18 @@ test("a lane stays off lines without an edge style too, where they are drawn str
     assert.equal(lane(style, null, "exitX=0.5;exitY=1;entryX=0.5;entryY=0;"), 82, "between fixed points");
     assert.equal(lane(style, null, "exitX=0.5;exitY=1;"), 82, "one fixed point");
 
+    // No router leads it out of the side of its points: it is drawn from one to the other
+    assert.equal(lane(style, vertex("up", 72, 60, 20, 20) + vertex("down", 72, 680, 20, 20), "exitX=0;exitY=0.5;entryX=0;entryY=0.5;"), 82, "fixed points on one side");
+
+    // edgeVersion=2 was released without that, and a page with such an edge keeps it
+    for (const old of [/edgeVersion=v3;/g, /edgeVersion=v3;/])
+    {
+      const released = column(vertex("up", 72, 60, 20, 20) + vertex("down", 72, 680, 20, 20) + edge("line", "up", "down", LEFT)
+        .replace("edgeStyle=orthogonalEdgeStyle;", style) + loop).replace(old, "edgeVersion=2;");
+
+      assert.equal(pointsOf(makeRoomForArrows(released).xml, "no")[0][0], 76, "version 2");
+    }
+
     // The shapes overlap, but their middles don't line up: the line is slanted,
     // and never in the way as one straight across would be
     assert.equal(lane(style, vertex("up", 50, 60, 40, 20) + vertex("down", 65, 680, 40, 20)), 76, "slanted: " + style);
@@ -656,9 +713,9 @@ test("a lane stays off lines without an edge style too, where they are drawn str
   // Neither edgeVersion=1 nor a page that has some such edges keeps off them
   const page = column(small + edge("line", "up", "down").replace("edgeStyle=orthogonalEdgeStyle;", "") + loop);
 
-  assert.equal(pointsOf(makeRoomForArrows(page.replaceAll("edgeVersion=2", "edgeVersion=1")).xml, "no")[0][0], 76, "version 1");
-  assert.equal(pointsOf(makeRoomForArrows(page.replace("edgeVersion=2", "edgeVersion=1")).xml, "no")[0][0], 76, "both versions");
-  assert.equal(pointsOf(makeRoomForArrows(page.replace("edgeVersion=2;", "")).xml, "no")[0][0], 82, "a line without a version is in the way too");
+  assert.equal(pointsOf(makeRoomForArrows(page.replaceAll("edgeVersion=v3", "edgeVersion=1")).xml, "no")[0][0], 76, "version 1");
+  assert.equal(pointsOf(makeRoomForArrows(page.replace("edgeVersion=v3", "edgeVersion=1")).xml, "no")[0][0], 76, "both versions");
+  assert.equal(pointsOf(makeRoomForArrows(page.replace("edgeVersion=v3;", "")).xml, "no")[0][0], 82, "a line without a version is in the way too");
 });
 
 test("each end has its own jettySize=auto", function()
@@ -685,7 +742,7 @@ test("the room is written as draw.io's own jettySize, which libavoid follows lik
 test("lines without the version never move, whatever is beside them", async function()
 {
   // The places the room is made in above, with every edge from before
-  const old = function(xml) { return xml.replace(/edgeVersion=2;/g, ""); };
+  const old = function(xml) { return xml.replace(/edgeVersion=v3;/g, ""); };
   const inner = edge("no", "full", "choose", LEFT, [[82, 595], [82, 150]]);
   const outer = edge("old", "full", "choose", LEFT, [[72, 595], [72, 150]]);
   const small = vertex("up", 60, 60, 20, 20) + vertex("down", 60, 680, 20, 20);

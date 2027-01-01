@@ -64,7 +64,7 @@ async function saved(content, options)
 // Edges as a model writes them today
 function marked(xml)
 {
-  return xml.replace(/edgeStyle=orthogonalEdgeStyle;/g, "edgeStyle=orthogonalEdgeStyle;edgeVersion=2;");
+  return xml.replace(/edgeStyle=orthogonalEdgeStyle;/g, "edgeStyle=orthogonalEdgeStyle;edgeVersion=v3;");
 }
 
 test("the diagrams of the fixture have no version of their edges", function()

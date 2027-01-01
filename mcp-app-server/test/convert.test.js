@@ -1639,6 +1639,14 @@ test("a PlantUML setting of a stereotype is no message, and a message from a nam
   // a participant of any other name still needs one
   assert.match(convertPlantUml("@startuml\nA -> : m\n@enduml").error, /no receiver after `->`/);
 
+  // nor does one whose name only starts with the word of a setting
+  for (const name of ["title.Status", "captionApi", "Legends", "hide.Out", "Scale2"])
+  {
+    const t = convertPlantUml("@startuml\ntitle Orders\nA -> B : m\n" + name + " -x : reply\n@enduml");
+
+    assert.match(String(t.error), /no receiver after `-x`/, name + ": " + JSON.stringify(t.sequence && t.sequence.title));
+  }
+
   assert.deepEqual(sequenceOf("A -> B : m", "title -x (draft)").texts, ["A > B : m", "title > (draft) : "]);
 
   // and texts that start with a dash stay settings

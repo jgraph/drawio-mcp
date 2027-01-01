@@ -1,17 +1,21 @@
-// The routing rules an edge was drawn for: `edgeVersion=2` in its style.
+// The routing rules an edge was drawn for: `edgeVersion=v3` in its style.
 //
 // Changes to the routing must never change a diagram that was output: neither a
 // file somebody sends through a tool again, nor the diagram of an old chat,
 // which the app server's viewer draws anew each time the chat is opened. How a
 // new one is generated may change. Where the code can't tell the two apart, as
 // in the viewer, a new rule asks for a mark that only edges drawn from then on
-// have. The model
-// writes it on the edges of a diagram it draws (the references tell it to), the
-// converters and the semantic engine set `edgeVersion=1` on theirs (`mark`), as
-// they were released, so the same text gives the same diagram. An edge without
-// the key keeps the routing of 12 December 2026, and what a version does stays as it
-// is once released, as stored chats have edges with it: the next change to the
-// routing is version 3, for edges marked 3.
+// have. The model writes it on the edges of a diagram it draws (the references
+// tell it to), the converters and the semantic engine set `edgeVersion=1` on
+// theirs (`mark`), as they were released, so the same text gives the same
+// diagram. An edge without the key keeps the routing of 12 December 2026, and
+// what a version does stays as it is once released, as stored chats have edges with it.
+//
+// The releases with version 2 read every higher number as 2 as well, so a
+// diagram that was output with `edgeVersion=3` or `=99` was drawn as version 2,
+// and stays so. Version 3 is therefore written `v3`, which no release has read
+// as a version. The next change to the routing is version 4, written `v4`; a
+// form that isn't known yet counts as no version, never as the newest one.
 //
 // What version 1 has:
 // - room for the arrowhead where a line turns back at its shape
@@ -32,6 +36,12 @@
 // - the key counts as XML reads it: written with character references, and not
 //   where a cell is only the text of a comment or a CDATA section (`take`).
 //
+// What version 3 has as well, on a page with such edges and none of version 1
+// or 2, on the servers only (the viewer draws it as version 2):
+// - a lane finds the longest way past several others, and keeps off a line
+//   without an edge style also between connection points on the same side
+//   (edge-end-room.js).
+//
 // The key says that an edge is new, never how large something is: what a style of
 // draw.io's own can do, such as the larger jettySize of a loop between fixed
 // connection points, is written with that style and with nothing beside it.
@@ -47,10 +57,13 @@
 export function createEdgeVersions()
 {
   var KEY = "edgeVersion";
-  // The newest version there is; a higher number counts as this one
-  var NEWEST = 2;
+  // The newest version written as a number; a higher number counts as this one,
+  // as it did when that was released, so it never goes up
+  var NUMBERED = 2;
+  // What is written for each version, version 1 first
+  var MARKS = ["1", "2", "v3"];
   // What mark() writes. The result for a text, such as Mermaid, that comes again
-  // stays as the last release gives it, so this doesn't follow NEWEST.
+  // stays as the last release gives it, so this doesn't follow the newest one.
   var MARKED = 1;
 
   var ENTITIES = { lt: "<", gt: ">", quot: "\"", apos: "'", amp: "&" };
@@ -110,8 +123,8 @@ export function createEdgeVersions()
   }
 
   /**
-   * The version in a style: 0 without the key or with a value that is no whole
-   * number, never more than the newest one. The last key counts, as in draw.io.
+   * The version in a style: 0 without the key or with a value that names none.
+   * The last key counts, as in draw.io.
    *
    * @param {string} style
    * @returns {number}
@@ -128,7 +141,8 @@ export function createEdgeVersions()
         {
           var value = entry.slice(entry.indexOf("=") + 1).trim();
 
-          version = /^[0-9]+$/.test(value) ? Math.min(parseInt(value, 10), NEWEST) : 0;
+          version = /^[0-9]+$/.test(value) ? Math.min(parseInt(value, 10), NUMBERED) :
+            Math.max(0, MARKS.indexOf(value) + 1);
         }
       });
     }
@@ -289,5 +303,5 @@ export function createEdgeVersions()
     });
   }
 
-  return { versionOf: versionOf, pageHas: pageHas, take: take, mark: mark };
+  return { marks: MARKS, versionOf: versionOf, pageHas: pageHas, take: take, mark: mark };
 }
