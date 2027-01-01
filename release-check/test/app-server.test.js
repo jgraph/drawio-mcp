@@ -387,6 +387,23 @@ test("a Worker that doesn't start ends the check", async function(t)
   await assert.rejects(workerServer(root, join(root, "wrangler.mjs"), join(root, "state")), /ended with 3: no such binding/);
 });
 
+test("the port of a Worker is read also where a lot of its log comes at once after it", async function(t)
+{
+  const root = folder(t);
+
+  writeFileSync(join(root, "wrangler.mjs"), `import http from "node:http";
+    const server = http.createServer(function(req, res) { res.end("{}"); });
+    server.listen(0, "127.0.0.1", function()
+    {
+      process.stdout.write("Ready on http://127.0.0.1:" + server.address().port + "\\n" + "a line of the log\\n".repeat(500));
+      setTimeout(function() { process.exit(4); }, 1000);
+    });`);
+
+  const worker = await workerServer(root, join(root, "wrangler.mjs"), join(root, "state"));
+
+  await worker.close();
+});
+
 test("the port of a Worker is read once its line is complete, whatever comes between", async function(t)
 {
   const root = folder(t);
