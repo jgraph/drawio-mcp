@@ -143,18 +143,30 @@ function toAbsoluteImageUrl(style)
 }
 
 /**
- * Split a token on camelCase and letter-digit boundaries.
- * e.g. "pid2misc" → ["pid", "misc"], "pid2inst" → ["pid", "inst"],
- *      "discInst" → ["disc", "inst"], "hello" → ["hello"]
+ * Split a token at its lowercase-to-uppercase steps, in its original case.
+ * e.g. "discInst" → ["disc", "Inst"], "awsS3" → ["aws", "S3"]
  *
- * @param {string} token - A single query token.
+ * @param {string} token - A single query token in its original case.
+ * @returns {Array<string>} The camelCase words, also those of one letter;
+ *   isCamelWord says which are long enough to be searched for.
+ */
+function splitCamelCase(token)
+{
+  return token.replace(/([a-z])([A-Z])/g, "$1 $2").split(" ");
+}
+
+/**
+ * Split a word on letter-digit boundaries.
+ * e.g. "pid2misc" → ["pid", "misc"], "pid2inst" → ["pid", "inst"],
+ *      "hello" → ["hello"], "s3" → []
+ *
+ * @param {string} token - A single word of a query.
  * @returns {Array<string>} Sub-tokens (lowercased, length >= 2 only).
  */
 function splitCompoundToken(token)
 {
-  // Split on: digit-to-letter, letter-to-digit, lowercase-to-uppercase
-  var parts = token.replace(/([a-z])([A-Z])/g, "$1 $2")
-                   .replace(/([a-zA-Z])(\d)/g, "$1 $2")
+  // Split on: digit-to-letter, letter-to-digit
+  var parts = token.replace(/([a-zA-Z])(\d)/g, "$1 $2")
                    .replace(/(\d)([a-zA-Z])/g, "$1 $2")
                    .toLowerCase()
                    .split(/\s+/);
@@ -203,11 +215,160 @@ function matchTerm(tagMap, term)
   return { exact: exact, phonetic: phonetic };
 }
 
+// The least number of characters each word of a camelCase word has for
+// the word to be split into them
+var MIN_CAMEL_WORD = 3;
+
+// Added to the score of a shape that matches a camelCase word as a whole,
+// too small to outweigh a term
+var WHOLE_WORD_BONUS = 0.001;
+
+/**
+ * The search terms of one lowercase word: its parts between digits, or
+ * the word itself where that leaves nothing, as for "s3".
+ *
+ * @param {string} word - A lowercase word of a query.
+ * @returns {Array<string>} Its search terms, none for a single character.
+ */
+function termsOfWord(word)
+{
+  var subTokens = splitCompoundToken(word);
+
+  // If splitting produced nothing useful, keep the original if long enough
+  if (subTokens.length === 0 && word.length >= 2)
+  {
+    subTokens = [word];
+  }
+
+  return subTokens;
+}
+
+/**
+ * The shapes that match every one of the given terms, each with its score:
+ * the mean over the terms of 1.0 for an exact and 0.5 for a Soundex-only
+ * match, so 1.0 where all terms match exactly.
+ *
+ * @param {Object} tagMap - Pre-built tag→indices map.
+ * @param {Array<string>} terms - Lowercase search terms.
+ * @returns {Map<number, number>|null} Shape index → score; null without terms.
+ */
+function allOf(tagMap, terms)
+{
+  if (terms.length === 0)
+  {
+    return null;
+  }
+
+  var sums = null;
+
+  for (var i = 0; i < terms.length; i++)
+  {
+    var match = matchTerm(tagMap, terms[i]);
+    var next = new Map();
+
+    match.exact.forEach(function(idx)
+    {
+      if (sums === null || sums.has(idx))
+      {
+        next.set(idx, (sums === null ? 0 : sums.get(idx)) + 1.0);
+      }
+    });
+
+    match.phonetic.forEach(function(idx)
+    {
+      if (sums === null || sums.has(idx))
+      {
+        next.set(idx, (sums === null ? 0 : sums.get(idx)) + 0.5);
+      }
+    });
+
+    sums = next;
+
+    if (sums.size === 0)
+    {
+      break;
+    }
+  }
+
+  if (terms.length > 1)
+  {
+    sums.forEach(function(sum, idx)
+    {
+      sums.set(idx, sum / terms.length);
+    });
+  }
+
+  return sums;
+}
+
+/**
+ * The shapes that match at least one of the given terms, each with the
+ * score allOf gives, a term that doesn't match counting 0.
+ *
+ * @param {Object} tagMap - Pre-built tag→indices map.
+ * @param {Array<string>} terms - Lowercase search terms.
+ * @returns {Map<number, number>} Shape index → score.
+ */
+function someOf(tagMap, terms)
+{
+  var sums = new Map();
+
+  for (var i = 0; i < terms.length; i++)
+  {
+    var match = matchTerm(tagMap, terms[i]);
+
+    match.exact.forEach(function(idx)
+    {
+      sums.set(idx, (sums.get(idx) || 0) + 1.0 / terms.length);
+    });
+
+    match.phonetic.forEach(function(idx)
+    {
+      sums.set(idx, (sums.get(idx) || 0) + 0.5 / terms.length);
+    });
+  }
+
+  return sums;
+}
+
+/**
+ * Whether a word of a camelCase word is long enough to be searched for by
+ * itself: three characters or more, or a letter with a digit, as "S3".
+ */
+function isCamelWord(word)
+{
+  return word.length >= MIN_CAMEL_WORD || (word.length === 2 && /\d/.test(word));
+}
+
+/**
+ * The shapes of either of two results of allOf, each with the higher of
+ * its two scores.
+ */
+function eitherOf(a, b)
+{
+  if (a === null || b === null)
+  {
+    return a || b;
+  }
+
+  b.forEach(function(score, idx)
+  {
+    if (!a.has(idx) || a.get(idx) < score)
+    {
+      a.set(idx, score);
+    }
+  });
+
+  return a;
+}
+
 /**
  * Search the shape index with scored ranking and graceful fallback.
  *
  * Algorithm:
- * 1. Normalize query terms (split camelCase/digit boundaries)
+ * 1. Normalize query terms (split at digit boundaries; a camelCase word
+ *    whose words all have three characters or more also counts as matched
+ *    by a shape that matches all of those words)
  * 2. Try strict AND across all terms
  * 3. If AND produces results → score and rank them
  * 4. If AND produces nothing → fall back to scored OR (best partial matches)
@@ -230,62 +391,105 @@ function matchTerm(tagMap, term)
  */
 export function searchShapesWithMeta(shapeIndex, tagMap, query, limit)
 {
-  if (!query || !shapeIndex || shapeIndex.length === 0)
+  // A query that is no string (a number, a list, an object) finds nothing:
+  // it has no words to split.
+  if (!query || typeof query !== "string" || !shapeIndex || shapeIndex.length === 0)
   {
     return { results: [], strong: false };
   }
 
   // Normalize: split compound tokens like "pid2misc" → ["pid", "misc"]
-  var rawTerms = query.toLowerCase().split(/\s+/).filter(function(t) { return t.length > 0; });
-  var terms = [];
+  var rawTerms = query.split(/\s+/).filter(function(t) { return t.length > 0; });
+  var units = [];
   var seen = Object.create(null);
+  var seenWords = Object.create(null);
 
   for (var i = 0; i < rawTerms.length; i++)
   {
-    var subTokens = splitCompoundToken(rawTerms[i]);
+    var term = rawTerms[i].toLowerCase();
+    var whole = termsOfWord(term);
 
-    // If splitting produced nothing useful, keep the original if long enough
-    if (subTokens.length === 0 && rawTerms[i].length >= 2)
+    // The camelCase split needs the original case. A word is split only
+    // where each of its words has three characters or more: "loadBalancer",
+    // but not "iCloud" or "planB", whose short word would be too short to
+    // search for, so that the rest would count as the whole name. A letter
+    // with a digit, as the "S3" of "awsS3", is a name and long enough.
+    var words = splitCamelCase(rawTerms[i]);
+
+    if (words.length > 1 && words.every(isCamelWord))
     {
-      subTokens = [rawTerms[i]];
+      // The word as a whole stays a search term beside its words: a shape
+      // matches with the whole word, as in lower case, or with all its words
+      if (!seenWords[term])
+      {
+        seenWords[term] = true;
+
+        var split = [];
+        var seenSplit = Object.create(null);
+
+        for (var w = 0; w < words.length; w++)
+        {
+          var subTokens = termsOfWord(words[w].toLowerCase());
+
+          for (var j = 0; j < subTokens.length; j++)
+          {
+            if (!seenSplit[subTokens[j]])
+            {
+              seenSplit[subTokens[j]] = true;
+              split.push(subTokens[j]);
+            }
+          }
+        }
+
+        var asWritten = allOf(tagMap, whole);
+
+        // A shape that has the word as it is written comes before one that
+        // has its words
+        if (asWritten != null)
+        {
+          asWritten.forEach(function(score, idx)
+          {
+            asWritten.set(idx, score + WHOLE_WORD_BONUS);
+          });
+        }
+
+        var unit = eitherOf(asWritten, allOf(tagMap, split));
+
+        if (unit != null)
+        {
+          // Where no shape matches the whole query, one that matches some
+          // of the words counts for those, as for a query with spaces
+          unit.some = someOf(tagMap, split);
+          units.push(unit);
+        }
+      }
+
+      continue;
     }
 
-    for (var j = 0; j < subTokens.length; j++)
+    for (var j = 0; j < whole.length; j++)
     {
-      if (!seen[subTokens[j]])
+      if (!seen[whole[j]])
       {
-        seen[subTokens[j]] = true;
-        terms.push(subTokens[j]);
+        seen[whole[j]] = true;
+        units.push(allOf(tagMap, [whole[j]]));
       }
     }
   }
 
-  if (terms.length === 0)
+  if (units.length === 0)
   {
     return { results: [], strong: false };
   }
 
-  // Collect per-term match sets
-  var termMatches = [];
-
-  for (var i = 0; i < terms.length; i++)
-  {
-    termMatches.push(matchTerm(tagMap, terms[i]));
-  }
-
-  // Try strict AND first
+  // Try strict AND first: the shapes that every term or camelCase word matches
   var andSet = null;
 
-  for (var i = 0; i < termMatches.length; i++)
+  for (var i = 0; i < units.length; i++)
   {
-    var combined = new Set();
-
-    termMatches[i].exact.forEach(function(idx) { combined.add(idx); });
-    termMatches[i].phonetic.forEach(function(idx) { combined.add(idx); });
-
     if (andSet === null)
     {
-      andSet = combined;
+      andSet = new Set(units[i].keys());
     }
     else
     {
@@ -293,7 +497,7 @@ export function searchShapesWithMeta(shapeIndex, tagMap, query, limit)
 
       andSet.forEach(function(idx)
       {
-        if (combined.has(idx))
+        if (units[i].has(idx))
         {
           intersection.add(idx);
         }
@@ -312,69 +516,26 @@ export function searchShapesWithMeta(shapeIndex, tagMap, query, limit)
   // Per term: +1.0 for exact match, +0.5 for Soundex-only match
   // Each shape can only score once per term (exact wins over Soundex)
   var scores = {};
+  var andMatched = andSet != null && andSet.size > 0;
 
-  if (andSet && andSet.size > 0)
+  for (var i = 0; i < units.length; i++)
   {
-    // AND succeeded: score only the AND results
-    andSet.forEach(function(idx)
+    var unit = units[i];
+
+    if (!andMatched && unit.some != null)
     {
-      scores[idx] = 0;
+      unit = eitherOf(unit.some, unit);
+    }
+
+    unit.forEach(function(score, idx)
+    {
+      // AND succeeded: score only the AND results. AND failed: fall back
+      // to OR — score every shape that matches any term
+      if (!andMatched || andSet.has(idx))
+      {
+        scores[idx] = (scores[idx] || 0) + score;
+      }
     });
-
-    for (var i = 0; i < termMatches.length; i++)
-    {
-      // Track which AND candidates got an exact match for this term
-      var exactForTerm = new Set();
-
-      termMatches[i].exact.forEach(function(idx)
-      {
-        if (scores[idx] !== undefined)
-        {
-          scores[idx] += 1.0;
-          exactForTerm.add(idx);
-        }
-      });
-
-      termMatches[i].phonetic.forEach(function(idx)
-      {
-        if (scores[idx] !== undefined && !exactForTerm.has(idx))
-        {
-          scores[idx] += 0.5;
-        }
-      });
-    }
-  }
-  else
-  {
-    // AND failed: fall back to OR — score every shape that matches any term
-    for (var i = 0; i < termMatches.length; i++)
-    {
-      var exactForTerm = new Set();
-
-      termMatches[i].exact.forEach(function(idx)
-      {
-        if (scores[idx] === undefined)
-        {
-          scores[idx] = 0;
-        }
-
-        scores[idx] += 1.0;
-        exactForTerm.add(idx);
-      });
-
-      termMatches[i].phonetic.forEach(function(idx)
-      {
-        if (!exactForTerm.has(idx))
-        {
-          if (scores[idx] === undefined)
-          {
-            scores[idx] = 0;
-          }
-
-          scores[idx] += 0.5;
-        }
-      });
-    }
   }
 
   // Sort by score descending, then by title alphabetically
@@ -413,7 +574,7 @@ export function searchShapesWithMeta(shapeIndex, tagMap, query, limit)
 
   return {
     results: results,
-    strong: candidates.length > 0 && candidates[0].score >= terms.length
+    strong: candidates.length > 0 && candidates[0].score >= units.length
   };
 }
 
