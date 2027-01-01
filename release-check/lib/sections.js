@@ -124,7 +124,7 @@ function requireBefore(firsts, about, missing, question)
 }
 
 /**
- * The numbers of edgeVersion a release knows.
+ * The versions of edgeVersion a release knows, as they are written in a style.
  *
  * @param {string} file - its edge-version.js
  * @param {string} about - its package.json: only a release from before the first number has no such file
@@ -139,6 +139,19 @@ export async function edgeVersionsOf(file, about)
   }
 
   const { createEdgeVersions } = await import(pathToFileURL(file).href);
+  const marks = createEdgeVersions().marks;
+
+  // Since version 3 a release says what is written for each version (v3)
+  if (marks != null)
+  {
+    if (!Array.isArray(marks) || marks.length < 1 || marks.some(function(mark, i) { return createEdgeVersions().versionOf("edgeVersion=" + mark) !== i + 1; }))
+    {
+      throw new Error(file + " doesn't say how its edgeVersions are written");
+    }
+
+    return marks.slice();
+  }
+
   const probe = '<mxGraphModel><root><mxCell id="e" style="edgeVersion=999;" edge="1"/></root></mxGraphModel>';
   const newest = Object.values(createEdgeVersions().take(probe).versions)[0];
 
@@ -262,7 +275,7 @@ export async function toolServerSections(dirs, files, diagrams, workers, cache)
  * that have their routes already.
  *
  * @param {string} dir - the installed @drawio/mcp
- * @param {{routes: function, edgeVersions: number[]}} viewers - startViewers with the core of each side, and the numbers
+ * @param {{routes: function, edgeVersions: (number|string)[]}} viewers - startViewers with the core of each side, and the versions
  * the app server of its page knows
  */
 export async function coreSections(dir, files, core, diagrams, workers, cache, viewers)

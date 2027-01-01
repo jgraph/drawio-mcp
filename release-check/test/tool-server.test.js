@@ -442,8 +442,26 @@ test("reads from a release which edgeVersion it knows", async function(t)
     await assert.rejects(without(name, version), /edgeVersion/, name + " " + version);
   }
 
-  const now = await edgeVersionsOf(fileURLToPath(new URL("../../shared/edge-version.js", import.meta.url)), null);
+  // This checkout's own, each as it reads it itself
+  const own = new URL("../../shared/edge-version.js", import.meta.url);
+  const now = await edgeVersionsOf(fileURLToPath(own), null);
+  const { versionOf } = (await import(own.href)).createEdgeVersions();
 
   assert.ok(now.length >= 1);
-  assert.deepEqual(now, now.map(function(_, i) { return i + 1; }));
+  assert.deepEqual(now.map(function(mark) { return versionOf("edgeVersion=" + mark); }), now.map(function(_, i) { return i + 1; }));
+
+  // The releases with version 2 only say how they read a number, later ones what
+  // is written for each version; one with marks that it doesn't read itself says
+  // nothing
+  const from = function(name, code)
+  {
+    writeFileSync(join(folder, name), code);
+
+    return edgeVersionsOf(join(folder, name), null);
+  };
+
+  assert.deepEqual(await from("two.mjs", "export function createEdgeVersions() { return { take: function() { return { versions: { e: 2 } }; } }; }"), [1, 2]);
+  assert.deepEqual(await from("three.mjs", 'const marks = ["1", "2", "v3"]; export function createEdgeVersions() { return { marks: marks, ' +
+    'versionOf: function(style) { return marks.indexOf(style.slice("edgeVersion=".length)) + 1; } }; }'), ["1", "2", "v3"], "as they are written");
+  await assert.rejects(from("wrong.mjs", 'export function createEdgeVersions() { return { marks: ["1", "v2"], versionOf: function() { return 1; } }; }'), /edgeVersions are written/);
 });
