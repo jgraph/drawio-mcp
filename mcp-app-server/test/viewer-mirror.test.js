@@ -111,6 +111,37 @@ test("a file that can't be downloaded is an error that names it", { timeout: 300
   });
 });
 
+for (const status of [404, 410])
+{
+  for (const [name, end] of Object.entries({ "stalls": function() {}, "breaks off": function(res) { res.destroy(); } }))
+  {
+    test("a file answered " + status + " is gone, also where the rest of the answer " + name, { timeout: 60000 }, async function()
+    {
+      await withCdn([function(res, req)
+      {
+        if (!req.url.includes(VIEWER_FILE))
+        {
+          good(res);
+          return;
+        }
+
+        res.writeHead(status, { "content-length": "10" });
+        res.write("var", function() { setTimeout(end, 100, res); });
+      }], async function(mirror, asked)
+      {
+        await assert.rejects(mirror.localize(buildHtml("", "", null, {})), function(e)
+        {
+          assert.match(e.message, new RegExp("could not be downloaded: HTTP " + status));
+          assert.equal(e instanceof DownloadError, false, "no reason to skip");
+
+          return true;
+        });
+        assert.equal(asked["/" + VIEWER_FILE], 1, "and it is not asked for again");
+      });
+    });
+  }
+}
+
 // Answers `status` for the files whose path has `part` in it
 function without(part, status)
 {
@@ -249,6 +280,43 @@ test("the query of a script's address reaches the CDN, and each is a file of its
     assert.equal(asked["/" + VIEWER_FILE + "?v=2"], 1);
     assert.deepEqual(mirror.log, [VIEWER_FILE, VIEWER_FILE]);
   });
+});
+
+test("a page that doesn't ask for both files of libavoid is an error, also while libavoid can't be downloaded", { timeout: 60000 }, async function()
+{
+  const html = buildHtml("", "", null, {});
+  const router = "libavoid-js/libavoid.min.js";
+  const core = "libavoid-js/libavoid-routing.js";
+
+  for (const answer of [good, failing])
+  {
+    for (const missing of [[router], [core], [router, core]])
+    {
+      const page = missing.reduce(function(rest, file)
+      {
+        const tag = rest.split("<script").find(function(part) { return part.includes(file); });
+
+        assert.ok(tag != null, file);
+
+        return rest.replace("<script" + tag, "");
+      }, html);
+
+      await withCdn([answer], async function(mirror)
+      {
+        // as a list in the list, as the tests name them, and alone
+        for (const needed of [[ROUTER_FILES], ROUTER_FILES])
+        {
+          await assert.rejects(mirror.localize(page, needed), function(e)
+          {
+            assert.match(e.message, /libavoid-js\/\S+ is not in the page/, String(missing));
+            assert.equal(e instanceof DownloadError, false, "no reason to skip");
+
+            return true;
+          });
+        }
+      });
+    }
+  }
 });
 
 test("a browser test is skipped only for a file that couldn't be downloaded", function()
@@ -399,8 +467,32 @@ test("a proxy address that can't be read is an error, not a crash", { timeout: 3
   const got = await throughProxy("https://cdn.invalid/js/", function() { return { HTTPS_PROXY: "http://user:cret@[" }; });
 
   assert.equal(got.status, 502);
-  assert.match(got.text, /could not be downloaded: /);
+  assert.match(got.text, /the proxy's address in the environment is not a URL/);
   assert.doesNotMatch(got.text, /cret/);
+});
+
+test("a proxy address that can't be read fails a browser test instead of skipping it", { timeout: 30000 }, async function()
+{
+  // one that is no URL, and one of a kind the client doesn't know
+  for (const proxy of ["http://user:cret@[", "gopher://user:cret@127.0.0.1:9"])
+  {
+    const mirror = await startMirror({ cdn: "https://cdn.invalid/js/", env: { HTTPS_PROXY: proxy } });
+
+    try
+    {
+      await assert.rejects(mirror.localize(buildHtml("", "", null, {})), function(e)
+      {
+        assert.equal(e instanceof DownloadError, false, "no reason to skip: " + e.message);
+        assert.doesNotMatch(e.message, /cret/);
+
+        return true;
+      });
+    }
+    finally
+    {
+      await mirror.close();
+    }
+  }
 });
 
 test("a malformed proxy address doesn't matter where no proxy is asked", { timeout: 30000 }, async function()
