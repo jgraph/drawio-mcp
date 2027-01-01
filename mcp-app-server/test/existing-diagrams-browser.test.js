@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { createRequire } from "node:module";
 import { buildHtml } from "../src/shared.js";
 import { ROUTER_FILES, VIEWER_FILE, downloadFailure, startMirror } from "../test-support/viewer-mirror.js";
+import { becomesTrue, openViewer } from "../test-support/open-viewer.js";
 import { drawn } from "../../mcp-tool-server/test/fixtures/drawn.js";
 
 // The viewer routes a diagram anew each time a chat is opened, so a chat from
@@ -46,16 +47,12 @@ function state()
     app: typeof routeWithLibavoid === "function" && window.app != null && typeof app.ontoolresult === "function" };
 }
 
-// What a page that didn't get ready in time means: without the network the
-// tests are skipped, an app that doesn't start in a loaded page fails them.
+// What a page that didn't get ready in time means: a failure, as draw.io's
+// files were there when it was opened.
 function notReady(seen)
 {
-  if (seen != null && seen.complete && seen.network)
-  {
-    throw new Error("the app didn't start, though the viewer and the router are loaded");
-  }
-
-  return { skip: "the viewer could not be loaded" };
+  throw new Error((seen != null && seen.complete && seen.network) ?
+    "the app didn't start, though the viewer and the router are loaded" : "the viewer or the router didn't load");
 }
 
 // Runs in the page: a diagram in a graph of its own, routed as the app does
@@ -135,31 +132,20 @@ let cdp = null;
 let server = null;
 let mirror = null;
 
-// Waits for the app in a page: null, or why the tests are skipped
+// Waits for the app in a page; throws where it doesn't get ready
 async function loaded(page)
 {
   let seen = null;
 
-  for (let i = 0; i < 300; i++)
+  if (!await becomesTrue(async function()
   {
-    try
-    {
-      seen = await page(state);
+    seen = await page(state);
 
-      if (seen.network && seen.app)
-      {
-        return null;
-      }
-    }
-    catch (e)
-    {
-      // The page navigated while it was asked
-    }
-
-    await new Promise(function(resolve) { setTimeout(resolve, 100); });
+    return seen.network && seen.app;
+  }))
+  {
+    notReady(seen);
   }
-
-  return notReady(seen).skip;
 }
 
 // Each chat in a page of its own, as the app keeps drawing into its diagram
@@ -167,7 +153,7 @@ async function open(result)
 {
   const page = await openPage(cdp, url);
 
-  assert.equal(await loaded(page), null);
+  await loaded(page);
 
   return page(show, result);
 }
@@ -213,25 +199,10 @@ before(async function()
   await new Promise(function(resolve) { server.listen(0, "127.0.0.1", resolve); });
 
   url = "http://127.0.0.1:" + server.address().port + "/viewer.html";
-  cdp = browserTools.launch(browser);
-
-  try
-  {
-    evaluate = await openPage(cdp, url);
-  }
-  catch (e)
-  {
-    if (e.code !== "NO_SANDBOX")
-    {
-      throw e;
-    }
-
-    await cdp.close();
-    cdp = browserTools.launch(browser, ["--no-sandbox"]);
-    evaluate = await openPage(cdp, url);
-  }
-
-  skip = await loaded(evaluate);
+  const opened = await openViewer(function(args) { return browserTools.launch(browser, args); },
+    function(cdp) { return openPage(cdp, url); }, loaded);
+  cdp = opened.cdp;
+  evaluate = opened.page;
 });
 
 after(async function()

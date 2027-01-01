@@ -67,6 +67,12 @@ const PARTITION_LINE = new RegExp("^partition(?=\\s)" + MARKED_LINK_NEXT, "i");
 const SETTING_LINK = new RegExp("^(?!(?:hide|show)\\s+<<[\\s-]*[^<>\\s\\[-][^<>]*>>)(?:title|caption|header|footer|legend|mainframe|scale|hide|show|newpage|skinparam|allowmixing)" +
   "[^\\s<>|*#{}+^\\\\/\\-:\"()\\[\\]]*(?![^\\s<>|*#{}+^\\\\/\\-:\"()\\[\\]])(?=" + MARKED_LINK + ")", "i");
 
+// A name that only starts with the word of a setting in front of an arrow with
+// nothing but a text after it (`title.Status -> : reply`): a message without
+// its receiver, no title. ARROW then tells whether the arrow has a head.
+const SETTING_NAME = new RegExp("^(?:title|caption|header|footer|legend|mainframe|scale|hide|show|newpage|skinparam|allowmixing)" +
+  "[^\\s<>|*#{}+^\\\\/\\-:\"()\\[\\]]+(?=\\s*[ox]?[<\\\\/]*-+(?:\\[[^\\]]*\\]-*)?[>\\\\/]*[ox]?\\s*(?:$|:))", "i");
+
 // The word of a setting alone, not a name that only starts with it (`title.Status`)
 const SETTING_WORD = /^(?:title|caption|header|footer|legend|mainframe|scale|hide|show|newpage|skinparam|allowmixing)$/i;
 
@@ -965,7 +971,7 @@ function parseSequence(lines, partial)
     const s = quoteSender(st.text);
     let m;
 
-    const arrow = SETTING_LINK.test(s) ? ARROW.exec(s) : null;
+    const arrow = SETTING_LINK.test(s) || SETTING_NAME.test(s) ? ARROW.exec(s) : null;
     // one with only a cross or a circle needs no text either (`Legend -x Api`);
     // where nothing after it can be a receiver, it is the setting's text
     // (`title -x (draft copy)`, `title -x : draft`), unless the name only

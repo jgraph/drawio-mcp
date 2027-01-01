@@ -4,7 +4,7 @@
 //
 // Not in test/, where node --test would run it as a test.
 
-import { DownloadError, ROUTER_FILES } from "./viewer-mirror.js";
+import { ROUTER_FILES, downloadFailure } from "./viewer-mirror.js";
 
 export const ATTEMPTS = 3;
 
@@ -75,8 +75,8 @@ async function until(done)
 
 /**
  * Why the tests that need libavoid have to be skipped: its files could not be
- * downloaded now. Null where they are there, and also where one is gone, as the
- * tests have to fail then.
+ * downloaded now. Null where they are there. Rejects where one is gone or the
+ * page doesn't ask for it, as the tests have to fail then.
  *
  * @param {object} mirror
  * @param {string} html - The app's HTML, before localize().
@@ -89,10 +89,7 @@ export async function routerFailure(mirror, html)
   }
   catch (e)
   {
-    if (e instanceof DownloadError)
-    {
-      return "libavoid could not be loaded: " + e.message;
-    }
+    return "libavoid could not be loaded: " + downloadFailure(e);
   }
 
   return null;
@@ -161,7 +158,7 @@ export function loadedLate(late, files)
  */
 export async function loadRouter(open, mirror, load, files, hasRouter)
 {
-  const page = await open();
+  let page = null;
   let release = function() {};
 
   try
@@ -169,9 +166,18 @@ export async function loadRouter(open, mirror, load, files, hasRouter)
     let late;
 
     // Again with more time where the page gave up before it had asked for all.
-    // Each call has requests and answers of its own.
+    // Each call has a page, requests and answers of its own: what the last page
+    // asked for late would count for the next call.
     for (let timeout = 300; timeout <= 3000; timeout *= 10)
     {
+      if (page != null)
+      {
+        await page.cdp.close();
+        page = null;
+        await until(function() { return mirror.pending === 0; });
+      }
+
+      page = await open();
       late = {};
       mirror.log = [];
       mirror.sent = [];
@@ -199,6 +205,10 @@ export async function loadRouter(open, mirror, load, files, hasRouter)
   finally
   {
     release();
-    await page.cdp.close();
+
+    if (page != null)
+    {
+      await page.cdp.close();
+    }
   }
 }

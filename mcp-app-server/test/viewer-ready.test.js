@@ -17,17 +17,17 @@ const LOADED = { window: { __libavoidReady: {} }, Graph: function() {} };
 
 test("a page with the viewer, the router and the app's script is ready", async function()
 {
-  assert.equal(await waitForViewer(page({ ...LOADED, routeWithLibavoid: function() {} }), 2, 1), null);
+  assert.equal(await waitForViewer(page({ ...LOADED, routeWithLibavoid: function() {} }), 2, 1), undefined);
 });
 
-test("without the viewer or the router there is nothing to test", async function()
+test("without the viewer or the router the page is a failure, as its files were there", async function()
 {
   for (const missing of [{ window: {} }, { ...LOADED, Graph: undefined }, { ...LOADED, window: {} }])
   {
-    assert.match(await waitForViewer(page(missing), 2, 1), /could not be loaded/);
+    await assert.rejects(async function() { return waitForViewer(page(missing), 2, 1); }, /the viewer or the router didn't load/);
   }
 
-  assert.match(await waitForViewer(async function() { throw new Error("navigating"); }, 2, 1), /could not be loaded/);
+  await assert.rejects(waitForViewer(async function() { throw new Error("navigating"); }, 2, 1), /the viewer or the router didn't load/);
 });
 
 test("an app script that doesn't run fails, although the viewer and the router are there", async function()

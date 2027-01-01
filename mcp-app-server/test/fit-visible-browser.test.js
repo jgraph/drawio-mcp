@@ -6,6 +6,7 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { buildHtml } from "../src/shared.js";
 import { downloadFailure, startMirror } from "../test-support/viewer-mirror.js";
+import { becomesTrue, openViewer } from "../test-support/open-viewer.js";
 
 // Fit and "Zoom in from the top" (1:1) place the diagram in the part of the
 // card the user sees. In Claude.ai fullscreen is a side panel; back inline,
@@ -291,6 +292,20 @@ function measure()
 const SHORT_CHAT = 420;
 const SLIDE = 200;
 
+// Draws the diagram in an opened page; throws where the viewer doesn't
+async function shown(page)
+{
+  if (!await becomesTrue(function() { return page.evaluate(function() { return document.readyState === "complete" && window.__host != null; }); }))
+  {
+    throw new Error("the page didn't load");
+  }
+
+  if (await page.evaluate(render, XML) !== true)
+  {
+    throw new Error("the viewer didn't draw the diagram");
+  }
+}
+
 async function run()
 {
   if (/^(off|0|false|none)$/i.test(process.env.DRAWIO_TEST_BROWSER || ""))
@@ -330,51 +345,14 @@ async function run()
 
   var url = "http://127.0.0.1:" + server.address().port + "/host.html";
   var shots = process.env.FIT_SCREENSHOTS || null;
-  var cdp = browserTools.launch(browser);
+  var cdp = null;
 
   try
   {
-    var page;
-
-    try
-    {
-      page = await openPage(cdp, url);
-    }
-    catch (e)
-    {
-      if (e.code !== "NO_SANDBOX")
-      {
-        throw e;
-      }
-
-      await cdp.close();
-      cdp = browserTools.launch(browser, ["--no-sandbox"]);
-      page = await openPage(cdp, url);
-    }
-
-    var loaded = false;
-
-    for (var i = 0; i < 300 && !loaded; i++)
-    {
-      try
-      {
-        loaded = await page.evaluate(function() { return document.readyState === "complete" && window.__host != null; });
-      }
-      catch (e)
-      {
-        // The page navigated while it was asked
-      }
-
-      if (!loaded)
-      {
-        await new Promise(function(resolve) { setTimeout(resolve, 100); });
-      }
-    }
-
-    if (!loaded || await page.evaluate(render, XML) !== true)
-    {
-      return { skip: "the viewer could not be loaded" };
-    }
+    var opened = await openViewer(function(args) { return browserTools.launch(browser, args); },
+      function(cdp) { return openPage(cdp, url); }, shown);
+    var page = opened.page;
+    cdp = opened.cdp;
 
     var steps = {};
 
@@ -468,7 +446,11 @@ async function run()
   }
   finally
   {
-    await cdp.close();
+    if (cdp != null)
+    {
+      await cdp.close();
+    }
+
     server.close();
     await mirror.close();
   }

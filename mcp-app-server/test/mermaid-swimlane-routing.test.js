@@ -587,6 +587,14 @@ test("the plugins' converter routes swimlane edges around the shapes with libavo
     "every edge connected");
 });
 
+test("the app server's viewer converts a swimlane diagram, with libavoid or without it", { skip: skip }, function()
+{
+  assert.equal(results.viewer.error, undefined, results.viewer.error);
+  assert.ok(results.drawn.viewer != null, "a diagram");
+  assert.deepEqual(outline(results.drawn.viewer).edges, outline(results.drawn.unrouted).edges);
+  assert.equal(results.drawn.viewer.vertices.length, results.drawn.unrouted.vertices.length, "shapes");
+});
+
 test("the app server's viewer routes swimlane edges around the shapes with libavoid", { skip: noRouting }, function()
 {
   assert.equal(results.viewer.error, undefined, results.viewer.error);
