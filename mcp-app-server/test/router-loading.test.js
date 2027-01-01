@@ -129,7 +129,7 @@ test("the tests with libavoid are skipped while it can't be downloaded, not wher
 {
   // [libavoid, its routing core]: a status, or null for a connection that breaks
   for (const [statuses, skipped] of [[[200, 200], false], [[503, 200], true], [[200, 429], true], [[null, 200], true], [[200, null], true],
-    [[404, 200], false], [[404, 503], false], [[503, 404], false], [[429, 404], false], [[null, 404], false]])
+    [[403, 200], true], [[200, 401], true], [[403, 404], false], [[404, 200], false], [[404, 503], false], [[503, 404], false], [[429, 404], false], [[null, 404], false]])
   {
     const cdn = http.createServer(function(req, res)
     {

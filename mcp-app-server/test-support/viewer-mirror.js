@@ -299,8 +299,9 @@ export async function startMirror(options)
   // Rejects when one the test needs can't be downloaded or is answered with an
   // error; needed names them (a file, or a folder with a slash at its end), the
   // viewer unless said otherwise. The page gets an error for any other. The
-  // error is a DownloadError where the CDN is out of order or busy, and another
-  // where a file is gone or not in the page, which comes first where both are.
+  // error is a DownloadError where the CDN is out of order or busy, or something
+  // on the way refuses (a proxy, a firewall), and another where a file is gone
+  // (404, 410) or not in the page, which comes first where both are.
   mirror.localize = async function(html, needed)
   {
     const files = html.split('<script src="' + CDN).slice(1).map(function(rest)
@@ -334,7 +335,7 @@ export async function startMirror(options)
         {
           const { status } = answer.value;
 
-          failed.push(new ((status >= 500 || status === 408 || status === 429) ? DownloadError : Error)(cdn + file.address +
+          failed.push(new ((status === 404 || status === 410) ? Error : DownloadError)(cdn + file.address +
             " could not be downloaded: HTTP " + status));
         }
       }

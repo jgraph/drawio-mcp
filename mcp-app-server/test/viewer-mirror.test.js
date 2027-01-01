@@ -121,7 +121,7 @@ function without(part, status)
   };
 }
 
-for (const status of [404, 503])
+for (const status of [404, 410, 401, 403, 408, 429, 451, 503])
 {
   test("a file the page needs that is answered " + status + " is an error with its name and status", { timeout: 30000 },
     async function()
@@ -133,8 +133,9 @@ for (const status of [404, 503])
         assert.ok(e.message.includes(VIEWER_FILE), e.message);
         assert.match(e.message, new RegExp("could not be downloaded: HTTP " + status));
 
-        // a file that is gone fails the browser tests, a CDN out of order skips them
-        assert.equal(e instanceof DownloadError, status === 503);
+        // a file that is gone fails the browser tests; a CDN out of order, or a
+        // proxy or firewall on the way that refuses, skips them
+        assert.equal(e instanceof DownloadError, status !== 404 && status !== 410);
 
         return true;
       });
