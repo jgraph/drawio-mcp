@@ -222,3 +222,118 @@ test("a very long camelCase query stays within seconds", function ()
   assert.ok(Array.isArray(camelTitles(same + " " + different + " loadBalancer")));
   assert.ok(Date.now() - start < 5000, "took " + (Date.now() - start) + " ms");
 });
+
+test("a camelCase word is split only where each of its words has three characters or more", function ()
+{
+  const index = CAMEL_INDEX.concat([
+    { style: "a=9;", w: 1, h: 1, title: "Cloud", tags: "cloud" },
+    { style: "a=10;", w: 1, h: 1, title: "Dev and Ops", tags: "dev ops" },
+    { style: "a=11;", w: 1, h: 1, title: "Valve", tags: "la te fi wi mc afee to string" },
+  ]);
+  const tagMap = buildTagMap(index);
+
+  // Not split: as in lower case, whatever their parts would match
+  const whole = ["iCloud", "eCloud", "LaTeX", "WiFi", "McAfee", "toString", "aB", "aBc", "abCd", "AbcDe"];
+
+  for (var i = 0; i < whole.length; i++)
+  {
+    assert.deepEqual(searchShapesWithMeta(index, tagMap, whole[i], 10),
+      searchShapesWithMeta(index, tagMap, whole[i].toLowerCase(), 10), whole[i]);
+  }
+
+  // Split: three and three characters
+  assert.deepEqual(searchShapes(index, tagMap, "DevOps", 10).map(function(shape) { return shape.title; }),
+    ["Dev and Ops"]);
+  assert.equal(searchShapesWithMeta(index, tagMap, "DevOps", 10).strong, true);
+});
+
+test("the whole camelCase word stays a search term beside its words", function ()
+{
+  const index =
+  [
+    { style: "a=1;", w: 1, h: 1, title: "Data Lake Store", tags: "data lake store" },
+    { style: "a=2;", w: 1, h: 1, title: "Datastore", tags: "datastore" },
+    { style: "a=3;", w: 1, h: 1, title: "Data", tags: "data" },
+    { style: "a=4;", w: 1, h: 1, title: "A Datastor", tags: "datastor" },
+  ];
+  const tagMap = buildTagMap(index);
+
+  function titles(query)
+  {
+    return searchShapes(index, tagMap, query, 10).map(function(shape)
+    {
+      return shape.title;
+    });
+  }
+
+  // The word as written first, then the shape with its words, then the one
+  // that only sounds like the word; none with one of the words alone
+  assert.deepEqual(titles("dataStore"), ["Datastore", "Data Lake Store", "A Datastor"]);
+  assert.equal(searchShapesWithMeta(index, tagMap, "dataStore", 10).strong, true);
+
+  // Everything the lowercase word finds, the camelCase word finds
+  assert.deepEqual(titles("datastore"), ["Datastore", "A Datastor"]);
+
+  // With no shape for the whole query, the words count as for a query with spaces
+  assert.deepEqual(titles("dataStore zzzz"), ["Datastore", "Data Lake Store", "A Datastor", "Data"]);
+  assert.equal(searchShapesWithMeta(index, tagMap, "dataStore zzzz", 10).strong, false);
+
+  // The same word twice, in any case, counts once
+  assert.deepEqual(searchShapesWithMeta(index, tagMap, "dataStore DataStore dataStore", 10),
+    searchShapesWithMeta(index, tagMap, "dataStore", 10));
+});
+
+test("a camelCase query finds at least what it finds in lower case, on generated indexes", function ()
+{
+  // A seeded generator, so that a failure can be run again
+  var seed = 20270101;
+
+  function random(n)
+  {
+    seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+
+    return seed % n;
+  }
+
+  const syllables = ["load", "bal", "ancer", "data", "store", "git", "lab", "hub", "s3", "aws", "i", "x", "cloud",
+    "my", "sql", "b2c", "ops", "dev", "la", "tex", "constructor", "__proto__", "2", "net"];
+
+  function word(camel)
+  {
+    var result = "";
+
+    for (var i = 0, n = 1 + random(3); i < n; i++)
+    {
+      var part = syllables[random(syllables.length)];
+
+      result += (camel && i > 0) ? part.charAt(0).toUpperCase() + part.substring(1) : part;
+    }
+
+    return result;
+  }
+
+  for (var run = 0; run < 300; run++)
+  {
+    var index = [];
+
+    for (var i = 0; i < 30; i++)
+    {
+      index.push({ style: "a=" + i + ";", w: 1, h: 1, title: "Shape " + i,
+        tags: word(false) + " " + word(false) + " " + syllables[random(syllables.length)] });
+    }
+
+    var tagMap = buildTagMap(index);
+    var query = word(true);
+    var camel = searchShapesWithMeta(index, tagMap, query, 100);
+    var lower = searchShapesWithMeta(index, tagMap, query.toLowerCase(), 100);
+    var found = camel.results.map(function(shape) { return shape.title; });
+
+    for (var i = 0; i < lower.results.length; i++)
+    {
+      assert.ok(found.indexOf(lower.results[i].title) >= 0,
+        query + " misses " + lower.results[i].title + " of " + JSON.stringify(index));
+    }
+
+    assert.ok(camel.strong || !lower.strong, query + " is strong in lower case only");
+  }
+});
