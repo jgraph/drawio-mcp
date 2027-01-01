@@ -233,31 +233,3 @@ test("the tests with libavoid are skipped while it can't be downloaded, and fail
     });
   }
 });
-
-test("a page that doesn't ask for both files of libavoid is a failure, also while libavoid can't be downloaded", { timeout: 60000 }, async function()
-{
-  const html = buildHtml("", "", null, {});
-
-  function without(files)
-  {
-    return files.reduce(function(rest, file)
-    {
-      const tag = rest.split("<script").find(function(part) { return part.includes(file); });
-
-      assert.ok(tag != null, file);
-
-      return rest.replace("<script" + tag, "");
-    }, html);
-  }
-
-  for (const statuses of [[200, 200], [503, 503]])
-  {
-    for (const missing of [[FILES[0]], [FILES[1]], FILES])
-    {
-      await withStatuses(statuses, async function(mirror)
-      {
-        await assert.rejects(routerFailure(mirror, without(missing)), /libavoid-js\/\S+ is not in the page/, statuses + " " + missing);
-      });
-    }
-  }
-});

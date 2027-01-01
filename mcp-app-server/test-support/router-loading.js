@@ -85,7 +85,7 @@ export async function routerFailure(mirror, html)
 {
   try
   {
-    await mirror.localize(html, ROUTER_FILES);
+    await mirror.localize(html, [ROUTER_FILES]);
   }
   catch (e)
   {

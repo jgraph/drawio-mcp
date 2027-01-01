@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import { becomesTrue, openViewer } from "../test-support/open-viewer.js";
 
 // Stand-ins for the browsers: what each was started with, whether it is closed
@@ -80,4 +81,27 @@ test("a question is asked until the answer is true, also over a page that naviga
   }, 5, 1), true);
   assert.equal(asked, 3);
   assert.equal(await becomesTrue(async function() { return false; }, 2, 1), false);
+});
+
+test("nothing that goes wrong once draw.io's files are there skips a browser test", function()
+{
+  const dir = new URL("./", import.meta.url);
+  const allowed = /^("DRAWIO_TEST_BROWSER is off"|"no Chrome, Edge or Chromium found \(set CHROME_PATH\)"|"[^"]*" \+ downloadFailure\(e\))$/;
+  let checked = 0;
+
+  for (const name of fs.readdirSync(dir))
+  {
+    const source = name.endsWith(".test.js") ? fs.readFileSync(new URL(name, dir), "utf8") : "";
+
+    if (source.includes("mirror.localize("))
+    {
+      for (const [, reason] of source.matchAll(/(?:\breturn \{ skip: |^\s+skip = )(.*?)(?: \})?;$/gm))
+      {
+        assert.match(reason, allowed, name);
+        checked++;
+      }
+    }
+  }
+
+  assert.ok(checked >= 24, String(checked));
 });
