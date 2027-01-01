@@ -106,6 +106,56 @@ test("libavoid counts as sent too late only where one call asked for all its fil
   assert.equal(loadedLate(result.late, FILES), true);
 });
 
+test("a file a page asks for late doesn't count for the next call of the loader", async function()
+{
+  const mirror = fakeMirror();
+  const open = [];
+  let opened = 0;
+
+  // The first call asks for one file, and for the other only once the second
+  // call has begun, unless its page is closed by then. The second asks for none.
+  async function openPage()
+  {
+    const page = { n: ++opened, late: null };
+
+    open.push(page);
+
+    return { cdp: { close: async function() { open.splice(open.indexOf(page), 1); } },
+      evaluate: async function(what, base, files, timeout)
+      {
+        if (what === "hasRouter")
+        {
+          return timeout == null && mirror.inTime === true;
+        }
+
+        mirror.inTime = timeout > 3000;
+
+        if (mirror.inTime)
+        {
+          files.forEach(mirror.ask);
+        }
+        else if (timeout === 300)
+        {
+          mirror.ask(files[0]);
+          page.late = files;
+        }
+        else
+        {
+          open.filter(function(other) { return other.late != null; }).forEach(function(other) { other.late.forEach(mirror.ask); });
+        }
+
+        return mirror.inTime;
+      } };
+  }
+
+  const result = await loadRouter(openPage, mirror, "load", FILES, "hasRouter");
+
+  assert.deepEqual(result.late.sent, []);
+  assert.equal(loadedLate(result.late, FILES), false);
+  assert.equal(result.loaded, true);
+  assert.equal(open.length, 0, "a page was left open");
+});
+
 test("a conversion is repeated only where the page didn't get libavoid", async function()
 {
   const run = { files: FILES, sent: FILES, unrouted: { xml: "<a/>" }, routingBuild: false };
@@ -125,42 +175,89 @@ test("a conversion is repeated only where the page didn't get libavoid", async f
   assert.equal(runs, 1);
 });
 
-test("the tests with libavoid are skipped while it can't be downloaded, not where a file is gone", { timeout: 60000 }, async function()
+// A mirror of a CDN on 127.0.0.1 that answers each file of FILES with a status,
+// or breaks the connection (null)
+async function withStatuses(statuses, run)
 {
-  // [libavoid, its routing core]: a status, or null for a connection that breaks
-  for (const [statuses, skipped] of [[[200, 200], false], [[503, 200], true], [[200, 429], true], [[null, 200], true], [[200, null], true],
-    [[403, 200], true], [[200, 401], true], [[403, 404], false], [[404, 200], false], [[404, 503], false], [[503, 404], false], [[429, 404], false], [[null, 404], false]])
+  const cdn = http.createServer(function(req, res)
   {
-    const cdn = http.createServer(function(req, res)
+    const at = FILES.indexOf(req.url.split("?")[0].slice(1));
+    const status = (at < 0) ? 200 : statuses[at];
+
+    if (status == null)
     {
-      const at = FILES.indexOf(req.url.slice(1));
-      const status = (at < 0) ? 200 : statuses[at];
-
-      if (status == null)
-      {
-        res.destroy();
-        return;
-      }
-
-      res.writeHead(status);
-      res.end("var Graph;");
-    });
-
-    await new Promise(function(resolve) { cdn.listen(0, "127.0.0.1", resolve); });
-
-    const mirror = await startMirror({ cdn: "http://127.0.0.1:" + cdn.address().port + "/" });
-
-    try
-    {
-      const reason = await routerFailure(mirror, buildHtml("", "", null, {}));
-
-      assert.equal(reason != null, skipped, statuses + ": " + reason);
+      res.destroy();
+      return;
     }
-    finally
+
+    res.writeHead(status);
+    res.end("var Graph;");
+  });
+
+  await new Promise(function(resolve) { cdn.listen(0, "127.0.0.1", resolve); });
+
+  const mirror = await startMirror({ cdn: "http://127.0.0.1:" + cdn.address().port + "/" });
+
+  try
+  {
+    await run(mirror);
+  }
+  finally
+  {
+    await mirror.close();
+    cdn.closeAllConnections();
+    await new Promise(function(resolve) { cdn.close(resolve); });
+  }
+}
+
+test("the tests with libavoid are skipped while it can't be downloaded, and fail where a file is gone", { timeout: 60000 }, async function()
+{
+  const html = buildHtml("", "", null, {});
+
+  // [libavoid, its routing core]: a status, or null for a connection that breaks
+  for (const statuses of [[503, 200], [200, 429], [null, 200], [200, null], [403, 200], [200, 401]])
+  {
+    await withStatuses(statuses, async function(mirror)
     {
-      await mirror.close();
-      cdn.closeAllConnections();
-      await new Promise(function(resolve) { cdn.close(resolve); });
+      assert.match(await routerFailure(mirror, html) ?? "no reason", /^libavoid could not be loaded: /, String(statuses));
+    });
+  }
+
+  await withStatuses([200, 200], async function(mirror) { assert.equal(await routerFailure(mirror, html), null); });
+
+  for (const statuses of [[403, 404], [404, 200], [200, 410], [404, 503], [503, 404], [429, 404], [null, 404]])
+  {
+    await withStatuses(statuses, async function(mirror)
+    {
+      await assert.rejects(routerFailure(mirror, html), /could not be downloaded: HTTP 4(04|10)$/, String(statuses));
+    });
+  }
+});
+
+test("a page that doesn't ask for both files of libavoid is a failure, also while libavoid can't be downloaded", { timeout: 60000 }, async function()
+{
+  const html = buildHtml("", "", null, {});
+
+  function without(files)
+  {
+    return files.reduce(function(rest, file)
+    {
+      const tag = rest.split("<script").find(function(part) { return part.includes(file); });
+
+      assert.ok(tag != null, file);
+
+      return rest.replace("<script" + tag, "");
+    }, html);
+  }
+
+  for (const statuses of [[200, 200], [503, 503]])
+  {
+    for (const missing of [[FILES[0]], [FILES[1]], FILES])
+    {
+      await withStatuses(statuses, async function(mirror)
+      {
+        await assert.rejects(routerFailure(mirror, without(missing)), /libavoid-js\/\S+ is not in the page/, statuses + " " + missing);
+      });
     }
   }
 });
