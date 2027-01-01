@@ -55,6 +55,16 @@ const CHATS = Array.from({ length: 40 }, function(_, i)
 
 const EDGE_VERSION = readFileSync(new URL("../../shared/edge-version.js", import.meta.url), "utf-8");
 
+// That of a release which says what is written for each version, the third not as a number
+const WITH_V3 = `const marks = ["1", "2", "v3"];
+
+export function createEdgeVersions()
+{
+  return { marks: marks, versionOf: function(style) { return marks.indexOf(style.slice("edgeVersion=".length)) + 1; },
+    take: function(xml) { return { xml: xml.replace(/edgeVersion=[^;"]*;/g, ""), versions: {} }; } };
+}
+`;
+
 function page(style)
 {
   return '<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="e" style="' + style + '" edge="1" parent="1">' +
@@ -65,7 +75,7 @@ function page(style)
 const DIAGRAMS = Array.from({ length: 12 }, function(_, i) { return i + 1; }).map(function(i) { return { name: "written:" + i, xml: page("a=1;n=" + i) }; }).concat([
   { name: "text:flowchart", source: { mermaid: "flowchart" } }, { name: "text:gantt", source: { mermaid: "gantt" } }]);
 
-async function verdictOf(t, change, { diagrams = DIAGRAMS, before = "return payload;", converts = true, version = "1.16.3" } = {})
+async function verdictOf(t, change, { diagrams = DIAGRAMS, before = "return payload;", converts = true, version = "1.16.3", edgeVersion = EDGE_VERSION } = {})
 {
   const root = mkdtempSync(join(tmpdir(), "release-check-test-"));
   const opened = [];
@@ -80,7 +90,7 @@ async function verdictOf(t, change, { diagrams = DIAGRAMS, before = "return payl
     mkdirSync(join(root, name, "shared"));
     writeFileSync(join(root, name, "package.json"), '{ "type": "module" }');
     writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "@drawio/mcp-app", version: version, type: "module" }));
-    writeFileSync(join(root, name, "shared/edge-version.js"), EDGE_VERSION);
+    writeFileSync(join(root, name, "shared/edge-version.js"), edgeVersion);
 
     if (converts)
     {
@@ -208,6 +218,14 @@ test("each kind of result is sent to create_diagram again, not only the plain on
     assert.deepEqual(failing(verdict), [title]);
     assert.equal(verdict.different, count, title);
   }
+});
+
+test("a result drawn with a version that isn't written as a number is compared too", async function(t)
+{
+  const verdict = await verdictOf(t, `return { ...payload, xml: payload.xml?.replace(args.xml?.includes("third=1") ? "third=1" : "none", "moved=1") };`,
+    { before: `return { ...payload, xml: payload.xml?.replace("edgeVersion=v3;", "third=1;edgeVersion=v3;") };`, edgeVersion: WITH_V3 });
+
+  assert.deepEqual(failing(verdict), ["a result drawn with edgeVersion=v3, sent again"]);
 });
 
 test("a result is sent again without edgeVersion, as the viewer hands it on", async function(t)

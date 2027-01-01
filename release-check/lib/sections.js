@@ -78,9 +78,9 @@ function madeOf(output, xmlOf, more)
 
 /**
  * The diagrams as a model draws them since 27 December 2026: every edge has
- * edgeVersion=<number> (AGENTS.md, "Diagrams that were output keep their drawing"). In
- * a chat it stays in the XML, so the viewer never changes what a released
- * number does.
+ * edgeVersion=<version>, as that is written (1, 2, v3; AGENTS.md, "Diagrams that
+ * were output keep their drawing"). In a chat it stays in the XML, so the viewer
+ * never changes what a released version does.
  */
 export function withEdgeVersion(xml, number)
 {
@@ -592,7 +592,9 @@ export async function appServerSections(root, dirs, diagrams, workers, servers, 
   const marks = [];
   const edgeVersion = join(dirs.before, "../shared/edge-version.js");
 
-  for (const number of await edgeVersionsOf(edgeVersion, join(dirs.before, "package.json")))
+  const versions = await edgeVersionsOf(edgeVersion, join(dirs.before, "package.json"));
+
+  for (const number of versions)
   {
     marks.push(await outputs(servers.before, markedJobs(drawn, number, {}), workers));
   }
@@ -610,7 +612,7 @@ export async function appServerSections(root, dirs, diagrams, workers, servers, 
 
   for (const [title, output] of [["a result", plain], ["a routed result", routed], ["a result laid out with ELK", elk],
     ...fromText,
-    ...marks.map(function(marked, i) { return ["a result drawn with edgeVersion=" + (i + 1), marked]; })])
+    ...marks.map(function(marked, i) { return ["a result drawn with edgeVersion=" + versions[i], marked]; })])
   {
     resent.push(await sendAgain(title, output, sentXml));
   }
@@ -695,7 +697,7 @@ export async function appServerSections(root, dirs, diagrams, workers, servers, 
 
     for (const [i, marked] of marks.entries())
     {
-      sections.push({ title: "an old chat with edgeVersion=" + (i + 1) + ", routed", compare: compareDrawn,
+      sections.push({ title: "an old chat with edgeVersion=" + versions[i] + ", routed", compare: compareDrawn,
         ...await both(routes, madeOf(marked, xmlOf, { keep: false }), workers) });
     }
   }
