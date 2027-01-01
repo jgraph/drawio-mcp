@@ -146,7 +146,8 @@ export async function edgeVersionsOf(file, about)
   {
     const { versionOf } = createEdgeVersions();
 
-    if (!Array.isArray(marks) || marks.length < 1 || marks.some(function(mark, i) { return versionOf("edgeVersion=" + mark) !== i + 1; }))
+    // Array.from, as some skips a hole in the list
+    if (!Array.isArray(marks) || marks.length < 1 || Array.from(marks).some(function(mark, i) { return versionOf("edgeVersion=" + mark) !== i + 1; }))
     {
       throw new Error(file + " doesn't say how its edgeVersions are written");
     }
@@ -380,9 +381,9 @@ export function asPage(payload)
  * -1), and more where today's result of the same XML has a key that the last
  * release's didn't have, since only the viewer shows what that does.
  *
- * @param {{names: string[], before: Array, after: ?Array, first: ?number, whole: ?boolean, argsOf: ?function(number)}} way -
+ * @param {{names: string[], before: Array, after: ?Array, first: ?number, whole: ?boolean, argsOf: ?function(number), elk: ?boolean}} way -
  * a section, or what the last release alone made (no after), with where its part starts (none: at 0, and with every recorded diagram) or that it is opened whole, and
- * the arguments the model sent for a result
+ * the arguments the model sent for a result; elk: all were asked for with ELK
  * @returns {{chats: object[], more: object[]}}
  */
 export function chatsOf(way)
@@ -396,6 +397,13 @@ export function chatsOf(way)
     if (way.before[i].value == null)
     {
       chats.push({ name: name, missing: way.before[i].error ?? "no result" });
+      return;
+    }
+
+    // One asked for with ELK that doesn't say so is laid out nowhere, also where its chat isn't among those opened
+    if (way.elk && way.before[i].value.postLayout !== "elk")
+    {
+      chats.push({ name: name, missing: "a result that lost its postLayout" });
       return;
     }
 
@@ -679,8 +687,8 @@ export async function appServerSections(root, dirs, diagrams, workers, servers, 
       const { chats, more } = chatsOf(way);
 
       // Those asked for with ELK are apart from the others, or nobody sees that
-      // no layout ran on either side: by what was asked for, as a result that
-      // lost its postLayout has none
+      // no layout ran on either side: by what was asked for, as one that the
+      // last release couldn't make or that lost its postLayout has none
       for (const job of chats)
       {
         (way.elk || job.payload?.postLayout === "elk" ? laidOut : others).push(named(job));

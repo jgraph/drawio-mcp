@@ -465,6 +465,10 @@ test("reads from a release which edgeVersion it knows", async function(t)
     'versionOf: function(style) { return marks.indexOf(style.slice("edgeVersion=".length)) + 1; } }; }'), ["1", "2", "v3"], "as they are written");
   await assert.rejects(from("wrong.mjs", 'export function createEdgeVersions() { return { marks: ["1", "v2"], versionOf: function() { return 1; } }; }'), /edgeVersions are written/);
 
+  // A hole in the list is a version without a mark, which would be drawn as "undefined"
+  await assert.rejects(from("hole.mjs", 'const marks = ["1", , "v3"]; export function createEdgeVersions() { return { marks: marks, versionOf: function(style) ' +
+    '{ return ["1", "2", "v3"].indexOf(style.slice("edgeVersion=".length)) + 1; } }; }'), /edgeVersions are written/);
+
   // Nor does one that leaves out a version it reads, which would not be compared:
   // a number, the newest one for every higher number or not, or its own mark
   const reading = function(marks, body)

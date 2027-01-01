@@ -226,6 +226,18 @@ test("a byte order mark before the XML is no part of it", function()
   {
     assert.notDeepEqual(compareXml(xml, other), [], JSON.stringify(other.slice(0, 5)));
   }
+
+  // Nor is one between the declaration and the diagram or after it, or another
+  // character that is white space in JavaScript and none in XML
+  for (const space of ["\ufeff", "\u00a0", "\u2028"])
+  {
+    for (const other of ["\ufeff" + xml.replace("?><", "?>" + space + "<"), xml.replace("?><", "?>" + space + "<"), xml + space])
+    {
+      assert.notDeepEqual(compareXml(xml, other), [], JSON.stringify(other));
+    }
+  }
+
+  assert.deepEqual(compareXml(xml, xml.replace("?><", "?> \t\r\n<") + " \t\r\n"), []);
 });
 
 test("the difference says what it was and what it is", function()

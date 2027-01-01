@@ -241,7 +241,7 @@ export function parse(xml)
     {
       parent.text += decode(m.all);
 
-      if (m.all === "<" || m.all.includes("]]>") || badText(m.all) != null || (parent === top && m.all.trim() !== ""))
+      if (m.all === "<" || m.all.includes("]]>") || badText(m.all) != null || (parent === top && /[^ \t\n]/.test(m.all)))
       {
         problem((m.all === "<") ? "a < that starts no element" : badText(m.all) ?? "text outside the diagram, or ]]>");
       }

@@ -260,14 +260,18 @@ test("a layout that runs on neither side doesn't pass, though both draw alike", 
 
 test("a result that was asked for with ELK and doesn't say so is one that no layout ran for", async function(t)
 {
-  // one of them, which the others can't stand in for (recorded:10 is in the part that is opened)
-  const forgets = function({ postLayout, ...payload })
+  // one of them, which the others can't stand in for: in the part that is opened (recorded:10) and outside it
+  for (const number of [10, 11])
   {
-    return (postLayout == null || payload.xml.includes(' y="10"')) ? payload : { ...payload, postLayout: postLayout };
-  };
-  const verdict = await verdictWith(t, { before: server(forgets), after: server() }, viewers());
+    const forgets = function({ postLayout, ...payload })
+    {
+      return (postLayout == null || payload.xml.includes(' y="' + number + '"')) ? payload : { ...payload, postLayout: postLayout };
+    };
+    const verdict = await verdictWith(t, { before: server(forgets), after: server() }, viewers());
 
-  assert.deepEqual(failing(verdict), ["an old chat, laid out and opened (ELK)"]);
+    assert.deepEqual(failing(verdict), ["an old chat, laid out and opened (ELK)", "a result as its opened chat has it, sent again"], "recorded:" + number);
+    assert.equal(verdict.sections.find(function(s) { return s.title === "an old chat, laid out and opened (ELK)"; }).failed.length, 1, "recorded:" + number);
+  }
 });
 
 test("whether a routed diagram keeps its routes is what the server says of it", async function(t)
