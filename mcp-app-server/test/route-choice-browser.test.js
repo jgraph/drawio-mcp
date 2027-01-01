@@ -5,6 +5,7 @@ import http from "node:http";
 import { createRequire } from "node:module";
 import { buildHtml } from "../src/shared.js";
 import { ROUTER_FILES, VIEWER_FILE, downloadFailure, startMirror } from "../test-support/viewer-mirror.js";
+import { becomesTrue, openViewer } from "../test-support/open-viewer.js";
 import { createRouteChoice } from "../../shared/route-choice.js";
 
 // The routing pass (routing: "libavoid") routes twice, as before and with a
@@ -151,16 +152,28 @@ function state()
     app: typeof routeWithLibavoid === "function" && window.app != null && typeof app.ontoolresult === "function" };
 }
 
-// What a page that didn't get ready in time means: without the network the
-// tests are skipped, an app that doesn't start in a loaded page fails them.
+// What a page that didn't get ready in time means: a failure, as draw.io's
+// files were there when it was opened.
 function notReady(seen)
 {
-  if (seen != null && seen.complete && seen.network)
-  {
-    throw new Error("the app didn't start, though the viewer and the router are loaded");
-  }
+  throw new Error((seen != null && seen.complete && seen.network) ?
+    "the app didn't start, though the viewer and the router are loaded" : "the viewer or the router didn't load");
+}
 
-  return { skip: "the viewer could not be loaded" };
+// Waits for the app in a page; throws where it doesn't get ready
+async function loaded(page)
+{
+  let seen = null;
+
+  if (!await becomesTrue(async function()
+  {
+    seen = await page(state);
+
+    return seen.network && seen.app;
+  }))
+  {
+    notReady(seen);
+  }
 }
 
 // Runs in the page: the diagram as a tool result with routing: "libavoid",
@@ -307,53 +320,14 @@ async function run()
   await new Promise(function(resolve) { server.listen(0, "127.0.0.1", resolve); });
 
   const url = "http://127.0.0.1:" + server.address().port + "/viewer.html";
-  let cdp = browserTools.launch(browser);
+  let cdp = null;
 
   try
   {
-    let evaluate;
-
-    try
-    {
-      evaluate = await openPage(cdp, url);
-    }
-    catch (e)
-    {
-      if (e.code !== "NO_SANDBOX")
-      {
-        throw e;
-      }
-
-      await cdp.close();
-      cdp = browserTools.launch(browser, ["--no-sandbox"]);
-      evaluate = await openPage(cdp, url);
-    }
-
-    let seen = null;
-    let loaded = false;
-
-    for (let i = 0; i < 300 && !loaded; i++)
-    {
-      try
-      {
-        seen = await evaluate(state);
-        loaded = seen.network && seen.app;
-      }
-      catch (e)
-      {
-        // The page navigated while it was asked
-      }
-
-      if (!loaded)
-      {
-        await new Promise(function(resolve) { setTimeout(resolve, 100); });
-      }
-    }
-
-    if (!loaded)
-    {
-      return notReady(seen);
-    }
+    let opened = await openViewer(function(args) { return browserTools.launch(browser, args); },
+      function(cdp) { return openPage(cdp, url); }, loaded);
+    let evaluate = opened.page;
+    cdp = opened.cdp;
 
     const out = { shown: await evaluate(show, SHORT), random: [] };
 
@@ -372,13 +346,17 @@ async function run()
   }
   finally
   {
-    await cdp.close();
+    if (cdp != null)
+    {
+      await cdp.close();
+    }
+
     server.close();
     await mirror.close();
   }
 }
 
-test("an app that doesn't start fails the tests here, a viewer that can't be loaded skips them", function()
+test("an app that doesn't start and a viewer that doesn't load both fail the tests here", function()
 {
   function stateWith(globals, readyState)
   {
@@ -394,7 +372,7 @@ test("an app that doesn't start fails the tests here, a viewer that can't be loa
 
   for (const seen of [null, stateWith({}), stateWith(app), stateWith({ Graph: network.Graph }), stateWith(network, "loading")])
   {
-    assert.deepEqual(notReady(seen), { skip: "the viewer could not be loaded" });
+    assert.throws(function() { notReady(seen); }, /the viewer or the router didn't load/);
   }
 
   const all = stateWith({ ...network, ...app });

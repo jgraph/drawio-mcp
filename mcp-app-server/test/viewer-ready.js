@@ -1,5 +1,6 @@
-// Waiting for the app's HTML in a headless browser: a viewer that can't be
-// loaded is a reason to skip, an app script that doesn't run is a failure.
+// Waiting for the app's HTML in a headless browser. draw.io's files were there
+// before the page opened, so whatever is missing in it is a failure.
+import { becomesTrue } from "../test-support/open-viewer.js";
 
 // Run in the page
 function appReady()
@@ -14,31 +15,18 @@ function viewerReady()
 }
 
 /**
- * Waits until the page has the viewer, the router and the app's own script.
+ * Waits until the page has the viewer, the router and the app's own script;
+ * rejects where one of them doesn't come, and says which.
  *
  * @param {function(function): Promise} evaluate - runs a function in the page
  * @param {number} [tries]
  * @param {number} [delay] - ms between them
- * @returns {Promise<string|null>} null, or why the tests have to be skipped;
- *   rejects where only the app's own script is missing
  */
 export async function waitForViewer(evaluate, tries = 300, delay = 100)
 {
-  for (let i = 0; i < tries; i++)
+  if (!await becomesTrue(function() { return evaluate(appReady); }, tries, delay))
   {
-    // The page may navigate while it is asked
-    if (await evaluate(appReady).catch(function() { return false; }))
-    {
-      return null;
-    }
-
-    await new Promise(function(resolve) { setTimeout(resolve, delay); });
+    throw new Error(await evaluate(viewerReady).catch(function() { return false; }) ?
+      "the viewer is loaded, but the app's script didn't run" : "the viewer or the router didn't load");
   }
-
-  if (await evaluate(viewerReady).catch(function() { return false; }))
-  {
-    throw new Error("the viewer is loaded, but the app's script didn't run");
-  }
-
-  return "the viewer could not be loaded";
 }

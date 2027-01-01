@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import { buildHtml } from "../src/shared.js";
 import { makeRoomForArrows } from "../../shared/edge-end-room.js";
 import { ROUTER_FILES, VIEWER_FILE, downloadFailure, startMirror } from "../test-support/viewer-mirror.js";
+import { openViewer } from "../test-support/open-viewer.js";
 import { waitForViewer } from "./viewer-ready.js";
 
 // Whether draw.io draws the room for the arrowhead that shared/edge-end-room.js
@@ -186,34 +187,14 @@ async function run()
   await new Promise(function(resolve) { server.listen(0, "127.0.0.1", resolve); });
 
   const url = "http://127.0.0.1:" + server.address().port + "/viewer.html";
-  let cdp = browserTools.launch(browser);
+  let cdp = null;
 
   try
   {
-    let evaluate;
-
-    try
-    {
-      evaluate = await openPage(cdp, url);
-    }
-    catch (e)
-    {
-      if (e.code !== "NO_SANDBOX")
-      {
-        throw e;
-      }
-
-      await cdp.close();
-      cdp = browserTools.launch(browser, ["--no-sandbox"]);
-      evaluate = await openPage(cdp, url);
-    }
-
-    const skip = await waitForViewer(evaluate);
-
-    if (skip != null)
-    {
-      return { skip: skip };
-    }
+    let opened = await openViewer(function(args) { return browserTools.launch(browser, args); },
+      function(cdp) { return openPage(cdp, url); }, waitForViewer);
+    let evaluate = opened.page;
+    cdp = opened.cdp;
 
     const out = {};
 
@@ -249,7 +230,11 @@ async function run()
   }
   finally
   {
-    await cdp.close();
+    if (cdp != null)
+    {
+      await cdp.close();
+    }
+
     server.close();
     await mirror.close();
   }

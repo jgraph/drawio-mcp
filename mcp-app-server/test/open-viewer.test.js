@@ -1,0 +1,83 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { becomesTrue, openViewer } from "../test-support/open-viewer.js";
+
+// Stand-ins for the browsers: what each was started with, whether it is closed
+function browsers()
+{
+  const list = [];
+
+  return { list: list, launch: function(args)
+  {
+    const one = { args: args, closed: 0, close: async function() { one.closed++; } };
+    list.push(one);
+
+    return one;
+  } };
+}
+
+function closed(all)
+{
+  return all.list.map(function(one) { return one.closed; });
+}
+
+async function open(cdp)
+{
+  return { of: cdp };
+}
+
+test("a page that never gets ready fails after three browsers, all closed", async function()
+{
+  const all = browsers();
+
+  await assert.rejects(openViewer(all.launch, open, async function() { throw new Error("no viewer " + all.list.length); }), /no viewer 3/);
+  assert.deepEqual(closed(all), [1, 1, 1]);
+});
+
+test("a page that gets ready in the second browser is used, and only the first is closed", async function()
+{
+  const all = browsers();
+  const { cdp, page } = await openViewer(all.launch, open, async function()
+  {
+    if (all.list.length < 2)
+    {
+      throw new Error("not yet");
+    }
+  });
+
+  assert.equal(cdp, all.list[1]);
+  assert.equal(page.of, cdp);
+  assert.deepEqual(closed(all), [1, 0]);
+});
+
+test("a browser that can't have a sandbox is started without one, in every later attempt too", async function()
+{
+  const all = browsers();
+
+  await assert.rejects(openViewer(all.launch, async function(cdp)
+  {
+    throw cdp.args.length > 0 ? new Error("no page") : Object.assign(new Error("sandbox"), { code: "NO_SANDBOX" });
+  }, async function() {}), /no page/);
+
+  assert.deepEqual(all.list.map(function(one) { return one.args; }), [[], ["--no-sandbox"], ["--no-sandbox"], ["--no-sandbox"]]);
+  assert.deepEqual(closed(all), [1, 1, 1, 1]);
+});
+
+test("a question is asked until the answer is true, also over a page that navigates", async function()
+{
+  let asked = 0;
+
+  assert.equal(await becomesTrue(async function()
+  {
+    asked++;
+
+    if (asked === 1)
+    {
+      throw new Error("navigating");
+    }
+
+    return asked === 3;
+  }, 5, 1), true);
+  assert.equal(asked, 3);
+  assert.equal(await becomesTrue(async function() { return false; }, 2, 1), false);
+});

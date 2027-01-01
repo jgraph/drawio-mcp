@@ -312,6 +312,29 @@ test("a browser test is skipped only for a file that couldn't be downloaded", fu
   assert.ok(checked >= 8, String(checked));
 });
 
+test("nothing that goes wrong once draw.io's files are there skips a browser test", function()
+{
+  const dir = new URL("./", import.meta.url);
+  const allowed = /^("DRAWIO_TEST_BROWSER is off"|"no Chrome, Edge or Chromium found \(set CHROME_PATH\)"|"[^"]*" \+ downloadFailure\(e\))$/;
+  let checked = 0;
+
+  for (const name of fs.readdirSync(dir))
+  {
+    const source = name.endsWith(".test.js") ? fs.readFileSync(new URL(name, dir), "utf8") : "";
+
+    if (source.includes("mirror.localize("))
+    {
+      for (const [, reason] of source.matchAll(/(?:\breturn \{ skip: |^\s+skip = )(.*?)(?: \})?;$/gm))
+      {
+        assert.match(reason, allowed, name);
+        checked++;
+      }
+    }
+  }
+
+  assert.ok(checked >= 24, String(checked));
+});
+
 test("every test that opens the app's page in a browser gets draw.io's files from the mirror", function()
 {
   const dir = new URL("./", import.meta.url);

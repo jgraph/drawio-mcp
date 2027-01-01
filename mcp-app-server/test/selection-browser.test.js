@@ -8,6 +8,7 @@ import { pathToFileURL } from "node:url";
 import pako from "pako";
 import { buildHtml } from "../src/shared.js";
 import { downloadFailure, startMirror } from "../test-support/viewer-mirror.js";
+import { openViewer } from "../test-support/open-viewer.js";
 
 // The user switches the finished inline diagram from the hand tool (pan, the
 // default) to the cursor tool and selects cells with the mouse: a click
@@ -854,6 +855,15 @@ function svgOf(markup)
     file: (content != null) ? content.replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">")
       .replace(/&#10;/g, "\n").replace(/&amp;/g, "&") : null
   };
+}
+
+// Draws the diagram in an opened page; throws where the viewer doesn't
+async function shown(page)
+{
+  if (await page.evaluate(render, XML) !== true)
+  {
+    throw new Error("the viewer didn't draw the diagram");
+  }
 }
 
 // Share on a page of its own, whose host saves files: with nothing marked,
@@ -2125,34 +2135,16 @@ async function run()
     }
   }
 
-  var cdp = browserTools.launch(browser);
+  var cdp = null;
 
   try
   {
     pages.forEach(function(entry) { fs.writeFileSync(entry.file, entry.html); });
 
-    var page;
-
-    try
-    {
-      page = await openPage(cdp, pathToFileURL(htmlFile).href);
-    }
-    catch (e)
-    {
-      if (e.code !== "NO_SANDBOX")
-      {
-        throw e;
-      }
-
-      await cdp.close();
-      cdp = browserTools.launch(browser, ["--no-sandbox"]);
-      page = await openPage(cdp, pathToFileURL(htmlFile).href);
-    }
-
-    if (await page.evaluate(render, XML) !== true)
-    {
-      return { skip: "the viewer could not be loaded" };
-    }
+    var opened = await openViewer(function(args) { return browserTools.launch(browser, args); },
+      function(cdp) { return openPage(cdp, pathToFileURL(htmlFile).href); }, shown);
+    var page = opened.page;
+    cdp = opened.cdp;
 
     var steps = {};
     var at = await page.evaluate(targets);
@@ -2321,7 +2313,11 @@ async function run()
   }
   finally
   {
-    await cdp.close();
+    if (cdp != null)
+    {
+      await cdp.close();
+    }
+
     await mirror.close();
     fs.rmSync(dir, { recursive: true, force: true });
   }

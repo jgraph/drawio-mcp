@@ -7,6 +7,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { buildHtml } from "../src/shared.js";
 import { downloadFailure, startMirror } from "../test-support/viewer-mirror.js";
+import { becomesTrue, openViewer } from "../test-support/open-viewer.js";
 
 // "Open in draw.io" goes through the host (ui/open-link), which can refuse:
 // Claude answers isError when the user dismisses its "Open external link"
@@ -233,6 +234,20 @@ function fallbackState()
   };
 }
 
+// Draws the diagram in an opened page; throws where the viewer doesn't
+async function shown(page)
+{
+  if (!await becomesTrue(function() { return page.evaluate(function() { return document.readyState === "complete"; }); }))
+  {
+    throw new Error("the page didn't load");
+  }
+
+  if (await page.evaluate(render, XML) !== true)
+  {
+    throw new Error("the viewer didn't draw the diagram");
+  }
+}
+
 async function run()
 {
   if (/^(off|0|false|none)$/i.test(process.env.DRAWIO_TEST_BROWSER || ""))
@@ -272,51 +287,14 @@ async function run()
 
   var url = "http://127.0.0.1:" + server.address().port + "/viewer.html";
   var shots = process.env.OPEN_LINK_SCREENSHOTS || null;
-  var cdp = browserTools.launch(browser);
+  var cdp = null;
 
   try
   {
-    var page;
-
-    try
-    {
-      page = await openPage(cdp, url);
-    }
-    catch (e)
-    {
-      if (e.code !== "NO_SANDBOX")
-      {
-        throw e;
-      }
-
-      await cdp.close();
-      cdp = browserTools.launch(browser, ["--no-sandbox"]);
-      page = await openPage(cdp, url);
-    }
-
-    var loaded = false;
-
-    for (var i = 0; i < 300 && !loaded; i++)
-    {
-      try
-      {
-        loaded = await page.evaluate(function() { return document.readyState === "complete"; });
-      }
-      catch (e)
-      {
-        // The page navigated while it was asked
-      }
-
-      if (!loaded)
-      {
-        await new Promise(function(resolve) { setTimeout(resolve, 100); });
-      }
-    }
-
-    if (!loaded || await page.evaluate(render, XML) !== true)
-    {
-      return { skip: "the viewer could not be loaded" };
-    }
+    var opened = await openViewer(function(args) { return browserTools.launch(browser, args); },
+      function(cdp) { return openPage(cdp, url); }, shown);
+    var page = opened.page;
+    cdp = opened.cdp;
 
     var steps = {};
 
@@ -434,7 +412,11 @@ async function run()
   }
   finally
   {
-    await cdp.close();
+    if (cdp != null)
+    {
+      await cdp.close();
+    }
+
     server.close();
     await mirror.close();
   }
