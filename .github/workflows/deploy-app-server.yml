@@ -44,6 +44,9 @@ name: Deploy App Server
 # as the run names them ("Live before this run"). Or in the Cloudflare
 # dashboard (Workers > drawio-mcp-app > Deployments). A run replaces a live
 # commit it knows only with that commit or one that contains it.
+#
+# Not by hand to a version that doesn't know the newest mark of edgeVersion
+# (docs/release.md) once chats have been drawn with it: release a fix instead.
 
 on:
   workflow_dispatch:
