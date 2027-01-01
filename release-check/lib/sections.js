@@ -144,9 +144,24 @@ export async function edgeVersionsOf(file, about)
   // Since version 3 a release says what is written for each version (v3)
   if (marks != null)
   {
-    if (!Array.isArray(marks) || marks.length < 1 || marks.some(function(mark, i) { return createEdgeVersions().versionOf("edgeVersion=" + mark) !== i + 1; }))
+    const { versionOf } = createEdgeVersions();
+
+    if (!Array.isArray(marks) || marks.length < 1 || marks.some(function(mark, i) { return versionOf("edgeVersion=" + mark) !== i + 1; }))
     {
       throw new Error(file + " doesn't say how its edgeVersions are written");
+    }
+
+    // One it reads but doesn't list would not be compared. The newest number alone
+    // doesn't tell: every number from 2 on is version 2, also where there is a v3.
+    for (let n = 1; n <= 999; n++)
+    {
+      for (const mark of [String(n), "v" + n])
+      {
+        if (versionOf("edgeVersion=" + mark) > marks.length)
+        {
+          throw new Error(file + " leaves out of its marks what it reads as edgeVersion=" + mark);
+        }
+      }
     }
 
     return marks.slice();
