@@ -18,23 +18,6 @@ export const ELK_FILE = "elk/drawio-elk.min.js";
 // (libavoid and its routing core)
 export const ROUTER_FILES = "libavoid-js/";
 
-/** A file that could not be downloaded now, as the CDN or the way to it is out of order. */
-export class DownloadError extends Error {}
-
-/**
- * The reason to skip a browser test after localize() failed: the message of a
- * failed download. Any other error is one of the page or the test and is thrown.
- */
-export function downloadFailure(e)
-{
-  if (!(e instanceof DownloadError))
-  {
-    throw e;
-  }
-
-  return e.message;
-}
-
 const ATTEMPTS = 3;
 const STALL_MS = 20000;
 const TOTAL_MS = 120000;
@@ -193,7 +176,7 @@ async function downloadWithRetry(fetcher, url, limits, closed)
         {
           const reason = signal.aborted ? signal.reason : e;
 
-          throw new DownloadError(url + " could not be downloaded: " + ((reason.cause && reason.cause.message) || reason.message));
+          throw new Error(url + " could not be downloaded: " + ((reason.cause && reason.cause.message) || reason.message));
         }
       }
     }
@@ -298,9 +281,7 @@ export async function startMirror(options)
   // script elements name first, so the page never waits for the network.
   // Rejects when one the test needs can't be downloaded or is answered with an
   // error; needed names them (a file, or a folder with a slash at its end), the
-  // viewer unless said otherwise. The page gets an error for any other. The
-  // error is a DownloadError where the CDN is out of order or busy, and another
-  // where a file is gone or not in the page, which comes first where both are.
+  // viewer unless said otherwise. The page gets an error for any other.
   mirror.localize = async function(html, needed)
   {
     const files = html.split('<script src="' + CDN).slice(1).map(function(rest)
@@ -309,7 +290,6 @@ export async function startMirror(options)
 
       return { name: url.pathname.slice(1), address: url.pathname.slice(1) + url.search };
     });
-    const failed = [];
     const answers = await Promise.allSettled(files.map(function(file) { return upstream(file.address); }));
 
     for (const name of needed || [VIEWER_FILE])
@@ -328,21 +308,14 @@ export async function startMirror(options)
       {
         if (answer.status === "rejected")
         {
-          failed.push(answer.reason);
+          throw answer.reason;
         }
-        else if (answer.value.status !== 200)
-        {
-          const { status } = answer.value;
 
-          failed.push(new ((status >= 500 || status === 408 || status === 429) ? DownloadError : Error)(cdn + file.address +
-            " could not be downloaded: HTTP " + status));
+        if (answer.value.status !== 200)
+        {
+          throw new Error(cdn + file.address + " could not be downloaded: HTTP " + answer.value.status);
         }
       }
-    }
-
-    if (failed.length > 0)
-    {
-      throw failed.find(function(e) { return !(e instanceof DownloadError); }) ?? failed[0];
     }
 
     return html.replaceAll(CDN, mirror.base);

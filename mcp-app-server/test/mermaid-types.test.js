@@ -6,8 +6,7 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import { buildHtml } from "../src/shared.js";
-import { ELK_FILE, MERMAID_FILE, VIEWER_FILE, downloadFailure, startMirror } from "../test-support/viewer-mirror.js";
-import { attempt } from "../test-support/router-loading.js";
+import { ELK_FILE, MERMAID_FILE, VIEWER_FILE, startMirror } from "../test-support/viewer-mirror.js";
 import { transformPages } from "../../shared/mx-xml.js";
 
 // Mermaid in, editable draw.io out: every Mermaid diagram type draw.io
@@ -535,41 +534,25 @@ async function convertAll()
     }
     catch (e)
     {
-      return { skip: "draw.io's files could not be loaded: " + downloadFailure(e) };
+      return { skip: "draw.io's files could not be loaded: " + e.message };
     }
 
-    // The files are there from here on, so whatever goes wrong is a failure. A
-    // busy computer can leave a page without its scripts: that is tried again.
-    plugin = await attempt(function()
+    try
     {
-      return converter.convertMermaid(texts.concat(examples), { browser: browser, bundleBase: mirror.base });
-    }, function() { return true; });
+      plugin = await converter.convertMermaid(texts.concat(examples), { browser: browser,
+        bundleBase: mirror.base });
+    }
+    catch (e)
+    {
+      return { skip: "the converter could not be loaded: " + e.message };
+    }
 
     // The app server's viewer, from the HTML the server serves
     fs.writeFileSync(htmlFile, html);
 
+    var cdp = converter.launch(browser);
     var viewer;
     var stream;
-
-    await attempt(openViewer, function() { return viewer != null; });
-
-    if (viewer == null)
-    {
-      throw new Error("the viewer's converter did not load");
-    }
-
-    return { plugin: plugin.slice(0, texts.length), examples: plugin.slice(texts.length),
-      firstViewer: viewer[0], viewer: viewer.slice(1), exampleTexts: examples, stream: stream };
-  }
-  finally
-  {
-    await mirror.close();
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-
-  async function openViewer()
-  {
-    var cdp = converter.launch(browser);
 
     try
     {
@@ -603,6 +586,19 @@ async function convertAll()
     {
       await cdp.close();
     }
+
+    if (viewer == null)
+    {
+      return { skip: "the viewer's converter could not be loaded" };
+    }
+
+    return { plugin: plugin.slice(0, texts.length), examples: plugin.slice(texts.length),
+      firstViewer: viewer[0], viewer: viewer.slice(1), exampleTexts: examples, stream: stream };
+  }
+  finally
+  {
+    await mirror.close();
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 }
 

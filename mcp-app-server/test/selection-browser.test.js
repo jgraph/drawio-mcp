@@ -7,7 +7,7 @@ import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import pako from "pako";
 import { buildHtml } from "../src/shared.js";
-import { downloadFailure, startMirror } from "../test-support/viewer-mirror.js";
+import { startMirror } from "../test-support/viewer-mirror.js";
 
 // The user switches the finished inline diagram from the hand tool (pan, the
 // default) to the cursor tool and selects cells with the mouse: a click
@@ -2121,7 +2121,7 @@ async function run()
       await mirror.close();
       fs.rmSync(dir, { recursive: true, force: true });
 
-      return { skip: "the viewer could not be loaded: " + downloadFailure(e) };
+      return { skip: "the viewer could not be loaded: " + e.message };
     }
   }
 

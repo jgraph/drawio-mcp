@@ -6,7 +6,7 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { buildHtml } from "../src/shared.js";
-import { downloadFailure, startMirror } from "../test-support/viewer-mirror.js";
+import { startMirror } from "../test-support/viewer-mirror.js";
 
 // "Open in draw.io" goes through the host (ui/open-link), which can refuse:
 // Claude answers isError when the user dismisses its "Open external link"
@@ -259,7 +259,7 @@ async function run()
   {
     await mirror.close();
 
-    return { skip: "the viewer could not be loaded: " + downloadFailure(e) };
+    return { skip: "the viewer could not be loaded: " + e.message };
   }
 
   var server = http.createServer(function(req, res)

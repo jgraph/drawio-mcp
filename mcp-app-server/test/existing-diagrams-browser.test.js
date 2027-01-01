@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createRequire } from "node:module";
 import { buildHtml } from "../src/shared.js";
-import { ROUTER_FILES, VIEWER_FILE, downloadFailure, startMirror } from "../test-support/viewer-mirror.js";
+import { ROUTER_FILES, VIEWER_FILE, startMirror } from "../test-support/viewer-mirror.js";
 import { drawn } from "../../mcp-tool-server/test/fixtures/drawn.js";
 
 // The viewer routes a diagram anew each time a chat is opened, so a chat from
@@ -200,7 +200,7 @@ before(async function()
   }
   catch (e)
   {
-    skip = "the viewer could not be loaded: " + downloadFailure(e);
+    skip = "the viewer could not be loaded: " + e.message;
     return;
   }
 

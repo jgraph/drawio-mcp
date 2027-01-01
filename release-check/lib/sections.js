@@ -124,7 +124,7 @@ function requireBefore(firsts, about, missing, question)
 }
 
 /**
- * The versions of edgeVersion a release knows, as they are written in a style.
+ * The numbers of edgeVersion a release knows.
  *
  * @param {string} file - its edge-version.js
  * @param {string} about - its package.json: only a release from before the first number has no such file
@@ -139,19 +139,6 @@ export async function edgeVersionsOf(file, about)
   }
 
   const { createEdgeVersions } = await import(pathToFileURL(file).href);
-  const marks = createEdgeVersions().marks;
-
-  // Since version 3 a release says what is written for each version (v3)
-  if (marks != null)
-  {
-    if (!Array.isArray(marks) || marks.length < 1 || marks.some(function(mark, i) { return createEdgeVersions().versionOf("edgeVersion=" + mark) !== i + 1; }))
-    {
-      throw new Error(file + " doesn't say how its edgeVersions are written");
-    }
-
-    return marks.slice();
-  }
-
   const probe = '<mxGraphModel><root><mxCell id="e" style="edgeVersion=999;" edge="1"/></root></mxGraphModel>';
   const newest = Object.values(createEdgeVersions().take(probe).versions)[0];
 
@@ -275,7 +262,7 @@ export async function toolServerSections(dirs, files, diagrams, workers, cache)
  * that have their routes already.
  *
  * @param {string} dir - the installed @drawio/mcp
- * @param {{routes: function, edgeVersions: (number|string)[]}} viewers - startViewers with the core of each side, and the versions
+ * @param {{routes: function, edgeVersions: number[]}} viewers - startViewers with the core of each side, and the numbers
  * the app server of its page knows
  */
 export async function coreSections(dir, files, core, diagrams, workers, cache, viewers)
@@ -647,13 +634,12 @@ export async function appServerSections(root, dirs, diagrams, workers, servers, 
     const wayOf = function(output, more) { return { names: output.names, before: output.made, ...more }; };
     // Of the results sent again only the plain ones and those with the viewer's
     // routes have such a part (the others are opened where they have a new key).
-    const ways = [wayOf(plain, { first: 5, how: "" }), wayOf(routed, { how: " (routing)" }), wayOf(elk, { first: 10, how: " (ELK)", elk: true }),
+    const ways = [wayOf(plain, { first: 5, how: "" }), wayOf(routed, { how: " (routing)" }), wayOf(elk, { first: 10, how: " (ELK)" }),
       wayOf(text, { whole: true, how: "", argsOf: function(i) { return texts[i].source; } }),
       ...resent.map(function(section, i) { return { ...section, first: (i === 0) ? 12 : -1, how: " (" + section.title + ")" }; }),
       { ...sent, first: 17, how: " (a diagram with routes, sent again)" },
       ...marks.map(function(marked) { return wayOf(marked, { first: 15, how: " (new edges)" }); })];
-    const others = [];
-    const laidOut = [];
+    const jobs = [];
     const again = [];
 
     ways.forEach(function(way)
@@ -661,17 +647,13 @@ export async function appServerSections(root, dirs, diagrams, workers, servers, 
       const named = function(job) { return { ...job, name: job.name + way.how }; };
       const { chats, more } = chatsOf(way);
 
-      // Those asked for with ELK are apart from the others, or nobody sees that
-      // no layout ran on either side: by what was asked for, as a result that
-      // lost its postLayout has none
-      for (const job of chats)
-      {
-        (way.elk || job.payload?.postLayout === "elk" ? laidOut : others).push(named(job));
-      }
-
+      jobs.push(...chats.map(named));
       again.push(...chats.filter(function(job) { return JSON.stringify(job.payload) !== JSON.stringify(job.today); }).concat(more).map(named));
     });
 
+    // Apart from the others, or nobody sees that no layout ran on either side
+    const laidOut = jobs.filter(function(job) { return job.payload?.postLayout === "elk"; });
+    const others = jobs.filter(function(job) { return job.payload?.postLayout !== "elk"; });
     const opened = await openChats(viewers, others, others, workers);
     const elkShown = await openChats(viewers, laidOut, laidOut, workers);
 

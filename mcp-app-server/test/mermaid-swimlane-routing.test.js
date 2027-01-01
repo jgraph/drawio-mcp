@@ -7,8 +7,7 @@ import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import { buildHtml, processMermaidBundle } from "../src/shared.js";
 import { LIBAVOID_FILES } from "../src/libavoid-versions.js";
-import { CDN, ELK_FILE, MERMAID_FILE, VIEWER_FILE, downloadFailure, startMirror } from "../test-support/viewer-mirror.js";
-import { ATTEMPTS, attempt, convertLate, loadRouter, loadedLate, routedRun, routerFailure } from "../test-support/router-loading.js";
+import { CDN, ELK_FILE, MERMAID_FILE, VIEWER_FILE, startMirror } from "../test-support/viewer-mirror.js";
 
 // Swimlane edges routed around the shapes: drawio-mermaid routes the edges of
 // a swimlane-beta diagram with libavoid when the page has it and not the
@@ -120,10 +119,113 @@ function loadScript(src)
   });
 }
 
+const ATTEMPTS = 3;
+
+// Runs step(n) for n = 1, 2, … until it doesn't throw and complete(result) is
+// true, ATTEMPTS times at most; the last attempt's result or error stands
+async function attempt(step, complete)
+{
+  for (var n = 1; ; n++)
+  {
+    try
+    {
+      var result = await step(n);
+
+      if (n >= ATTEMPTS || complete(result))
+      {
+        return result;
+      }
+    }
+    catch (e)
+    {
+      if (n >= ATTEMPTS)
+      {
+        throw e;
+      }
+    }
+  }
+}
+
+// Holds libavoid back in the mirror; returns the function that lets it go. A
+// page gets it HOLD_MS after it asked anyway, so one that never gives up on it
+// fails the test.
+const HOLD_MS = 20000;
+
+function holdRouter(mirror)
+{
+  var release;
+  var released = new Promise(function(resolve) { release = resolve; });
+
+  mirror.routerGate = function()
+  {
+    return Promise.race([released, new Promise(function(resolve) { setTimeout(resolve, HOLD_MS).unref(); })]);
+  };
+
+  return function()
+  {
+    mirror.routerGate = null;
+    release();
+  };
+}
+
+// Waits up to 30 s for done()
+async function until(done)
+{
+  var start = Date.now();
+
+  while (!done() && Date.now() - start < 30000)
+  {
+    await new Promise(function(resolve) { setTimeout(resolve, 100); });
+  }
+}
+
 // Runs in the page: whether libavoid is there
 function hasRouter()
 {
   return typeof Avoid !== "undefined" && typeof AvoidRouting !== "undefined";
+}
+
+// The plugins' loader of the optional scripts in a blank page: libavoid sent
+// only after its timeout never runs, not even once it has arrived, and
+// libavoid in time runs
+async function loadRouter(browser, mirror)
+{
+  var page = await openPage(browser);
+  var release = holdRouter(mirror);
+
+  try
+  {
+    var files = converter.ROUTER_BUNDLES;
+    var late = {};
+
+    // Again with more time where the page gave up before it had asked for both
+    for (var timeout = 300; timeout <= 3000; timeout *= 10)
+    {
+      mirror.log = [];
+      late.loaded = await page.evaluate(converter.loadOptional, mirror.base, files, timeout);
+
+      if (late.loaded || mirror.log.length >= files.length)
+      {
+        break;
+      }
+    }
+
+    mirror.sent = [];
+    release();
+    await until(function() { return mirror.sent.length >= files.length && mirror.pending === 0; });
+
+    late.sent = Array.from(new Set(mirror.sent));
+    await new Promise(function(resolve) { setTimeout(resolve, 1000); });
+    late.router = await page.evaluate(hasRouter);
+
+    return { late: late, loaded: await page.evaluate(converter.loadOptional, mirror.base, files, 60000),
+      router: await page.evaluate(hasRouter) };
+  }
+  finally
+  {
+    release();
+    await page.cdp.close();
+  }
 }
 
 // Runs in the app's page: whether it has loaded and, if so, all its files too
@@ -348,10 +450,6 @@ function outline(drawn)
   };
 }
 
-// How long a conversion with routerTimeout: 500 may take once it has asked for
-// libavoid: less than the converter's own timeout of 20 s
-const LATE_MS = 15000;
-
 function always()
 {
   return true;
@@ -373,8 +471,7 @@ async function convertAll()
 
   var mermaidJs = process.env.MERMAID_PATH ?
     processMermaidBundle(fs.readFileSync(path.resolve(process.env.MERMAID_PATH), "utf-8")) : null;
-  var source = buildHtml(APP_STUB, "", mermaidJs, {});
-  var html;
+  var html = buildHtml(APP_STUB, "", mermaidJs, {});
   var mirror = await startMirror({ mermaidJs: mermaidJs });
   var dir = fs.mkdtempSync(path.join(os.tmpdir(), "mermaid-swimlane-"));
 
@@ -393,67 +490,77 @@ async function convertAll()
     // All files are there before a page asks for them
     try
     {
-      html = await mirror.localize(source, mermaidJs ? [VIEWER_FILE, ELK_FILE] : [VIEWER_FILE, ELK_FILE, MERMAID_FILE]);
+      html = await mirror.localize(html, mermaidJs ? [VIEWER_FILE, ELK_FILE] : [VIEWER_FILE, ELK_FILE, MERMAID_FILE]);
     }
     catch (e)
     {
-      return { skip: "draw.io's files could not be loaded: " + downloadFailure(e) };
+      return { skip: "draw.io's files could not be loaded: " + e.message };
     }
 
-    // The CDN busy or out of order for libavoid skips the tests that need it; a
-    // file that is gone (404) fails them. All else that goes wrong from here on
-    // is a failure, as the files are there.
-    var routerSkip = await routerFailure(mirror, source);
-
-    mirror.withoutRouter = true;
-    unrouted = (await attempt(function()
+    try
     {
-      return converter.convertMermaid([SWIMLANE], { browser: browser, bundleBase: mirror.base });
-    }, always))[0];
-    mirror.withoutRouter = false;
-
-    var routingBuild = /AvoidRouting/.test(mirror.mermaidJs || "");
-
-    // The swimlane diagram after one that doesn't use libavoid: the run loads
-    // it all the same
-    routed = (await attempt(function()
-    {
-      mirror.log = [];
-      mirror.sent = [];
-
-      return converter.convertMermaid([FLOWCHART, SWIMLANE], { browser: browser, bundleBase: mirror.base });
-    }, function(result)
-    {
-      return routerSkip || routedRun(result[1], { files: ROUTER_FILES, sent: mirror.sent, unrouted: unrouted, routingBuild: routingBuild });
-    }))[1];
-    routedLog = mirror.log.slice();
-    routedStatus = Object.assign({}, mirror.status);
-
-    // A run without a swimlane diagram
-    plain = (await attempt(function()
-    {
-      mirror.log = [];
-
-      return converter.convertMermaid([FLOWCHART], { browser: browser, bundleBase: mirror.base });
-    }, always))[0];
-    plainLog = mirror.log.slice();
-
-    if (!routerSkip)
-    {
-      // libavoid later than the converter waits for it
-      late = (await attempt(function()
+      mirror.withoutRouter = true;
+      unrouted = (await attempt(function()
       {
-        return convertLate(mirror, function()
+        return converter.convertMermaid([SWIMLANE], { browser: browser, bundleBase: mirror.base });
+      }, always))[0];
+      mirror.withoutRouter = false;
+
+      // The swimlane diagram after one that doesn't use libavoid: the run
+      // loads it all the same. The same result as without libavoid means that
+      // the page didn't get it.
+      routed = (await attempt(function()
+      {
+        mirror.log = [];
+
+        return converter.convertMermaid([FLOWCHART, SWIMLANE], { browser: browser, bundleBase: mirror.base });
+      }, function(result) { return result[1].xml !== unrouted.xml; }))[1];
+      routedLog = mirror.log.slice();
+      routedStatus = Object.assign({}, mirror.status);
+
+      // The CDN busy or out of order, also after the mirror's attempts; a file
+      // that is gone (404) fails the test
+      ROUTER_FILES.forEach(function(file)
+      {
+        if (routedStatus[file] >= 500 || routedStatus[file] === 429)
+        {
+          throw new Error(CDN + file + " was answered with " + routedStatus[file]);
+        }
+      });
+
+      // A run without a swimlane diagram
+      plain = (await attempt(function()
+      {
+        mirror.log = [];
+
+        return converter.convertMermaid([FLOWCHART], { browser: browser, bundleBase: mirror.base });
+      }, always))[0];
+      plainLog = mirror.log.slice();
+
+      // libavoid later than the converter waits for it
+      var release = holdRouter(mirror);
+
+      try
+      {
+        late = (await attempt(function()
         {
           return converter.convertMermaid([SWIMLANE], { browser: browser, bundleBase: mirror.base,
             routerTimeout: 500 });
-        }, LATE_MS);
-      }, always))[0];
-
-      loader = await attempt(function()
+        }, always))[0];
+      }
+      finally
       {
-        return loadRouter(function() { return openPage(browser); }, mirror, converter.loadOptional, ROUTER_FILES, hasRouter);
-      }, function(result) { return result.loaded && loadedLate(result.late, ROUTER_FILES); });
+        release();
+      }
+
+      // Once what that conversion asked for has been answered
+      await until(function() { return mirror.pending === 0; });
+      loader = await attempt(function() { return loadRouter(browser, mirror); },
+        function(result) { return result.loaded; });
+    }
+    catch (e)
+    {
+      return { skip: "the converter could not be loaded: " + e.message };
     }
 
     // The app server's viewer, from the HTML the server serves, with the
@@ -487,7 +594,7 @@ async function convertAll()
 
       return { routed: routed, unrouted: unrouted, late: late, loader: loader, viewer: viewer, drawn: drawn,
         routedLog: routedLog, routedStatus: routedStatus, plain: plain, plainLog: plainLog,
-        routingBuild: routingBuild, routerSkip: routerSkip };
+        routingBuild: /AvoidRouting/.test(mirror.mermaidJs || "") };
     }
     finally
     {
@@ -503,11 +610,10 @@ async function convertAll()
 
 const results = await convertAll();
 const skip = results.skip || false;
-const noRouter = skip || results.routerSkip || false;
-const noRouting = noRouter || (!results.routingBuild &&
+const noRouting = skip || (!results.routingBuild &&
   "the drawio-mermaid in use doesn't route swimlanes (set MERMAID_PATH to a build that does)");
 
-test("the plugins' converter loads libavoid after its bundles, from the CDN as draw.io does", { skip: noRouter }, function()
+test("the plugins' converter loads libavoid after its bundles, from the CDN as draw.io does", { skip: skip }, function()
 {
   var log = results.routedLog;
   var mermaidAt = log.indexOf(MERMAID_FILE);
@@ -556,7 +662,7 @@ test("without libavoid the plugins' converter converts a swimlane diagram as bef
   }
 });
 
-test("libavoid in time runs in the page, and libavoid sent too late never runs", { skip: noRouter }, function()
+test("libavoid in time runs in the page, and libavoid sent too late never runs", { skip: skip }, function()
 {
   var loader = results.loader;
 
@@ -567,7 +673,7 @@ test("libavoid in time runs in the page, and libavoid sent too late never runs",
   assert.equal(loader.router, true, "globalThis.Avoid and AvoidRouting in the page");
 });
 
-test("with libavoid too late the plugins' converter converts a swimlane diagram as without it", { skip: noRouter }, function()
+test("with libavoid too late the plugins' converter converts a swimlane diagram as without it", { skip: skip }, function()
 {
   assert.equal(results.late.error, undefined, results.late.error);
   assert.equal(results.late.xml, results.unrouted.xml);

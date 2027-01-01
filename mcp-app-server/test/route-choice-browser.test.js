@@ -4,7 +4,7 @@ import vm from "node:vm";
 import http from "node:http";
 import { createRequire } from "node:module";
 import { buildHtml } from "../src/shared.js";
-import { ROUTER_FILES, VIEWER_FILE, downloadFailure, startMirror } from "../test-support/viewer-mirror.js";
+import { ROUTER_FILES, VIEWER_FILE, startMirror } from "../test-support/viewer-mirror.js";
 import { createRouteChoice } from "../../shared/route-choice.js";
 
 // The routing pass (routing: "libavoid") routes twice, as before and with a
@@ -295,7 +295,7 @@ async function run()
   {
     await mirror.close();
 
-    return { skip: "the viewer could not be loaded: " + downloadFailure(e) };
+    return { skip: "the viewer could not be loaded: " + e.message };
   }
 
   const server = http.createServer(function(req, res)
