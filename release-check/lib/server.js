@@ -346,9 +346,13 @@ export async function workerServer(dir, wrangler, state)
         stream.on("data", function(data)
         {
           output = (output + data).slice(-4000);
-          text = (text + data).slice(-4000);
+          text += data;
 
           const at = /Ready on (http:\/\/127\.0\.0\.1:\d+)(?!\d|$)/.exec(text);
+
+          // Cut only once it was read: one part can hold the line and more
+          // than is kept after it
+          text = text.slice(-4000);
 
           if (at != null)
           {

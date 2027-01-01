@@ -1,4 +1,5 @@
 import http from "node:http";
+import { LIBAVOID_FILES } from "../src/libavoid-versions.js";
 
 // The draw.io files of the browser tests (the viewer, drawio-elk,
 // drawio-mermaid, libavoid) from a mirror of viewer.diagrams.net/js/ on
@@ -15,8 +16,8 @@ export const CDN = "https://viewer.diagrams.net/js/";
 export const VIEWER_FILE = "viewer-static.min.js";
 export const MERMAID_FILE = "mermaid/drawio-mermaid.min.js";
 export const ELK_FILE = "elk/drawio-elk.min.js";
-// (libavoid and its routing core)
-export const ROUTER_FILES = "libavoid-js/";
+// (libavoid and its routing core: a page needs both)
+export const ROUTER_FILES = LIBAVOID_FILES.map(function(file) { return "libavoid-js/" + file; });
 
 /** A file that could not be downloaded now, as the CDN or the way to it is out of order. */
 export class DownloadError extends Error {}
@@ -124,7 +125,8 @@ async function fetcherFor(cdn, env)
 }
 
 // One download, given up once nothing has arrived for stallMs, or when signal
-// says so
+// says so. A file that is gone (404, 410) is so once its headers say it: what
+// becomes of the rest of that answer doesn't matter.
 async function download(fetcher, url, stallMs, signal)
 {
   const abort = new AbortController();
@@ -143,10 +145,17 @@ async function download(fetcher, url, stallMs, signal)
 
   try
   {
-    const res = await (await fetcher).fetch(url, { signal: AbortSignal.any([abort.signal, signal]) });
+    const res = await fetcher.fetch(url, { signal: AbortSignal.any([abort.signal, signal]) });
     const chunks = [];
 
-    if (res.body != null)
+    if (res.status === 404 || res.status === 410)
+    {
+      if (res.body != null)
+      {
+        res.body.cancel().catch(function() {});
+      }
+    }
+    else if (res.body != null)
     {
       for await (const chunk of res.body)
       {
@@ -240,8 +249,13 @@ export async function startMirror(options)
 
     if (!cache.has(address))
     {
+      // A proxy's address that can't be read, or undici missing, is an error of
+      // the setup and no failed download: it stays outside the retries
       fetcher = fetcher || fetcherFor(cdn, env);
-      cache.set(address, downloadWithRetry(fetcher, cdn + address, limits, closing.signal));
+      cache.set(address, fetcher.then(function(f)
+      {
+        return downloadWithRetry(f, cdn + address, limits, closing.signal);
+      }));
     }
 
     return cache.get(address);
@@ -297,8 +311,9 @@ export async function startMirror(options)
   // The app's HTML with its draw.io files from the mirror. Downloads those its
   // script elements name first, so the page never waits for the network.
   // Rejects when one the test needs can't be downloaded or is answered with an
-  // error; needed names them (a file, or a folder with a slash at its end), the
-  // viewer unless said otherwise. The page gets an error for any other. The
+  // error; needed names them (a file, or a list of files that all have to be
+  // there, as ROUTER_FILES), the viewer unless said otherwise. The page gets an
+  // error for any other. The
   // error is a DownloadError where the CDN is out of order or busy, or something
   // on the way refuses (a proxy, a firewall), and another where a file is gone
   // (404, 410) or not in the page, which comes first where both are.
@@ -313,11 +328,11 @@ export async function startMirror(options)
     const failed = [];
     const answers = await Promise.allSettled(files.map(function(file) { return upstream(file.address); }));
 
-    for (const name of needed || [VIEWER_FILE])
+    for (const name of (needed || [VIEWER_FILE]).flat())
     {
       const found = files.map(function(file, i) { return { file: file, answer: answers[i] }; }).filter(function(entry)
       {
-        return name.endsWith("/") ? entry.file.name.startsWith(name) : entry.file.name === name;
+        return entry.file.name === name;
       });
 
       if (found.length === 0)
