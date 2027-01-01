@@ -1647,6 +1647,20 @@ test("a PlantUML setting of a stereotype is no message, and a message from a nam
     assert.match(String(t.error), /no receiver after `-x`/, name + ": " + JSON.stringify(t.sequence && t.sequence.title));
   }
 
+  // whatever the arrow, and with nothing at all after it
+  for (const name of ["title.Status", "captionApi", "caption.Api", "Legend.Api", "hide.Out", "Scale.2", "header.Api"])
+  {
+    for (const rest of ["-> : reply", "->", "-->>: reply", "-[#red]> : reply", "<- : reply", "-x"])
+    {
+      const t = convertPlantUml("@startuml\ntitle Orders\nA -> B : m\n" + name + " " + rest + "\n@enduml");
+
+      assert.match(String(t.error), /line 4 .*no receiver after `/, name + " " + rest + ": " + JSON.stringify(t.sequence && t.sequence.title));
+    }
+  }
+
+  // without an arrowhead it is no message
+  assert.equal(sequenceOf("A -> B : m", "title.Status - : reply").texts.length, 1);
+
   assert.deepEqual(sequenceOf("A -> B : m", "title -x (draft)").texts, ["A > B : m", "title > (draft) : "]);
 
   // and texts that start with a dash stay settings
