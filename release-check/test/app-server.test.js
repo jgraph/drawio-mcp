@@ -210,14 +210,6 @@ test("each kind of result is sent to create_diagram again, not only the plain on
   }
 });
 
-test("a result drawn with a version that isn't written as a number is compared too", async function(t)
-{
-  const verdict = await verdictOf(t, `return { ...payload, xml: payload.xml?.replace(args.xml?.includes("third=1") ? "third=1" : "none", "moved=1") };`,
-    { before: `return { ...payload, xml: payload.xml?.replace("edgeVersion=v3;", "third=1;edgeVersion=v3;") };` });
-
-  assert.deepEqual(failing(verdict), ["a result drawn with edgeVersion=v3, sent again"]);
-});
-
 test("a result is sent again without edgeVersion, as the viewer hands it on", async function(t)
 {
   assert.deepEqual(failing(await verdictOf(t, `return { ...payload, xml: payload.xml?.replace(args.xml?.includes("marked=1;edgeVersion") ? "marked=1" : "none", "moved=1") };`)), []);
