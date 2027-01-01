@@ -163,6 +163,21 @@ function splitCompoundToken(token)
 }
 
 /**
+ * Whether the camelCase split of a token leaves a part of one letter, as in
+ * "iCloud", "eCommerce" or "planB".
+ *
+ * @param {string} token - A single query token in its original case.
+ * @returns {boolean}
+ */
+function hasSingleLetterPart(token)
+{
+  return token.replace(/([a-z])([A-Z])/g, "$1 $2").split(" ").some(function(part)
+  {
+    return /^[a-zA-Z]$/.test(part);
+  });
+}
+
+/**
  * Collect all shape indices that match a single term (exact + Soundex).
  * Returns an object with separate exact and phonetic sets.
  *
@@ -245,9 +260,12 @@ export function searchShapesWithMeta(shapeIndex, tagMap, query, limit)
   for (var i = 0; i < rawTerms.length; i++)
   {
     // The camelCase split needs the original case. A word that is itself a
-    // tag, such as "discInst", is not split at its capitals.
+    // tag, such as "discInst", is not split at its capitals, and neither is one
+    // with a single letter between them, such as "iCloud": the letter is too
+    // short to be searched for, so "cloud" alone would count as the whole word.
     var term = rawTerms[i].toLowerCase();
-    var subTokens = splitCompoundToken(tagMap[term] ? term : rawTerms[i]);
+    var whole = tagMap[term] || hasSingleLetterPart(rawTerms[i]);
+    var subTokens = splitCompoundToken(whole ? term : rawTerms[i]);
 
     // If splitting produced nothing useful, keep the original if long enough
     if (subTokens.length === 0 && term.length >= 2)

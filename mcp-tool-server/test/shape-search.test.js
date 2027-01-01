@@ -63,7 +63,14 @@ test("a camelCase word is split, unless it is a tag itself", function ()
     { style: "rounded=0;", w: 1, h: 1, title: "Discrete Instrument", tags: "discinst" },
   ];
   const tagMap = buildTagMap(index);
-  const titles = (query) => searchShapes(index, tagMap, query, 5).map((shape) => shape.title);
+
+  function titles(query)
+  {
+    return searchShapes(index, tagMap, query, 5).map(function(shape)
+    {
+      return shape.title;
+    });
+  }
 
   assert.deepEqual(titles("loadBalancer"), ["Load Balancer"]);
   assert.deepEqual(titles("discInst"), ["Discrete Instrument"]);
@@ -100,6 +107,26 @@ test("a camelCase query finds what its spaced form finds", function ()
   // Several words, each with its own capitals, and white space of any kind
   assert.deepEqual(camelTitles(" \tloadBalancer\n applicationLoadBalancer "), ["Application Load Balancer"]);
   assert.equal(searchShapesWithMeta(CAMEL_INDEX, CAMEL_TAG_MAP, "loadBalancer", 10).strong, true);
+});
+
+test("a word with a single letter before or after its capitals is not searched as the rest of it", function ()
+{
+  const index = CAMEL_INDEX.concat([{ style: "a=9;", w: 1, h: 1, title: "Cloud", tags: "cloud commerce plan" }]);
+  const tagMap = buildTagMap(index);
+  const brands = ["iCloud", "eCommerce", "planB", "myECloud iCloud"];
+
+  for (var i = 0; i < brands.length; i++)
+  {
+    // As in lower case: no exact match, so the icon service is asked as well
+    assert.equal(searchShapesWithMeta(index, tagMap, brands[i], 10).strong, false, brands[i]);
+  }
+
+  assert.deepEqual(searchShapesWithMeta(index, tagMap, "iCloud", 10),
+    searchShapesWithMeta(index, tagMap, "icloud", 10));
+  assert.equal(searchShapesWithMeta(index, tagMap, "cloud", 10).strong, true);
+
+  // A tag with such a letter is still found, and so is the word beside one
+  assert.deepEqual(camelTitles("iCloud loadBalancer"), camelTitles("icloud load balancer"));
 });
 
 test("queries without a lowercase-to-uppercase step find what they found before", function ()
