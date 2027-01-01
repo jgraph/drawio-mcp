@@ -34,16 +34,38 @@ function isAtLeast(version, floor)
   return true;
 }
 
+// The entries of a lockfile that are copies of a package, by path. One
+// installed under another name (`npm:ws@…`) has its own in `name`.
+function copiesOf(packages, name)
+{
+  return Object.entries(packages).filter(function ([path, entry])
+  {
+    const at = path.lastIndexOf("node_modules/");
+
+    return at >= 0 && (entry.name ?? path.slice(at + "node_modules/".length)) === name;
+  });
+}
+
+test("a copy under another name counts, another package under this name doesn't", function ()
+{
+  const packages = {
+    "": { name: "ws", version: "1.0.0" },
+    "node_modules/ws": { version: "8.23.4" },
+    "node_modules/a/node_modules/ws": { version: "8.23.5" },
+    "node_modules/old-ws": { name: "ws", version: "7.0.0" },
+    "node_modules/b/node_modules/ws": { name: "other", version: "1.0.0" },
+    "node_modules/@types/ws": { version: "8.0.0" }
+  };
+
+  assert.deepEqual(copiesOf(packages, "ws").map(function ([path]) { return path; }),
+    ["node_modules/ws", "node_modules/a/node_modules/ws", "node_modules/old-ws"]);
+});
+
 for (const [name, floor] of Object.entries(FLOORS))
 {
   test(`every ${name} in the lockfile is ${floor} or later`, function ()
   {
-    const copies = Object.entries(lock.packages).filter(function ([path])
-    {
-      return path.endsWith("node_modules/" + name);
-    });
-
-    for (const [path, entry] of copies)
+    for (const [path, entry] of copiesOf(lock.packages, name))
     {
       assert.ok(isAtLeast(entry.version, floor), `${path} is ${entry.version}`);
     }
