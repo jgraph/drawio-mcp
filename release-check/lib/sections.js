@@ -78,9 +78,9 @@ function madeOf(output, xmlOf, more)
 
 /**
  * The diagrams as a model draws them since 27 December 2026: every edge has
- * edgeVersion=<number> (AGENTS.md, "Diagrams that were output keep their drawing"). In
- * a chat it stays in the XML, so the viewer never changes what a released
- * number does.
+ * edgeVersion=<version>, as that is written (1, 2, v3; AGENTS.md, "Diagrams that
+ * were output keep their drawing"). In a chat it stays in the XML, so the viewer
+ * never changes what a released version does.
  */
 export function withEdgeVersion(xml, number)
 {
@@ -124,7 +124,7 @@ function requireBefore(firsts, about, missing, question)
 }
 
 /**
- * The numbers of edgeVersion a release knows.
+ * The versions of edgeVersion a release knows, as they are written in a style.
  *
  * @param {string} file - its edge-version.js
  * @param {string} about - its package.json: only a release from before the first number has no such file
@@ -139,6 +139,19 @@ export async function edgeVersionsOf(file, about)
   }
 
   const { createEdgeVersions } = await import(pathToFileURL(file).href);
+  const marks = createEdgeVersions().marks;
+
+  // Since version 3 a release says what is written for each version (v3)
+  if (marks != null)
+  {
+    if (!Array.isArray(marks) || marks.length < 1 || marks.some(function(mark, i) { return createEdgeVersions().versionOf("edgeVersion=" + mark) !== i + 1; }))
+    {
+      throw new Error(file + " doesn't say how its edgeVersions are written");
+    }
+
+    return marks.slice();
+  }
+
   const probe = '<mxGraphModel><root><mxCell id="e" style="edgeVersion=999;" edge="1"/></root></mxGraphModel>';
   const newest = Object.values(createEdgeVersions().take(probe).versions)[0];
 
@@ -262,7 +275,7 @@ export async function toolServerSections(dirs, files, diagrams, workers, cache)
  * that have their routes already.
  *
  * @param {string} dir - the installed @drawio/mcp
- * @param {{routes: function, edgeVersions: number[]}} viewers - startViewers with the core of each side, and the numbers
+ * @param {{routes: function, edgeVersions: (number|string)[]}} viewers - startViewers with the core of each side, and the versions
  * the app server of its page knows
  */
 export async function coreSections(dir, files, core, diagrams, workers, cache, viewers)
@@ -579,7 +592,9 @@ export async function appServerSections(root, dirs, diagrams, workers, servers, 
   const marks = [];
   const edgeVersion = join(dirs.before, "../shared/edge-version.js");
 
-  for (const number of await edgeVersionsOf(edgeVersion, join(dirs.before, "package.json")))
+  const versions = await edgeVersionsOf(edgeVersion, join(dirs.before, "package.json"));
+
+  for (const number of versions)
   {
     marks.push(await outputs(servers.before, markedJobs(drawn, number, {}), workers));
   }
@@ -597,7 +612,7 @@ export async function appServerSections(root, dirs, diagrams, workers, servers, 
 
   for (const [title, output] of [["a result", plain], ["a routed result", routed], ["a result laid out with ELK", elk],
     ...fromText,
-    ...marks.map(function(marked, i) { return ["a result drawn with edgeVersion=" + (i + 1), marked]; })])
+    ...marks.map(function(marked, i) { return ["a result drawn with edgeVersion=" + versions[i], marked]; })])
   {
     resent.push(await sendAgain(title, output, sentXml));
   }
@@ -677,7 +692,7 @@ export async function appServerSections(root, dirs, diagrams, workers, servers, 
 
     for (const [i, marked] of marks.entries())
     {
-      sections.push({ title: "an old chat with edgeVersion=" + (i + 1) + ", routed", compare: compareDrawn,
+      sections.push({ title: "an old chat with edgeVersion=" + versions[i] + ", routed", compare: compareDrawn,
         ...await both(routes, madeOf(marked, xmlOf, { keep: false }), workers) });
     }
   }
