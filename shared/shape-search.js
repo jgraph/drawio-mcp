@@ -143,38 +143,34 @@ function toAbsoluteImageUrl(style)
 }
 
 /**
- * Split a token on camelCase and letter-digit boundaries.
- * e.g. "pid2misc" → ["pid", "misc"], "pid2inst" → ["pid", "inst"],
- *      "discInst" → ["disc", "inst"], "hello" → ["hello"]
+ * Split a token at its lowercase-to-uppercase steps, in its original case.
+ * e.g. "discInst" → ["disc", "Inst"], "awsS3" → ["aws", "S3"]
  *
- * @param {string} token - A single query token.
+ * @param {string} token - A single query token in its original case.
+ * @returns {Array<string>} The camelCase words, also those of one letter.
+ */
+function splitCamelCase(token)
+{
+  return token.replace(/([a-z])([A-Z])/g, "$1 $2").split(" ");
+}
+
+/**
+ * Split a word on letter-digit boundaries.
+ * e.g. "pid2misc" → ["pid", "misc"], "pid2inst" → ["pid", "inst"],
+ *      "hello" → ["hello"], "s3" → []
+ *
+ * @param {string} token - A single word of a query.
  * @returns {Array<string>} Sub-tokens (lowercased, length >= 2 only).
  */
 function splitCompoundToken(token)
 {
-  // Split on: digit-to-letter, letter-to-digit, lowercase-to-uppercase
-  var parts = token.replace(/([a-z])([A-Z])/g, "$1 $2")
-                   .replace(/([a-zA-Z])(\d)/g, "$1 $2")
+  // Split on: digit-to-letter, letter-to-digit
+  var parts = token.replace(/([a-zA-Z])(\d)/g, "$1 $2")
                    .replace(/(\d)([a-zA-Z])/g, "$1 $2")
                    .toLowerCase()
                    .split(/\s+/);
 
   return parts.filter(function(p) { return p.length >= 2; });
-}
-
-/**
- * Whether the camelCase split of a token leaves a part of one letter, as in
- * "iCloud", "eCommerce" or "planB".
- *
- * @param {string} token - A single query token in its original case.
- * @returns {boolean}
- */
-function hasSingleLetterPart(token)
-{
-  return token.replace(/([a-z])([A-Z])/g, "$1 $2").split(" ").some(function(part)
-  {
-    return /^[a-zA-Z]$/.test(part);
-  });
 }
 
 /**
@@ -264,21 +260,33 @@ export function searchShapesWithMeta(shapeIndex, tagMap, query, limit)
     // with a single letter between them, such as "iCloud": the letter is too
     // short to be searched for, so "cloud" alone would count as the whole word.
     var term = rawTerms[i].toLowerCase();
-    var whole = tagMap[term] || hasSingleLetterPart(rawTerms[i]);
-    var subTokens = splitCompoundToken(whole ? term : rawTerms[i]);
+    var words = splitCamelCase(rawTerms[i]);
 
-    // If splitting produced nothing useful, keep the original if long enough
-    if (subTokens.length === 0 && term.length >= 2)
+    if (tagMap[term] || words.some(function(word) { return /^[a-zA-Z]$/.test(word); }))
     {
-      subTokens = [term];
+      words = [term];
     }
 
-    for (var j = 0; j < subTokens.length; j++)
+    // Each camelCase word is searched for as if it stood alone
+    for (var w = 0; w < words.length; w++)
     {
-      if (!seen[subTokens[j]])
+      var word = words[w].toLowerCase();
+      var subTokens = splitCompoundToken(word);
+
+      // If splitting produced nothing useful, as for the "S3" of "awsS3", keep
+      // the word if long enough: without it "aws" would count as the whole name
+      if (subTokens.length === 0 && word.length >= 2)
       {
-        seen[subTokens[j]] = true;
-        terms.push(subTokens[j]);
+        subTokens = [word];
+      }
+
+      for (var j = 0; j < subTokens.length; j++)
+      {
+        if (!seen[subTokens[j]])
+        {
+          seen[subTokens[j]] = true;
+          terms.push(subTokens[j]);
+        }
       }
     }
   }

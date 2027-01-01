@@ -129,6 +129,28 @@ test("a word with a single letter before or after its capitals is not searched a
   assert.deepEqual(camelTitles("iCloud loadBalancer"), camelTitles("icloud load balancer"));
 });
 
+test("a letter with a digit after a capital step, as in awsS3, is searched for and not dropped", function ()
+{
+  const index = CAMEL_INDEX.concat([{ style: "a=9;", w: 1, h: 1, title: "Generic", tags: "aws amazon azure plan" }]);
+  const tagMap = buildTagMap(index);
+  const names = { awsS3: "aws s3", AmazonS3: "amazon s3", planB2: "plan b2", azureB2C: "azure b2c", loadBalancerV2: "load balancer v2" };
+
+  for (const name in names)
+  {
+    // No shape has the letter and digit: no full match, so the icon service is asked as well
+    assert.equal(searchShapesWithMeta(index, tagMap, name, 10).strong, false, name);
+    assert.deepEqual(searchShapesWithMeta(index, tagMap, name, 10),
+      searchShapesWithMeta(index, tagMap, names[name], 10), name);
+  }
+
+  // A shape that has them is the match
+  const withS3 = index.concat([{ style: "a=10;", w: 1, h: 1, title: "S3", tags: "aws amazon s3" }]);
+  const found = searchShapesWithMeta(withS3, buildTagMap(withS3), "awsS3", 10);
+
+  assert.equal(found.strong, true);
+  assert.equal(found.results[0].title, "S3");
+});
+
 test("queries without a lowercase-to-uppercase step find what they found before", function ()
 {
   assert.deepEqual(camelTitles("LOAD BALANCER"), camelTitles("load balancer"));
