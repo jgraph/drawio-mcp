@@ -55,6 +55,16 @@ const CHATS = Array.from({ length: 40 }, function(_, i)
 
 const EDGE_VERSION = readFileSync(new URL("../../shared/edge-version.js", import.meta.url), "utf-8");
 
+// That of a release which says what is written for each version, the third not as a number
+const WITH_V3 = `const marks = ["1", "2", "v3"];
+
+export function createEdgeVersions()
+{
+  return { marks: marks, versionOf: function(style) { return marks.indexOf(style.slice("edgeVersion=".length)) + 1; },
+    take: function(xml) { return { xml: xml.replace(/edgeVersion=[^;"]*;/g, ""), versions: {} }; } };
+}
+`;
+
 function page(style)
 {
   return '<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="e" style="' + style + '" edge="1" parent="1">' +
@@ -65,7 +75,7 @@ function page(style)
 const DIAGRAMS = Array.from({ length: 12 }, function(_, i) { return i + 1; }).map(function(i) { return { name: "written:" + i, xml: page("a=1;n=" + i) }; }).concat([
   { name: "text:flowchart", source: { mermaid: "flowchart" } }, { name: "text:gantt", source: { mermaid: "gantt" } }]);
 
-async function verdictOf(t, change, { diagrams = DIAGRAMS, before = "return payload;", converts = true, version = "1.16.3" } = {})
+async function verdictOf(t, change, { diagrams = DIAGRAMS, before = "return payload;", converts = true, version = "1.16.3", edgeVersion = EDGE_VERSION } = {})
 {
   const root = mkdtempSync(join(tmpdir(), "release-check-test-"));
   const opened = [];
@@ -80,7 +90,7 @@ async function verdictOf(t, change, { diagrams = DIAGRAMS, before = "return payl
     mkdirSync(join(root, name, "shared"));
     writeFileSync(join(root, name, "package.json"), '{ "type": "module" }');
     writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "@drawio/mcp-app", version: version, type: "module" }));
-    writeFileSync(join(root, name, "shared/edge-version.js"), EDGE_VERSION);
+    writeFileSync(join(root, name, "shared/edge-version.js"), edgeVersion);
 
     if (converts)
     {
@@ -210,6 +220,14 @@ test("each kind of result is sent to create_diagram again, not only the plain on
   }
 });
 
+test("a result drawn with a version that isn't written as a number is compared too", async function(t)
+{
+  const verdict = await verdictOf(t, `return { ...payload, xml: payload.xml?.replace(args.xml?.includes("third=1") ? "third=1" : "none", "moved=1") };`,
+    { before: `return { ...payload, xml: payload.xml?.replace("edgeVersion=v3;", "third=1;edgeVersion=v3;") };`, edgeVersion: WITH_V3 });
+
+  assert.deepEqual(failing(verdict), ["a result drawn with edgeVersion=v3, sent again"]);
+});
+
 test("a result is sent again without edgeVersion, as the viewer hands it on", async function(t)
 {
   assert.deepEqual(failing(await verdictOf(t, `return { ...payload, xml: payload.xml?.replace(args.xml?.includes("marked=1;edgeVersion") ? "marked=1" : "none", "moved=1") };`)), []);
@@ -227,7 +245,7 @@ test("a result that the last release can't make is a failure, with ELK too, not 
   const verdict = await verdictOf(t, "return payload;", { before: `if (args.postLayout != null && args.xml.includes("n=3")) { throw new Error("no"); } return payload;` });
 
   assert.deepEqual(failing(verdict), ["a result laid out with ELK, sent again", "an old chat, opened",
-    "a result as its opened chat has it, sent again"]);
+    "an old chat, laid out and opened (ELK)", "a result as its opened chat has it, sent again"]);
 });
 
 test("an app server that answers as the last one passes", async function(t)
@@ -238,6 +256,22 @@ test("an app server that answers as the last one passes", async function(t)
 test("a layout that runs on neither side doesn't pass, though both draw alike", async function(t)
 {
   assert.deepEqual(failing(await verdictWith(t, { before: server(), after: server() }, viewers({ elk: false }))), ["an old chat, laid out and opened (ELK)"]);
+});
+
+test("a result that was asked for with ELK and doesn't say so is one that no layout ran for", async function(t)
+{
+  // one of them, which the others can't stand in for: in the part that is opened (recorded:10) and outside it
+  for (const number of [10, 11])
+  {
+    const forgets = function({ postLayout, ...payload })
+    {
+      return (postLayout == null || payload.xml.includes(' y="' + number + '"')) ? payload : { ...payload, postLayout: postLayout };
+    };
+    const verdict = await verdictWith(t, { before: server(forgets), after: server() }, viewers());
+
+    assert.deepEqual(failing(verdict), ["an old chat, laid out and opened (ELK)", "a result as its opened chat has it, sent again"], "recorded:" + number);
+    assert.equal(verdict.sections.find(function(s) { return s.title === "an old chat, laid out and opened (ELK)"; }).failed.length, 1, "recorded:" + number);
+  }
 });
 
 test("whether a routed diagram keeps its routes is what the server says of it", async function(t)
@@ -351,6 +385,39 @@ test("a Worker that doesn't start ends the check", async function(t)
 
   writeFileSync(join(root, "wrangler.mjs"), 'console.error("no such binding"); process.exit(3);');
   await assert.rejects(workerServer(root, join(root, "wrangler.mjs"), join(root, "state")), /ended with 3: no such binding/);
+});
+
+test("the port of a Worker is read once its line is complete, whatever comes between", async function(t)
+{
+  const root = folder(t);
+
+  // the line in two parts, with a word of the other stream in between
+  writeFileSync(join(root, "wrangler.mjs"), `import http from "node:http";
+    const server = http.createServer(function(req, res) { res.setHeader("content-type", "application/json"); req.on("data", function(data)
+    {
+      const { id, method } = JSON.parse(data);
+      res.end(JSON.stringify({ jsonrpc: "2.0", id: id, result: (method === "tools/call") ? { content: [{ type: "text", text: '{"xml":"<a/>"}' }] } : {} }));
+    }); });
+    server.listen(0, "127.0.0.1", function()
+    {
+      const port = String(server.address().port);
+      process.stdout.write("Ready on http://127.0.0.1:" + port.slice(0, 2));
+      setTimeout(function() { process.stderr.write("a warning\\n"); }, 200);
+      setTimeout(function() { process.stdout.write(port.slice(2) + "\\n"); }, 400);
+    });`);
+
+  const worker = await workerServer(root, join(root, "wrangler.mjs"), join(root, "state"));
+
+  try
+  {
+    const session = await worker.open();
+
+    assert.match(JSON.stringify(await session.call("create_diagram", {})), /<a\/>/);
+  }
+  finally
+  {
+    await worker.close();
+  }
 });
 
 test("the page that is opened is the served one, without its host and with the core it is given", async function(t)

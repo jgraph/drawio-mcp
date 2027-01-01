@@ -78,9 +78,9 @@ function madeOf(output, xmlOf, more)
 
 /**
  * The diagrams as a model draws them since 27 December 2026: every edge has
- * edgeVersion=<number> (AGENTS.md, "Diagrams that were output keep their drawing"). In
- * a chat it stays in the XML, so the viewer never changes what a released
- * number does.
+ * edgeVersion=<version>, as that is written (1, 2, v3; AGENTS.md, "Diagrams that
+ * were output keep their drawing"). In a chat it stays in the XML, so the viewer
+ * never changes what a released version does.
  */
 export function withEdgeVersion(xml, number)
 {
@@ -124,7 +124,7 @@ function requireBefore(firsts, about, missing, question)
 }
 
 /**
- * The numbers of edgeVersion a release knows.
+ * The versions of edgeVersion a release knows, as they are written in a style.
  *
  * @param {string} file - its edge-version.js
  * @param {string} about - its package.json: only a release from before the first number has no such file
@@ -139,6 +139,35 @@ export async function edgeVersionsOf(file, about)
   }
 
   const { createEdgeVersions } = await import(pathToFileURL(file).href);
+  const marks = createEdgeVersions().marks;
+
+  // Since version 3 a release says what is written for each version (v3)
+  if (marks != null)
+  {
+    const { versionOf } = createEdgeVersions();
+
+    // Array.from, as some skips a hole in the list
+    if (!Array.isArray(marks) || marks.length < 1 || Array.from(marks).some(function(mark, i) { return versionOf("edgeVersion=" + mark) !== i + 1; }))
+    {
+      throw new Error(file + " doesn't say how its edgeVersions are written");
+    }
+
+    // One it reads but doesn't list would not be compared. The newest number alone
+    // doesn't tell: every number from 2 on is version 2, also where there is a v3.
+    for (let n = 1; n <= 999; n++)
+    {
+      for (const mark of [String(n), "v" + n])
+      {
+        if (versionOf("edgeVersion=" + mark) > marks.length)
+        {
+          throw new Error(file + " leaves out of its marks what it reads as edgeVersion=" + mark);
+        }
+      }
+    }
+
+    return marks.slice();
+  }
+
   const probe = '<mxGraphModel><root><mxCell id="e" style="edgeVersion=999;" edge="1"/></root></mxGraphModel>';
   const newest = Object.values(createEdgeVersions().take(probe).versions)[0];
 
@@ -262,7 +291,7 @@ export async function toolServerSections(dirs, files, diagrams, workers, cache)
  * that have their routes already.
  *
  * @param {string} dir - the installed @drawio/mcp
- * @param {{routes: function, edgeVersions: number[]}} viewers - startViewers with the core of each side, and the numbers
+ * @param {{routes: function, edgeVersions: (number|string)[]}} viewers - startViewers with the core of each side, and the versions
  * the app server of its page knows
  */
 export async function coreSections(dir, files, core, diagrams, workers, cache, viewers)
@@ -352,9 +381,9 @@ export function asPage(payload)
  * -1), and more where today's result of the same XML has a key that the last
  * release's didn't have, since only the viewer shows what that does.
  *
- * @param {{names: string[], before: Array, after: ?Array, first: ?number, whole: ?boolean, argsOf: ?function(number)}} way -
+ * @param {{names: string[], before: Array, after: ?Array, first: ?number, whole: ?boolean, argsOf: ?function(number), elk: ?boolean}} way -
  * a section, or what the last release alone made (no after), with where its part starts (none: at 0, and with every recorded diagram) or that it is opened whole, and
- * the arguments the model sent for a result
+ * the arguments the model sent for a result; elk: all were asked for with ELK
  * @returns {{chats: object[], more: object[]}}
  */
 export function chatsOf(way)
@@ -368,6 +397,13 @@ export function chatsOf(way)
     if (way.before[i].value == null)
     {
       chats.push({ name: name, missing: way.before[i].error ?? "no result" });
+      return;
+    }
+
+    // One asked for with ELK that doesn't say so is laid out nowhere, also where its chat isn't among those opened
+    if (way.elk && way.before[i].value.postLayout !== "elk")
+    {
+      chats.push({ name: name, missing: "a result that lost its postLayout" });
       return;
     }
 
@@ -579,7 +615,9 @@ export async function appServerSections(root, dirs, diagrams, workers, servers, 
   const marks = [];
   const edgeVersion = join(dirs.before, "../shared/edge-version.js");
 
-  for (const number of await edgeVersionsOf(edgeVersion, join(dirs.before, "package.json")))
+  const versions = await edgeVersionsOf(edgeVersion, join(dirs.before, "package.json"));
+
+  for (const number of versions)
   {
     marks.push(await outputs(servers.before, markedJobs(drawn, number, {}), workers));
   }
@@ -597,7 +635,7 @@ export async function appServerSections(root, dirs, diagrams, workers, servers, 
 
   for (const [title, output] of [["a result", plain], ["a routed result", routed], ["a result laid out with ELK", elk],
     ...fromText,
-    ...marks.map(function(marked, i) { return ["a result drawn with edgeVersion=" + (i + 1), marked]; })])
+    ...marks.map(function(marked, i) { return ["a result drawn with edgeVersion=" + versions[i], marked]; })])
   {
     resent.push(await sendAgain(title, output, sentXml));
   }
@@ -634,12 +672,13 @@ export async function appServerSections(root, dirs, diagrams, workers, servers, 
     const wayOf = function(output, more) { return { names: output.names, before: output.made, ...more }; };
     // Of the results sent again only the plain ones and those with the viewer's
     // routes have such a part (the others are opened where they have a new key).
-    const ways = [wayOf(plain, { first: 5, how: "" }), wayOf(routed, { how: " (routing)" }), wayOf(elk, { first: 10, how: " (ELK)" }),
+    const ways = [wayOf(plain, { first: 5, how: "" }), wayOf(routed, { how: " (routing)" }), wayOf(elk, { first: 10, how: " (ELK)", elk: true }),
       wayOf(text, { whole: true, how: "", argsOf: function(i) { return texts[i].source; } }),
       ...resent.map(function(section, i) { return { ...section, first: (i === 0) ? 12 : -1, how: " (" + section.title + ")" }; }),
       { ...sent, first: 17, how: " (a diagram with routes, sent again)" },
       ...marks.map(function(marked) { return wayOf(marked, { first: 15, how: " (new edges)" }); })];
-    const jobs = [];
+    const others = [];
+    const laidOut = [];
     const again = [];
 
     ways.forEach(function(way)
@@ -647,13 +686,17 @@ export async function appServerSections(root, dirs, diagrams, workers, servers, 
       const named = function(job) { return { ...job, name: job.name + way.how }; };
       const { chats, more } = chatsOf(way);
 
-      jobs.push(...chats.map(named));
+      // Those asked for with ELK are apart from the others, or nobody sees that
+      // no layout ran on either side: by what was asked for, as one that the
+      // last release couldn't make or that lost its postLayout has none
+      for (const job of chats)
+      {
+        (way.elk || job.payload?.postLayout === "elk" ? laidOut : others).push(named(job));
+      }
+
       again.push(...chats.filter(function(job) { return JSON.stringify(job.payload) !== JSON.stringify(job.today); }).concat(more).map(named));
     });
 
-    // Apart from the others, or nobody sees that no layout ran on either side
-    const laidOut = jobs.filter(function(job) { return job.payload?.postLayout === "elk"; });
-    const others = jobs.filter(function(job) { return job.payload?.postLayout !== "elk"; });
     const opened = await openChats(viewers, others, others, workers);
     const elkShown = await openChats(viewers, laidOut, laidOut, workers);
 
@@ -677,7 +720,7 @@ export async function appServerSections(root, dirs, diagrams, workers, servers, 
 
     for (const [i, marked] of marks.entries())
     {
-      sections.push({ title: "an old chat with edgeVersion=" + (i + 1) + ", routed", compare: compareDrawn,
+      sections.push({ title: "an old chat with edgeVersion=" + versions[i] + ", routed", compare: compareDrawn,
         ...await both(routes, madeOf(marked, xmlOf, { keep: false }), workers) });
     }
   }
