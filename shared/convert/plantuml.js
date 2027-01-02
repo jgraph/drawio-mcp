@@ -67,11 +67,15 @@ const PARTITION_LINE = new RegExp("^partition(?=\\s)" + MARKED_LINK_NEXT, "i");
 const SETTING_LINK = new RegExp("^(?!(?:hide|show)\\s+<<[\\s-]*[^<>\\s\\[-][^<>]*>>)(?:title|caption|header|footer|legend|mainframe|scale|hide|show|newpage|skinparam|allowmixing)" +
   "[^\\s<>|*#{}+^\\\\/\\-:\"()\\[\\]]*(?![^\\s<>|*#{}+^\\\\/\\-:\"()\\[\\]])(?=" + MARKED_LINK + ")", "i");
 
+// A mark after a message's receiver with its color, which ends at the next mark
+const MARK = "(?:\\+\\+|--|\\*\\*|!!)(?:\\s*#(?:(?!\\+\\+|--|\\*\\*|!!)\\S)+)?\\s*";
+
 // A name that only starts with the word of a setting in front of an arrow with
-// nothing but a text after it (`title.Status -> : reply`): a message without
-// its receiver, no title. ARROW then tells whether the arrow has a head.
+// nothing but a receiver's marks and a text after it (`title.Status -> : reply`,
+// `title.Status -> ++ : reply`): a message without its receiver, no title. ARROW
+// then tells whether the arrow has a head, readReceiver whether it is too long.
 const SETTING_NAME = new RegExp("^(?:title|caption|header|footer|legend|mainframe|scale|hide|show|newpage|skinparam|allowmixing)" +
-  "[^\\s<>|*#{}+^\\\\/\\-:\"()\\[\\]]+(?=\\s*[ox]?[<\\\\/]*-+(?:\\[[^\\]]*\\]-*)?[>\\\\/]*[ox]?\\s*(?:$|:))", "i");
+  "[^\\s<>|*#{}+^\\\\/\\-:\"()\\[\\]]+(?=\\s*[ox]?[<\\\\/]*-+(?!-)(?:\\[[^\\]]*\\]-*(?!-))?[>\\\\/]*[ox]?\\s*(?:" + MARK + ")*(?:$|:))", "i");
 
 // The word of a setting alone, not a name that only starts with it (`title.Status`)
 const SETTING_WORD = /^(?:title|caption|header|footer|legend|mainframe|scale|hide|show|newpage|skinparam|allowmixing)$/i;
@@ -386,9 +390,6 @@ const COLORED_ARROW = /-\[[^\[\]]*\][>\\/]/;
 // line with the names in quotes emptied: `Api -x Web`, `""-[#red]o Web`,
 // `Api x- Web`
 const CROSS_ARROW = /^(?:""|[^\s:"-]+)(?:\s*-(?:\[[^\]]*\])?[ox](?=[\s:?\]]|$)|\s+[ox]-(?=\s))/;
-
-// A mark after a message's receiver with its color, which ends at the next mark
-const MARK = "(?:\\+\\+|--|\\*\\*|!!)(?:\\s*#(?:(?!\\+\\+|--|\\*\\*|!!)\\S)+)?\\s*";
 
 // The marks and colors after a message's receiver (`Studio-- : reply`)
 const RECEIVER_MARKS = new RegExp("(?:" + MARK + "){1,4}$");
@@ -977,7 +978,7 @@ function parseSequence(lines, partial)
     // (`title -x (draft copy)`, `title -x : draft`), unless the name only
     // starts with its word (`title.Status -x : draft`)
     const message = arrow != null && isMessage(arrow) &&
-      (!SETTING_WORD.test(arrow[1]) || hasReceiver(arrow[2], readReceiver(arrow[3])));
+      (!SETTING_WORD.test(arrow[1]) || hasReceiver(arrow[2], readReceiver(arrow)));
     const skipped = message || s !== st.text ? -1 : skipSetting(lines, i, ignored);
 
     if (skipped >= 0)
@@ -1534,19 +1535,26 @@ function parseSequence(lines, partial)
   };
 }
 
+// What is left of an arrow's head right behind it, more than PlantUML has
+// (`->>>`, `-///`): no name starts with `>`, and one that starts with a slash
+// has more than slashes (`A ->/api`)
+const HEAD_LEFT = /^(?:>|[\\/]+(?=\s|\+\+|--|\*\*|!!|$))/;
+
 /**
- * What follows the arrow of a message: its receiver with the marks after it,
- * as RECEIVER matches them (null: no receiver), and the text after the `:`.
+ * What follows the arrow of a message, as ARROW matches the line: its receiver
+ * with the marks after it, as RECEIVER matches them (null: no receiver), and
+ * the text after the `:`.
  */
-function readReceiver(s)
+function readReceiver(m)
 {
-  const rest = s.trim();
+  const rest = m[3].trim();
+  const apart = /\s/.test(m[0].charAt(m[0].length - m[3].length - 1));
   // a colon in the quotes of the receiver's name starts no text
   const quoted = QUOTED_NAME.exec(rest);
   const colon = rest.indexOf(":", quoted != null ? quoted[0].length : 0);
   const name = (colon < 0 ? rest : rest.substring(0, colon)).trim();
 
-  return { name: name, tail: RECEIVER.exec(name), text: colon < 0 ? "" : rest.substring(colon + 1) };
+  return { name: name, tail: !apart && HEAD_LEFT.test(name) ? null : RECEIVER.exec(name), text: colon < 0 ? "" : rest.substring(colon + 1) };
 }
 
 /**
@@ -1570,7 +1578,7 @@ function readMessage(m, st, idOf)
   // the receiver, then ++ (activate it), -- (deactivate the sender),
   // ** (create it), !! (destroy it), each with an optional color, or the
   // color alone (the color of the activation `autoactivate on` makes)
-  const receiver = readReceiver(m[3]);
+  const receiver = readReceiver(m);
   const { tail, text } = receiver;
 
   if (!hasReceiver(arrow, receiver))

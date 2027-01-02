@@ -9,6 +9,7 @@ import pako from "pako";
 import { buildHtml } from "../src/shared.js";
 import { downloadFailure, startMirror } from "../test-support/viewer-mirror.js";
 import { openViewer } from "../test-support/open-viewer.js";
+import { attempt } from "../test-support/router-loading.js";
 
 // The user switches the finished inline diagram from the hand tool (pan, the
 // default) to the cursor tool and selects cells with the mouse: a click
@@ -858,12 +859,27 @@ function svgOf(markup)
 }
 
 // Draws the diagram in an opened page; throws where the viewer doesn't
-async function shown(page)
+async function shown(page, xml, inputOnly, explore)
 {
-  if (await page.evaluate(render, XML) !== true)
+  if (await page.evaluate(render, xml, inputOnly, explore) !== true)
   {
     throw new Error("the viewer didn't draw the diagram");
   }
+}
+
+// Another page in the same browser with its diagram drawn. draw.io's files are
+// there, so one that isn't drawn fails the tests, as the first page does; on a
+// busy computer it may take another try.
+async function openShown(cdp, file, xml, inputOnly, explore)
+{
+  return attempt(async function()
+  {
+    var page = await openPage(cdp, pathToFileURL(file).href);
+
+    await shown(page, xml, inputOnly, explore);
+
+    return page;
+  }, function() { return true; });
 }
 
 // Share on a page of its own, whose host saves files: with nothing marked,
@@ -872,12 +888,7 @@ async function shown(page)
 // and the line from Payment to Receipt
 async function runExports(cdp, htmlFile, shots)
 {
-  var page = await openPage(cdp, pathToFileURL(htmlFile).href);
-
-  if (await page.evaluate(render, EXPORT_XML, false, true) !== true)
-  {
-    return null;
-  }
+  var page = await openShown(cdp, htmlFile, EXPORT_XML, false, true);
 
   var at = await page.evaluate(targets);
   var exp = {};
@@ -1020,12 +1031,7 @@ const LONE_XML = '<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/
 // in the lowest frame
 async function runShareMenu(cdp, htmlFile, fullFile, shots)
 {
-  var page = await openPage(cdp, pathToFileURL(htmlFile).href);
-
-  if (await page.evaluate(render, EXPORT_XML, false, true) !== true)
-  {
-    return null;
-  }
+  var page = await openShown(cdp, htmlFile, EXPORT_XML, false, true);
 
   var out = {};
 
@@ -1254,13 +1260,8 @@ function shareSvg()
 // the dark color scheme, which follows the page it is shown on.
 async function runPng(cdp, fullFile, shots)
 {
-  var page = await openPage(cdp, pathToFileURL(fullFile).href);
-
   // asked for Explore, so the dark menu is checked whole, Present too
-  if (await page.evaluate(render, EXPORT_XML, false, true) !== true)
-  {
-    return null;
-  }
+  var page = await openShown(cdp, fullFile, EXPORT_XML, false, true);
 
   var out = {};
 
@@ -1521,12 +1522,7 @@ function wait(ms)
 // box and a curved line under the band, cells under the toolbar
 async function runFindings(cdp, htmlFile)
 {
-  var page = await openPage(cdp, pathToFileURL(htmlFile).href);
-
-  if (await page.evaluate(render, FIX_XML) !== true)
-  {
-    return null;
-  }
+  var page = await openShown(cdp, htmlFile, FIX_XML);
 
   var cursor = await page.evaluate(function()
   {
@@ -1668,12 +1664,7 @@ async function runFindings(cdp, htmlFile)
 // a cell marked; then the result is an error, which resets the viewer
 async function runReset(cdp, htmlFile)
 {
-  var page = await openPage(cdp, pathToFileURL(htmlFile).href);
-
-  if (await page.evaluate(render, XML, true) !== true)
-  {
-    return null;
-  }
+  var page = await openShown(cdp, htmlFile, XML, true);
 
   var at = await page.evaluate(targets);
   var r = {};
@@ -1812,12 +1803,7 @@ async function install(page, fns)
 // the selection; a refused one, and the dark color scheme
 async function runSuggestions(cdp, htmlFile, shots)
 {
-  var page = await openPage(cdp, pathToFileURL(htmlFile).href);
-
-  if (await page.evaluate(render, XML) !== true)
-  {
-    return null;
-  }
+  var page = await openShown(cdp, htmlFile, XML);
 
   var at = await page.evaluate(targets);
   var s = {};
@@ -1917,12 +1903,7 @@ async function runSuggestions(cdp, htmlFile, shots)
 // ChatGPT, whose host has no ui/message but sendFollowUpMessage
 async function runChatGptSuggestions(cdp, htmlFile)
 {
-  var page = await openPage(cdp, pathToFileURL(htmlFile).href);
-
-  if (await page.evaluate(render, XML) !== true)
-  {
-    return null;
-  }
+  var page = await openShown(cdp, htmlFile, XML);
 
   var at = await page.evaluate(targets);
   var s = {};
@@ -1970,12 +1951,7 @@ async function runChatGptSuggestions(cdp, htmlFile)
 // for one shape taken
 async function runAskFindings(cdp, htmlFile)
 {
-  var page = await openPage(cdp, pathToFileURL(htmlFile).href);
-
-  if (await page.evaluate(render, XML) !== true)
-  {
-    return null;
-  }
+  var page = await openShown(cdp, htmlFile, XML);
 
   await install(page, [wait, ask, whenAsked, refuseUpdates, suggestionState]);
 
@@ -2142,7 +2118,8 @@ async function run()
     pages.forEach(function(entry) { fs.writeFileSync(entry.file, entry.html); });
 
     var opened = await openViewer(function(args) { return browserTools.launch(browser, args); },
-      function(cdp) { return openPage(cdp, pathToFileURL(htmlFile).href); }, shown);
+      function(cdp) { return openPage(cdp, pathToFileURL(htmlFile).href); },
+      function(page) { return shown(page, XML); });
     var page = opened.page;
     cdp = opened.cdp;
 
@@ -2696,7 +2673,6 @@ test("get_selection answers with what the model context has", { skip: skip }, fu
 
 // Share's Copy and Export take the marked cells while cells are marked, and
 // the whole diagram while none are (runExports)
-const exportSkip = skip || ((results.exports == null) ? "the viewer could not be loaded for Share" : false);
 
 function fileOf(xml)
 {
@@ -2710,7 +2686,7 @@ function byUri(downloads)
 
 const BLUE = ["rgb(0, 134, 204)", "rgb(77, 184, 255)"];
 
-test("with nothing marked, Share copies and exports the whole diagram, as before, and Copy link holds it", { skip: exportSkip }, function()
+test("with nothing marked, Share copies and exports the whole diagram, as before, and Copy link holds it", { skip: skip }, function()
 {
   const exp = results.exports;
   const done = exp.noneDone;
@@ -2749,7 +2725,7 @@ test("with nothing marked, Share copies and exports the whole diagram, as before
   assert.match(files[2].text, /retry/, "the whole diagram's SVG has no line back from Payment to Cart");
 });
 
-test("a link longer than the limit is disabled, says to export instead, and copies nothing", { skip: exportSkip }, function()
+test("a link longer than the limit is disabled, says to export instead, and copies nothing", { skip: skip }, function()
 {
   const exp = results.exports;
 
@@ -2759,7 +2735,7 @@ test("a link longer than the limit is disabled, says to export instead, and copi
   assert.equal(exp.longClicked.copied.length, exp.noneDone.copied.length, "the disabled entry copied something");
 });
 
-test("with cells marked, Share says it takes the selection, in its tooltip, its menu and its color", { skip: exportSkip }, function()
+test("with cells marked, Share says it takes the selection, in its tooltip, its menu and its color", { skip: skip }, function()
 {
   const exp = results.exports;
   const marked = exp.marked;
@@ -2780,7 +2756,7 @@ test("with cells marked, Share says it takes the selection, in its tooltip, its 
   assert.equal(linkXml(exp.markedDone.copied[3]), exp.markedDone.copied[2], "the link doesn't hold the selection");
 });
 
-test("Explore opens draw.io's explorer at the first marked shape; Escape closes it and gives the focus back to Share", { skip: exportSkip }, function()
+test("Explore opens draw.io's explorer at the first marked shape; Escape closes it and gives the focus back to Share", { skip: skip }, function()
 {
   const exp = results.exports;
 
@@ -2795,7 +2771,7 @@ test("Explore opens draw.io's explorer at the first marked shape; Escape closes 
   assert.deepEqual(exp.explored.ids, ["a", "b", "e1"], "closing the explorer dropped the marks");
 });
 
-test("Share takes only the marked cells, not a line between them that isn't marked, with their ids, cropped to them", { skip: exportSkip }, function()
+test("Share takes only the marked cells, not a line between them that isn't marked, with their ids, cropped to them", { skip: skip }, function()
 {
   const exp = results.exports;
   const done = exp.markedDone;
@@ -2829,7 +2805,7 @@ test("Share takes only the marked cells, not a line between them that isn't mark
   assert.ok(png.width < pngOf(whole[1].blob).width - 300, "the PNG is not cropped to the marked cells: " + png.width);
 });
 
-test("without marks again, Copy takes the whole diagram; a lane comes with its contents, a line with loose ends where they are drawn", { skip: exportSkip }, function()
+test("without marks again, Copy takes the whole diagram; a lane comes with its contents, a line with loose ends where they are drawn", { skip: skip }, function()
 {
   const exp = results.exports;
 
@@ -2858,9 +2834,8 @@ test("without marks again, Copy takes the whole diagram; a lane comes with its c
 });
 
 // Share on a host without files or clipboard, and on one with both (runShareMenu)
-const shareSkip = skip || ((results.share == null) ? "the viewer could not be loaded for Share" : false);
 
-test("Share shows where the host neither saves files nor grants the clipboard: Copy link, Copy as XML, Explore", { skip: shareSkip }, function()
+test("Share shows where the host neither saves files nor grants the clipboard: Copy link, Copy as XML, Explore", { skip: skip }, function()
 {
   const menu = results.share.menu;
 
@@ -2873,7 +2848,7 @@ test("Share shows where the host neither saves files nor grants the clipboard: C
   assert.equal(menu.active, "Copy link", "the first entry doesn't have the focus");
 });
 
-test("the keyboard moves through Share's menu, and Escape closes it on Share", { skip: shareSkip }, function()
+test("the keyboard moves through Share's menu, and Escape closes it on Share", { skip: skip }, function()
 {
   assert.equal(results.share.down.active, "Copy as XML");
   assert.equal(results.share.up.active, "Explore", "ArrowUp from the first entry doesn't go to the last");
@@ -2882,7 +2857,7 @@ test("the keyboard moves through Share's menu, and Escape closes it on Share", {
   assert.equal(results.share.closed.active, "share-btn");
 });
 
-test("Share's menu fits a phone, and takes the dark colors", { skip: shareSkip }, function()
+test("Share's menu fits a phone, and takes the dark colors", { skip: skip }, function()
 {
   const phone = results.share.phone;
 
@@ -2891,7 +2866,7 @@ test("Share's menu fits a phone, and takes the dark colors", { skip: shareSkip }
   assert.notEqual(results.share.dark.background, results.share.menu.background);
 });
 
-test("with files and the clipboard, every entry of Share shows without scrolling in the lowest frame: the hints go, the reason of a disabled entry stays", { skip: shareSkip }, function()
+test("with files and the clipboard, every entry of Share shows without scrolling in the lowest frame: the hints go, the reason of a disabled entry stays", { skip: skip }, function()
 {
   const full = results.share.full;
 
@@ -2904,7 +2879,7 @@ test("with files and the clipboard, every entry of Share shows without scrolling
   assert.equal(full.hints[0], "Opens a copy, edits aren't saved back", "the hint is gone for a screen reader too");
 });
 
-test("a diagram without lines has Explore disabled, and a click on it opens nothing", { skip: shareSkip }, function()
+test("a diagram without lines has Explore disabled, and a click on it opens nothing", { skip: skip }, function()
 {
   assert.ok(results.share.lone != null, "the diagram without lines did not load");
   assert.deepEqual(results.share.lone.entries, ["Copy link", "Copy as XML", "- Explore"]);
@@ -2913,7 +2888,7 @@ test("a diagram without lines has Explore disabled, and a click on it opens noth
   assert.equal(results.share.loneClicked.explorer, false);
 });
 
-test("Share has no Explore where the tool call didn't ask for it, or asked with a value that isn't true", { skip: shareSkip }, function()
+test("Share has no Explore where the tool call didn't ask for it, or asked with a value that isn't true", { skip: skip }, function()
 {
   for (const name of ["noExplore", "invalidExplore"])
   {
@@ -2926,11 +2901,10 @@ test("Share has no Explore where the tool call didn't ask for it, or asked with 
 });
 
 // The findings of the review (runFindings, runReset)
-const pngSkip = skip || ((results.png == null) ? "the viewer could not be loaded for the PNGs" : false);
 
 // As draw.io's Copy as Image (EditorUi.copyImage): a diagram without a page
 // color goes transparent, so the picture takes the page it is pasted on
-test("Copy as Image and Export as PNG are transparent where the diagram has no page color", { skip: pngSkip }, function()
+test("Copy as Image and Export as PNG are transparent where the diagram has no page color", { skip: skip }, function()
 {
   const png = results.png;
 
@@ -2947,7 +2921,7 @@ test("Copy as Image and Export as PNG are transparent where the diagram has no p
     "the light PNG is offered in the light color scheme");
 });
 
-test("a diagram with a page color keeps it in Copy as Image and Export as PNG", { skip: pngSkip }, function()
+test("a diagram with a page color keeps it in Copy as Image and Export as PNG", { skip: skip }, function()
 {
   const png = results.png;
 
@@ -2961,7 +2935,7 @@ test("a diagram with a page color keeps it in Copy as Image and Export as PNG", 
 
 // A PNG can't follow light and dark mode: in dark mode it is as shown, and
 // the menu has a light one beside it, transparent too
-test("in dark mode the PNG is dark as shown, and Share has a light one beside it to copy and to save", { skip: pngSkip }, function()
+test("in dark mode the PNG is dark as shown, and Share has a light one beside it to copy and to save", { skip: skip }, function()
 {
   const png = results.png;
 
@@ -2983,7 +2957,7 @@ test("in dark mode the PNG is dark as shown, and Share has a light one beside it
 
 // draw.io's SVG with theme auto: its colors as light-dark() pairs, so it
 // follows the page it is shown on, also when made in dark mode
-test("the SVG made in dark mode still follows light and dark mode, with no page of its own", { skip: pngSkip }, function()
+test("the SVG made in dark mode still follows light and dark mode, with no page of its own", { skip: skip }, function()
 {
   const svg = results.png.darkSvg;
 
@@ -2992,10 +2966,8 @@ test("the SVG made in dark mode still follows light and dark mode, with no page 
   assert.match(svg, /color-scheme:\s*light dark/);
 });
 
-const findingsSkip = skip || ((results.findings == null) ? "the viewer could not be loaded for the findings" : false);
-const resetSkip = skip || ((results.reset == null) ? "the viewer could not be loaded for the reset" : false);
 
-test("inline, a pen over the diagram with the cursor tool draws a band in any direction, while a finger still scrolls the chat", { skip: findingsSkip }, function()
+test("inline, a pen over the diagram with the cursor tool draws a band in any direction, while a finger still scrolls the chat", { skip: skip }, function()
 {
   const pen = results.findings.pen;
 
@@ -3006,7 +2978,7 @@ test("inline, a pen over the diagram with the cursor tool draws a band in any di
   assert.equal(pen.down.finger, true, "while the pen is down, the touchmoves are kept from scrolling");
 });
 
-test("while a band is dragged, the chat and get_selection keep the selection from before it until it is let go", { skip: findingsSkip }, function()
+test("while a band is dragged, the chat and get_selection keep the selection from before it until it is let go", { skip: skip }, function()
 {
   const f = results.findings;
 
@@ -3018,7 +2990,7 @@ test("while a band is dragged, the chat and get_selection keep the selection fro
   assert.deepEqual(f.released.tool, ["a", "b"]);
 });
 
-test("a second pointer during a band leaves it alone: it ends with the mouse, hidden, its cells marked and sent", { skip: findingsSkip }, function()
+test("a second pointer during a band leaves it alone: it ends with the mouse, hidden, its cells marked and sent", { skip: skip }, function()
 {
   const f = results.findings;
 
@@ -3029,7 +3001,7 @@ test("a second pointer during a band leaves it alone: it ends with the mouse, hi
   assert.deepEqual(f.secondAfter.chat, ["a", "b", "e1"]);
 });
 
-test("a selected cell longer than the selection may be stays selected for the model, without its style", { skip: findingsSkip }, function()
+test("a selected cell longer than the selection may be stays selected for the model, without its style", { skip: skip }, function()
 {
   const image = results.findings.image;
 
@@ -3039,7 +3011,7 @@ test("a selected cell longer than the selection may be stays selected for the mo
   assert.deepEqual(image.tool, ["img"]);
 });
 
-test("a clear the host refuses is sent again", { skip: findingsSkip }, function()
+test("a clear the host refuses is sent again", { skip: skip }, function()
 {
   const refused = results.findings.refused;
 
@@ -3050,7 +3022,7 @@ test("a clear the host refuses is sent again", { skip: findingsSkip }, function(
   assert.deepEqual(refused.chat, []);
 });
 
-test("two updates the host refuses within a second are sent again with the selection as it is", { skip: findingsSkip }, function()
+test("two updates the host refuses within a second are sent again with the selection as it is", { skip: skip }, function()
 {
   const twice = results.findings.refusedTwice;
 
@@ -3060,7 +3032,7 @@ test("two updates the host refuses within a second are sent again with the selec
   assert.deepEqual(twice.chat.slice().sort(), ["a", "b"], "the chat got both once the host took updates again");
 });
 
-test("a band takes a turned box where it is drawn, and a curved line where its curve is drawn", { skip: findingsSkip }, function()
+test("a band takes a turned box where it is drawn, and a curved line where its curve is drawn", { skip: skip }, function()
 {
   const bands = results.findings.bands;
 
@@ -3071,7 +3043,7 @@ test("a band takes a turned box where it is drawn, and a curved line where its c
   assert.deepEqual(bands.bend, [], "the point that bends the curve, which the curve doesn't go through");
 });
 
-test("a band dragged out of the diagram over the toolbar takes no cell hidden there", { skip: findingsSkip }, function()
+test("a band dragged out of the diagram over the toolbar takes no cell hidden there", { skip: skip }, function()
 {
   const c = results.findings.clipped;
 
@@ -3082,7 +3054,7 @@ test("a band dragged out of the diagram over the toolbar takes no cell hidden th
   assert.deepEqual(c.after.chat, []);
 });
 
-test("when the viewer is reset after the user marked cells, the chat is told they are no longer marked", { skip: resetSkip }, function()
+test("when the viewer is reset after the user marked cells, the chat is told they are no longer marked", { skip: skip }, function()
 {
   const r = results.reset;
 
@@ -3093,10 +3065,8 @@ test("when the viewer is reset after the user marked cells, the chat is told the
 });
 
 // The questions about the selection (runSuggestions, runChatGptSuggestions)
-const suggestionsSkip = skip || ((results.suggestions == null) ? "the viewer could not be loaded for the questions" : false);
-const chatGptSkip = skip || ((results.chatGpt == null) ? "the viewer could not be loaded for ChatGPT" : false);
 
-test("where the host takes messages, the badge is a button that opens questions about the selection under it", { skip: suggestionsSkip }, function()
+test("where the host takes messages, the badge is a button that opens questions about the selection under it", { skip: skip }, function()
 {
   const s = results.suggestions;
 
@@ -3120,7 +3090,7 @@ test("where the host takes messages, the badge is a button that opens questions 
   assert.deepEqual(s.open.messages, [], "opening them sent a message");
 });
 
-test("Escape and a click beside the questions close them and keep the selection", { skip: suggestionsSkip }, function()
+test("Escape and a click beside the questions close them and keep the selection", { skip: skip }, function()
 {
   const s = results.suggestions;
 
@@ -3134,7 +3104,7 @@ test("Escape and a click beside the questions close them and keep the selection"
   assert.deepEqual(s.outside.ids, ["b"], "the click that closed them cleared the selection");
 });
 
-test("with the keyboard, Enter opens the questions, the arrows move, Enter sends one as the user's message", { skip: suggestionsSkip }, function()
+test("with the keyboard, Enter opens the questions, the arrows move, Enter sends one as the user's message", { skip: skip }, function()
 {
   const s = results.suggestions;
 
@@ -3145,7 +3115,7 @@ test("with the keyboard, Enter opens the questions, the arrows move, Enter sends
   assert.deepEqual(s.keySent.messages, [{ role: "user", text: "What is “Payment” connected to?", marked: ["b"], allDone: true }]);
 });
 
-test("a question goes out after the update with the selection, also when it is asked before that update was due", { skip: suggestionsSkip }, function()
+test("a question goes out after the update with the selection, also when it is asked before that update was due", { skip: skip }, function()
 {
   const s = results.suggestions;
 
@@ -3155,7 +3125,7 @@ test("a question goes out after the update with the selection, also when it is a
   assert.deepEqual(s.twoSent.messages[1], { role: "user", text: "Summarize these 2 shapes", marked: ["b", "c"], allDone: true });
 });
 
-test("a message the host refuses: the badge says so for 2 s", { skip: suggestionsSkip }, function()
+test("a message the host refuses: the badge says so for 2 s", { skip: skip }, function()
 {
   const s = results.suggestions;
 
@@ -3164,7 +3134,7 @@ test("a message the host refuses: the badge says so for 2 s", { skip: suggestion
   assert.deepEqual(s.afterRefused.ids, ["b", "c"]);
 });
 
-test("the questions follow the dark color scheme, and a finger opens and sends them", { skip: suggestionsSkip }, function()
+test("the questions follow the dark color scheme, and a finger opens and sends them", { skip: skip }, function()
 {
   const s = results.suggestions;
 
@@ -3186,7 +3156,7 @@ test("the questions follow the dark color scheme, and a finger opens and sends t
   assert.equal(s.touchSent.messages[s.touchSent.messages.length - 1].text, "What connects these shapes?");
 });
 
-test("in ChatGPT the question goes out with sendFollowUpMessage", { skip: chatGptSkip }, function()
+test("in ChatGPT the question goes out with sendFollowUpMessage", { skip: skip }, function()
 {
   const s = results.chatGpt;
 
@@ -3195,7 +3165,7 @@ test("in ChatGPT the question goes out with sendFollowUpMessage", { skip: chatGp
   assert.deepEqual(s.sent.followUps, [{ prompt: "Explain “Payment”" }]);
 });
 
-test("a bridge that throws: the badge says the question could not be sent, and the questions open again", { skip: chatGptSkip }, function()
+test("a bridge that throws: the badge says the question could not be sent, and the questions open again", { skip: skip }, function()
 {
   const s = results.chatGpt;
 
@@ -3206,9 +3176,8 @@ test("a bridge that throws: the badge says the question could not be sent, and t
 
 // The question and the update with the selection it waits for
 // (runAskFindings)
-const askingSkip = skip || ((results.asking == null) ? "the viewer could not be loaded for the questions" : false);
 
-test("a question waits for the retry of a refused update with the selection", { skip: askingSkip }, function()
+test("a question waits for the retry of a refused update with the selection", { skip: skip }, function()
 {
   const s = results.asking.retry;
 
@@ -3217,7 +3186,7 @@ test("a question waits for the retry of a refused update with the selection", { 
     "the question went out before the host had the shapes it is about");
 });
 
-test("a question about a selection the host refuses to take is not sent, and the badge says so", { skip: askingSkip }, function()
+test("a question about a selection the host refuses to take is not sent, and the badge says so", { skip: skip }, function()
 {
   const s = results.asking.refused;
 
@@ -3226,7 +3195,7 @@ test("a question about a selection the host refuses to take is not sent, and the
   assert.equal(s.badge, "Could not send");
 });
 
-test("a question waits for an update of the diagram that is due and takes the selection with it", { skip: askingSkip }, function()
+test("a question waits for an update of the diagram that is due and takes the selection with it", { skip: skip }, function()
 {
   const s = results.asking.diagram;
 
@@ -3234,7 +3203,7 @@ test("a question waits for an update of the diagram that is due and takes the se
     "the question overtook the update with the selection");
 });
 
-test("a shape marked while a question waits doesn't change what it is about; the host gets it after the question", { skip: askingSkip }, function()
+test("a shape marked while a question waits doesn't change what it is about; the host gets it after the question", { skip: skip }, function()
 {
   const s = results.asking.changed;
 
@@ -3243,7 +3212,7 @@ test("a shape marked while a question waits doesn't change what it is about; the
   assert.deepEqual(s.context, ["a", "b", "c"], "the host didn't get the selection made while the question waited");
 });
 
-test("Enter held on the badge opens the questions and sends none", { skip: askingSkip }, function()
+test("Enter held on the badge opens the questions and sends none", { skip: skip }, function()
 {
   const s = results.asking;
 

@@ -100,6 +100,9 @@ test("nothing that goes wrong once draw.io's files are there skips a browser tes
         assert.match(reason, allowed, name);
         checked++;
       }
+
+      // nor does a later page of the test that isn't drawn
+      assert.doesNotMatch(source, /\bskip \|\| \(\(results\.\w+ == null\)/, name);
     }
   }
 
