@@ -64,6 +64,51 @@ test("a browser that can't have a sandbox is started without one, in every later
   assert.deepEqual(closed(all), [1, 1, 1, 1]);
 });
 
+test("a page that never answers is given up after the limit, its browser closed and another opened", { timeout: 10000 }, async function(t)
+{
+  const never = new Promise(function() {});
+  // so that Node doesn't end while nothing but the limit is waited for
+  const busy = setInterval(function() {}, 1000);
+
+  t.after(function() { clearInterval(busy); });
+
+  const all = browsers();
+  const { cdp } = await openViewer(all.launch, open, function() { return all.list.length < 2 ? never : null; }, 50);
+
+  assert.equal(cdp, all.list[1]);
+  assert.deepEqual(closed(all), [1, 0]);
+
+  const stuck = browsers();
+
+  await assert.rejects(openViewer(stuck.launch, function() { return never; }, async function() {}, 50), /not ready after 50 ms/);
+  assert.deepEqual(closed(stuck), [1, 1, 1]);
+});
+
+test("an attempt given up while it changes to a browser without a sandbox leaves none open", { timeout: 10000 }, async function()
+{
+  const all = browsers();
+
+  await assert.rejects(openViewer(function(args)
+  {
+    const one = all.launch(args);
+    const close = one.close;
+
+    one.close = async function()
+    {
+      await new Promise(function(resolve) { setTimeout(resolve, 100); });
+      await close();
+    };
+
+    return one;
+  }, async function(cdp)
+  {
+    throw Object.assign(new Error("sandbox"), { code: "NO_SANDBOX" });
+  }, async function() {}, 50));
+
+  await new Promise(function(resolve) { setTimeout(resolve, 300); });
+  assert.ok(closed(all).every(function(n) { return n >= 1; }), closed(all).join(", "));
+});
+
 test("a question is asked until the answer is true, also over a page that navigates", async function()
 {
   let asked = 0;
@@ -100,6 +145,9 @@ test("nothing that goes wrong once draw.io's files are there skips a browser tes
         assert.match(reason, allowed, name);
         checked++;
       }
+
+      // nor does a later page of the test that isn't drawn
+      assert.doesNotMatch(source, /\bskip \|\| \(\(results\.\w+ == null\)/, name);
     }
   }
 
