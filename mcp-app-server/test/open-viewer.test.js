@@ -64,6 +64,92 @@ test("a browser that can't have a sandbox is started without one, in every later
   assert.deepEqual(closed(all), [1, 1, 1, 1]);
 });
 
+test("a page that never answers is given up after the limit, its browser closed and another opened", { timeout: 10000 }, async function(t)
+{
+  const never = new Promise(function() {});
+  // so that Node doesn't end while nothing but the limit is waited for
+  const busy = setInterval(function() {}, 1000);
+
+  t.after(function() { clearInterval(busy); });
+
+  const all = browsers();
+  const { cdp } = await openViewer(all.launch, open, function() { return all.list.length < 2 ? never : null; }, 50);
+
+  assert.equal(cdp, all.list[1]);
+  assert.deepEqual(closed(all), [1, 0]);
+
+  const stuck = browsers();
+
+  await assert.rejects(openViewer(stuck.launch, function() { return never; }, async function() {}, 50), /not ready after 50 ms/);
+  assert.deepEqual(closed(stuck), [1, 1, 1]);
+});
+
+test("a slow page is waited for as long as the tests' own waits for it take together", { timeout: 10000 }, async function(t)
+{
+  // Loading the file and drawing the diagram in selection-browser.test.js, and
+  // in the tests that ask with becomesTrue (30 s) before they draw
+  for (const waits of [[60000, 45000], [30000, 45000]])
+  {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+
+    const all = browsers();
+
+    function takes(ms)
+    {
+      return new Promise(function(resolve) { setTimeout(resolve, ms); });
+    }
+
+    const opened = openViewer(all.launch, async function(cdp)
+    {
+      // the browser's start
+      await takes(20000);
+      await takes(waits[0]);
+
+      return { of: cdp };
+    }, function() { return takes(waits[1]); });
+    let done = false;
+    const ended = opened.finally(function() { done = true; });
+
+    ended.catch(function() {});
+
+    for (let s = 0; s < 600 && !done; s++)
+    {
+      t.mock.timers.tick(1000);
+      await new Promise(function(resolve) { setImmediate(resolve); });
+    }
+
+    t.mock.timers.reset();
+    assert.ok(done, "it ends");
+    assert.equal((await ended).cdp, all.list[0], waits.join(" + "));
+    assert.deepEqual(closed(all), [0], "the first browser is used");
+  }
+});
+
+test("an attempt given up while it changes to a browser without a sandbox leaves none open", { timeout: 10000 }, async function()
+{
+  const all = browsers();
+
+  await assert.rejects(openViewer(function(args)
+  {
+    const one = all.launch(args);
+    const close = one.close;
+
+    one.close = async function()
+    {
+      await new Promise(function(resolve) { setTimeout(resolve, 100); });
+      await close();
+    };
+
+    return one;
+  }, async function(cdp)
+  {
+    throw Object.assign(new Error("sandbox"), { code: "NO_SANDBOX" });
+  }, async function() {}, 50));
+
+  await new Promise(function(resolve) { setTimeout(resolve, 300); });
+  assert.ok(closed(all).every(function(n) { return n >= 1; }), closed(all).join(", "));
+});
+
 test("a question is asked until the answer is true, also over a page that navigates", async function()
 {
   let asked = 0;
