@@ -495,6 +495,51 @@ test("a proxy address that can't be read fails a browser test instead of skippin
   }
 });
 
+test("a proxy address that can't be read fails a browser test also where only a redirect asks for it", { timeout: 30000 }, async function()
+{
+  let asked = 0;
+  const cdn = http.createServer(function(req, res)
+  {
+    asked++;
+    res.writeHead(302, { location: "https://other.invalid" + req.url });
+    res.end();
+  });
+
+  await new Promise(function(resolve) { cdn.listen(0, "127.0.0.1", resolve); });
+
+  try
+  {
+    for (const proxy of ["http://user:cret@[", "gopher://user:cret@127.0.0.1:9"])
+    {
+      const mirror = await startMirror({ cdn: "http://127.0.0.1:" + cdn.address().port + "/", env: { HTTPS_PROXY: proxy } });
+
+      asked = 0;
+
+      try
+      {
+        await assert.rejects(mirror.localize('<script src="' + CDN + VIEWER_FILE + '"></script>'), function(e)
+        {
+          assert.equal(e instanceof DownloadError, false, "no reason to skip: " + e.message);
+          assert.match(e.message, /proxy/);
+          assert.doesNotMatch(e.message, /cret/);
+
+          return true;
+        });
+        assert.equal(asked, 1, "it is not tried again");
+      }
+      finally
+      {
+        await mirror.close();
+      }
+    }
+  }
+  finally
+  {
+    cdn.closeAllConnections();
+    await new Promise(function(resolve) { cdn.close(resolve); });
+  }
+});
+
 test("a malformed proxy address doesn't matter where no proxy is asked", { timeout: 30000 }, async function()
 {
   for (const [cdn, noProxy] of [["https://cdn.invalid/js/", "*"], ["https://cdn.invalid/js/", "cdn.invalid:443"],

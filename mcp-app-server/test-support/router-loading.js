@@ -35,6 +35,42 @@ export async function attempt(step, complete)
   }
 }
 
+/**
+ * What the app's viewer makes of a diagram when libavoid can't be loaded: the
+ * mirror answers 404 for it while open() opens the page. convert(page) gives
+ * { xml, router } or { error }; one with an error is tried again, as a page may
+ * have missed another file too.
+ *
+ * @param {object} mirror
+ * @param {function(number): Promise<{close: function(): Promise}>} open
+ * @param {function(object): Promise<object>} convert
+ */
+export async function convertWithoutRouter(mirror, open, convert)
+{
+  mirror.withoutRouter = true;
+
+  try
+  {
+    return await attempt(async function(n)
+    {
+      const page = await open(n);
+
+      try
+      {
+        return await convert(page);
+      }
+      finally
+      {
+        await page.close();
+      }
+    }, function(result) { return result.error == null; });
+  }
+  finally
+  {
+    mirror.withoutRouter = false;
+  }
+}
+
 // Holds libavoid back in the mirror; returns the function that lets it go. A
 // page gets it HOLD_MS after it asked anyway, so one that never gives up on it
 // fails the test.
