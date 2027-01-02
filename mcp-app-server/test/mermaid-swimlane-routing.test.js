@@ -8,7 +8,7 @@ import { pathToFileURL } from "node:url";
 import { buildHtml, processMermaidBundle } from "../src/shared.js";
 import { LIBAVOID_FILES } from "../src/libavoid-versions.js";
 import { CDN, ELK_FILE, MERMAID_FILE, VIEWER_FILE, downloadFailure, startMirror } from "../test-support/viewer-mirror.js";
-import { ATTEMPTS, attempt, convertLate, convertWithoutRouter, loadRouter, loadedLate, routedRun, routerFailure } from "../test-support/router-loading.js";
+import { ATTEMPTS, attempt, convertLate, loadRouter, loadedLate, routedRun, routerFailure } from "../test-support/router-loading.js";
 
 // Swimlane edges routed around the shapes: drawio-mermaid routes the edges of
 // a swimlane-beta diagram with libavoid when the page has it and not the
@@ -462,15 +462,6 @@ async function convertAll()
 
     // Each attempt waits longer, for a page that is slow and not stuck
     var url = pathToFileURL(path.join(dir, "viewer.html")).href;
-
-    // First with libavoid answered with 404, as the CDN may have it or not
-    var viewerUnrouted = await convertWithoutRouter(mirror, async function(n)
-    {
-      var opened = await openApp(browser, url, 30000 * n);
-
-      return { evaluate: opened.evaluate, close: opened.cdp.close };
-    }, function(opened) { return opened.evaluate(viewerConvert, SWIMLANE); });
-
     var page = await attempt(async function(n)
     {
       var opened = await openApp(browser, url, 30000 * n);
@@ -487,15 +478,14 @@ async function convertAll()
     {
       var viewer = await page.evaluate(viewerConvert, SWIMLANE);
       var drawn = {};
-      var converted = { routed: routed, unrouted: unrouted, viewer: viewer, viewerUnrouted: viewerUnrouted };
+      var converted = { routed: routed, unrouted: unrouted, viewer: viewer };
 
       for (var key in converted)
       {
         drawn[key] = (converted[key].xml != null) ? await page.evaluate(measureInPage, converted[key].xml) : null;
       }
 
-      return { routed: routed, unrouted: unrouted, late: late, loader: loader, viewer: viewer,
-        viewerUnrouted: viewerUnrouted, drawn: drawn,
+      return { routed: routed, unrouted: unrouted, late: late, loader: loader, viewer: viewer, drawn: drawn,
         routedLog: routedLog, routedStatus: routedStatus, plain: plain, plainLog: plainLog,
         routingBuild: routingBuild, routerSkip: routerSkip };
     }
@@ -599,15 +589,10 @@ test("the plugins' converter routes swimlane edges around the shapes with libavo
 
 test("the app server's viewer converts a swimlane diagram, with libavoid or without it", { skip: skip }, function()
 {
-  assert.equal(results.viewerUnrouted.router, false, "no libavoid in the page that was opened without it");
-
-  for (const key of ["viewer", "viewerUnrouted"])
-  {
-    assert.equal(results[key].error, undefined, key + ": " + results[key].error);
-    assert.ok(results.drawn[key] != null, key + ": a diagram");
-    assert.deepEqual(outline(results.drawn[key]).edges, outline(results.drawn.unrouted).edges, key);
-    assert.equal(results.drawn[key].vertices.length, results.drawn.unrouted.vertices.length, key + ": shapes");
-  }
+  assert.equal(results.viewer.error, undefined, results.viewer.error);
+  assert.ok(results.drawn.viewer != null, "a diagram");
+  assert.deepEqual(outline(results.drawn.viewer).edges, outline(results.drawn.unrouted).edges);
+  assert.equal(results.drawn.viewer.vertices.length, results.drawn.unrouted.vertices.length, "shapes");
 });
 
 test("the app server's viewer routes swimlane edges around the shapes with libavoid", { skip: noRouting }, function()

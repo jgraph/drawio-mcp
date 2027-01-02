@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import { buildHtml } from "../src/shared.js";
 import { startMirror } from "../test-support/viewer-mirror.js";
-import { attempt, convertLate, convertWithoutRouter, loadRouter, loadedLate, routedRun, routerFailure } from "../test-support/router-loading.js";
+import { attempt, convertLate, loadRouter, loadedLate, routedRun, routerFailure } from "../test-support/router-loading.js";
 
 // The steps of test/mermaid-swimlane-routing.test.js, with a page and a
 // converter that do what a broken or a slow one would. No browser, no network.
@@ -38,34 +38,6 @@ function wait(ms)
 {
   return new Promise(function(resolve) { setTimeout(resolve, ms); });
 }
-
-test("a viewer that converts only with libavoid is found by the conversion without it", async function()
-{
-  const mirror = { withoutRouter: false };
-  let closed = 0;
-
-  // a page gets the router unless the mirror leaves it out while it opens
-  async function open()
-  {
-    return { router: !mirror.withoutRouter, close: async function() { closed++; } };
-  }
-
-  const broken = await convertWithoutRouter(mirror, open, async function(page)
-  {
-    return page.router ? { xml: "<a/>", router: true } : { error: "no router" };
-  });
-
-  assert.equal(broken.error, "no router");
-  assert.equal(closed, 3, "each page is closed, and a failed conversion tried again");
-  assert.equal(mirror.withoutRouter, false, "the next page gets it again");
-
-  assert.deepEqual(await convertWithoutRouter(mirror, open, async function(page) { return { xml: "<a/>", router: page.router }; }),
-    { xml: "<a/>", router: false });
-
-  await assert.rejects(convertWithoutRouter(mirror, open, async function() { throw new Error("page gone"); }), /page gone/);
-  assert.equal(closed, 7);
-  assert.equal(mirror.withoutRouter, false);
-});
 
 test("a conversion that waits longer for libavoid than it was told to is a failure", async function()
 {

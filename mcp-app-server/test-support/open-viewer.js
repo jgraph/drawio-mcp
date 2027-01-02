@@ -4,33 +4,24 @@
 // opened again in a new one, and the last attempt's error stands.
 import { attempt } from "./router-loading.js";
 
-// How long one attempt may take. The tests' own waiting for a page ends after
-// 45 s at most; the browser's transport gives a question up only after 90 s, and
-// each one anew.
-const ATTEMPT_MS = 75000;
-
 /**
  * @param {function(Array<string>): {close: function(): Promise}} launch -
  *   starts a browser with these extra arguments
  * @param {function(object): Promise} open - opens the page in it
  * @param {function(*): Promise} ready - waits until the page is ready, and
  *   throws where it doesn't get so
- * @param {number} [limit] - ms for opening the page and waiting, after which
- *   the browser is closed and the attempt has failed
  * @returns {Promise<{cdp: object, page: *}>} the browser, to be closed by the
  *   caller, and the page; no other browser is left open
  */
-export async function openViewer(launch, open, ready, limit = ATTEMPT_MS)
+export async function openViewer(launch, open, ready)
 {
   let args = [];
 
   return attempt(async function()
   {
     let cdp = launch(args);
-    let late = false;
-    let timer = null;
 
-    async function opened()
+    try
     {
       let page;
 
@@ -40,20 +31,13 @@ export async function openViewer(launch, open, ready, limit = ATTEMPT_MS)
       }
       catch (e)
       {
-        if (late || e.code !== "NO_SANDBOX" || args.length > 0)
+        if (e.code !== "NO_SANDBOX" || args.length > 0)
         {
           throw e;
         }
 
         args = ["--no-sandbox"];
         await cdp.close();
-
-        // Given up meanwhile: nobody would close another browser
-        if (late)
-        {
-          throw e;
-        }
-
         cdp = launch(args);
         page = await open(cdp);
       }
@@ -62,26 +46,10 @@ export async function openViewer(launch, open, ready, limit = ATTEMPT_MS)
 
       return { cdp: cdp, page: page };
     }
-
-    try
-    {
-      return await Promise.race([opened(), new Promise(function(resolve, reject)
-      {
-        timer = setTimeout(function()
-        {
-          late = true;
-          reject(new Error("the page was not ready after " + limit + " ms"));
-        }, limit);
-      })]);
-    }
     catch (e)
     {
       await cdp.close();
       throw e;
-    }
-    finally
-    {
-      clearTimeout(timer);
     }
   }, function() { return true; });
 }

@@ -36,23 +36,6 @@ export function downloadFailure(e)
   return e.message;
 }
 
-// A proxy's address in the environment that no proxy can be asked with: an error
-// of the setup, never a failed download
-class ProxyAddressError extends Error {}
-
-// The error of the setup that a failed fetch comes from, or null
-function proxyAddressError(e)
-{
-  let cause = e;
-
-  while (cause instanceof Error && !(cause instanceof ProxyAddressError))
-  {
-    cause = cause.cause;
-  }
-
-  return (cause instanceof ProxyAddressError) ? cause : null;
-}
-
 const ATTEMPTS = 3;
 const STALL_MS = 20000;
 const TOTAL_MS = 120000;
@@ -106,19 +89,12 @@ async function fetcherFor(cdn, env)
 
     if (uri !== "" && !URL.canParse(uri))
     {
-      throw new ProxyAddressError("the proxy's address in the environment is not a URL");
+      throw new Error("the proxy's address in the environment is not a URL");
     }
 
     if (!agents.has(uri))
     {
-      try
-      {
-        agents.set(uri, (uri === "") ? new undici.Agent() : new undici.ProxyAgent({ uri: uri, proxyTunnel: false }));
-      }
-      catch (e)
-      {
-        throw new ProxyAddressError("the proxy's address in the environment can't be used: " + e.message);
-      }
+      agents.set(uri, (uri === "") ? new undici.Agent() : new undici.ProxyAgent({ uri: uri, proxyTunnel: false }));
     }
 
     return agents.get(uri);
@@ -222,14 +198,6 @@ async function downloadWithRetry(fetcher, url, limits, closed)
       }
       catch (e)
       {
-        // Only a redirect can ask for a proxy that was not looked at before
-        const setup = proxyAddressError(e);
-
-        if (setup != null)
-        {
-          throw setup;
-        }
-
         if (attempt >= ATTEMPTS || signal.aborted)
         {
           const reason = signal.aborted ? signal.reason : e;
