@@ -305,6 +305,30 @@ export function appServer(dir)
 }
 
 /**
+ * Reads the address of a Worker from one stream of wrangler's output: a
+ * function that takes its parts as they come and returns the address once its
+ * line has shown it whole, null before.
+ */
+export function urlReader()
+{
+  let text = "";
+
+  return function(data)
+  {
+    text += data;
+
+    // A port at the end of a part may lack its last digits
+    const at = /Ready on (http:\/\/127\.0\.0\.1:\d+)(?!\d|$)/.exec(text);
+
+    // Cut only once it was read: one part can hold the line and more than is
+    // kept after it
+    text = text.slice(-4000);
+
+    return (at != null) ? at[1] : null;
+  };
+}
+
+/**
  * The app server in `dir` as it is hosted: its Worker, built by the commands of
  * its wrangler.toml, in Cloudflare's runtime on this machine, asked over HTTP.
  *
@@ -336,28 +360,22 @@ export async function workerServer(dir, wrangler, state)
     url = await new Promise(function(resolve, reject)
     {
       const timer = setTimeout(function() { reject(new Error("it didn't start in " + START_TIMEOUT / 1000 + " s: " + output.slice(-600))); }, START_TIMEOUT);
-      // Each stream by itself: a line can come in parts, with the other's between
-      // them, and a port at the end of one may lack its last digits
+      // Each stream by itself: a line can come in parts, with the other's between them
       const read = function(stream)
       {
-        let text = "";
+        const urlIn = urlReader();
 
         stream.setEncoding("utf8");
         stream.on("data", function(data)
         {
           output = (output + data).slice(-4000);
-          text += data;
 
-          const at = /Ready on (http:\/\/127\.0\.0\.1:\d+)(?!\d|$)/.exec(text);
+          const found = urlIn(data);
 
-          // Cut only once it was read: one part can hold the line and more
-          // than is kept after it
-          text = text.slice(-4000);
-
-          if (at != null)
+          if (found != null)
           {
             clearTimeout(timer);
-            resolve(at[1] + "/mcp");
+            resolve(found + "/mcp");
           }
         });
       };
