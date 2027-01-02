@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { appServerSections, coreSections } from "../lib/sections.js";
 import { judge } from "../lib/report.js";
-import { appServer, workerServer } from "../lib/server.js";
+import { appServer, urlReader, workerServer } from "../lib/server.js";
 import { ready, withCore, withoutHost } from "../lib/viewer.js";
 
 // The app server's part of the check, with stand-ins for the servers and the
@@ -387,21 +387,18 @@ test("a Worker that doesn't start ends the check", async function(t)
   await assert.rejects(workerServer(root, join(root, "wrangler.mjs"), join(root, "state")), /ended with 3: no such binding/);
 });
 
-test("the port of a Worker is read also where a lot of its log comes at once after it", async function(t)
+test("the port of a Worker is read also where a lot of its log comes at once after it", function()
 {
-  const root = folder(t);
+  const line = "Ready on http://127.0.0.1:8787\n";
 
-  writeFileSync(join(root, "wrangler.mjs"), `import http from "node:http";
-    const server = http.createServer(function(req, res) { res.end("{}"); });
-    server.listen(0, "127.0.0.1", function()
-    {
-      process.stdout.write("Ready on http://127.0.0.1:" + server.address().port + "\\n" + "a line of the log\\n".repeat(500));
-      setTimeout(function() { process.exit(4); }, 1000);
-    });`);
+  // in one part, which a process that writes it can't promise
+  assert.equal(urlReader()(line + "a line of the log\n".repeat(500)), "http://127.0.0.1:8787");
 
-  const worker = await workerServer(root, join(root, "wrangler.mjs"), join(root, "state"));
+  // and in parts, after a lot of it
+  const read = urlReader();
 
-  await worker.close();
+  assert.equal(read("a line of the log\n".repeat(500) + line.slice(0, -3)), null);
+  assert.equal(read(line.slice(-3)), "http://127.0.0.1:8787");
 });
 
 test("the port of a Worker is read once its line is complete, whatever comes between", async function(t)
