@@ -1658,6 +1658,38 @@ test("a PlantUML setting of a stereotype is no message, and a message from a nam
     }
   }
 
+  // nor with the marks of a receiver in its place
+  for (const rest of ["-> ++ : reply", "-> --", "-->> ** : reply", "->++ #red : reply", "-x !! : reply"])
+  {
+    const t = convertPlantUml("@startuml\ntitle Orders\nA -> B : m\ntitle.Status " + rest + "\n@enduml");
+
+    assert.match(String(t.error), /line 4 .*no receiver after `/, rest + ": " + JSON.stringify(t.sequence && t.sequence.title));
+  }
+
+  // what is left of a head too long is no receiver, whoever sends
+  for (const name of ["title.Status", "A"])
+  {
+    for (const rest of ["->>> : reply", "->>>", "-->>>> : reply", "->>> ++ : reply", "->>>B : reply", "->>> B : reply", "-/// : reply",
+      "-\\\\\\ : reply"])
+    {
+      const t = convertPlantUml("@startuml\ntitle Orders\nA -> B : m\n" + name + " " + rest + "\n@enduml");
+
+      assert.match(String(t.error), /line 4 .*not a message PlantUML reads/, name + " " + rest + ": " + JSON.stringify(t.sequence));
+    }
+  }
+
+  // a name that starts with a slash is one
+  assert.deepEqual(sequenceOf("A -> /api : m", "A ->/api : n", "A -> / : o").texts, ["A > /api : m", "A > /api : n", "A > / : o"]);
+
+  // a long line of dashes or marks is read at once
+  for (const rest of ["-".repeat(50000) + " x y", "-> " + "+".repeat(50000) + " x y", "-> " + "++#a".repeat(12000) + " x y"])
+  {
+    const start = Date.now();
+
+    convertPlantUml("@startuml\nA -> B : m\ntitle.Status " + rest + "\n@enduml");
+    assert.ok(Date.now() - start < 3000, rest.slice(0, 8) + " took " + (Date.now() - start) + " ms");
+  }
+
   // without an arrowhead it is no message
   assert.equal(sequenceOf("A -> B : m", "title.Status - : reply").texts.length, 1);
 
